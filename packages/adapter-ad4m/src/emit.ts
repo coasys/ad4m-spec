@@ -53,8 +53,8 @@ const kind = (k: 'not-found' | 'already-exists') =>
 const KNOWN_UNIMPLEMENTED_OPS = new Set([
   'PROPOSE', 'ACCEPT', 'REJECT', 'JOIN', 'LEAVE', 'PUBLISH',
 ]);
-const DEFINITION_SYMBOLS = new Set([
-  SD.MODEL, SD.FLOW, SD.VIEW, SD.SOCIAL_DNA, 'SPACE',
+const DEFINITION_SYMBOLS: Set<string> = new Set([
+  SD.MODEL, SD.FLOW, SD.VIEW, SD.SOCIAL_DNA,
 ]);
 
 /** Resolve an instance URI to the class name `mutate` wants

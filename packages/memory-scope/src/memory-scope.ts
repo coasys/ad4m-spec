@@ -67,7 +67,7 @@ interface ModelEntry {
   def: Tree;
 }
 
-interface StoredRecord {
+export interface StoredRecord {
   address: string;
   tree: Tree;
   seq: number;
@@ -128,7 +128,7 @@ export interface ScopeStore {
   proposalCounter: number;
 }
 
-function newStore(): ScopeStore {
+export function newStore(): ScopeStore {
   return {
     sem: createBindingTable(),
     models: new Map(),
@@ -148,7 +148,7 @@ function newStore(): ScopeStore {
 }
 
 /** The mutable maps an EMIT batch shadows (all-or-nothing). */
-interface Shadow {
+export interface Shadow {
   records: Map<string, StoredRecord>;
   models: Map<string, ModelEntry>;
   flows: Map<string, StoredFlow>;
@@ -158,20 +158,20 @@ interface Shadow {
 const KNOWN_UNIMPLEMENTED_OPS = new Set([
   'JOIN', 'LEAVE', 'PUBLISH',
 ]);
-const DEFINITION_SYMBOLS = new Set([
-  SD.MODEL, SD.VIEW, SD.SOCIAL_DNA, 'SPACE',
+const DEFINITION_SYMBOLS: Set<string> = new Set([
+  SD.MODEL, SD.VIEW, SD.SOCIAL_DNA,
 ]);
 
 export function createMemoryScope(opts: MemoryScopeOptions): Scope {
   return new MemoryScope(opts);
 }
 
-class MemoryScope implements Scope {
-  private readonly agent: string;
-  private readonly address: string;
-  private readonly clock: () => string;
-  private readonly hasRole?: (author: string, role: string) => boolean;
-  private readonly store: ScopeStore;
+export class MemoryScope implements Scope {
+  protected readonly agent: string;
+  protected readonly address: string;
+  protected readonly clock: () => string;
+  protected readonly hasRole?: (author: string, role: string) => boolean;
+  protected readonly store: ScopeStore;
 
   constructor(opts: MemoryScopeOptions) {
     this.agent = opts.agent;
@@ -240,7 +240,7 @@ class MemoryScope implements Scope {
     }
   }
 
-  private checkScope(tree: Tree): Tree | undefined {
+  protected checkScope(tree: Tree): Tree | undefined {
     const scope = child(tree, S.SCOPE);
     if (scope !== undefined && scope.value !== this.address) {
       return refusal('invalid', 'SCOPE', `expected ${this.address}`);
@@ -670,11 +670,11 @@ class MemoryScope implements Scope {
     return undefined;
   }
 
-  private nextAddr(): string {
+  protected nextAddr(): string {
     return `mem://${++this.store.recordCounter}`;
   }
 
-  private applyOp(
+  protected applyOp(
     op: Tree,
     shadow: Shadow,
     emitter: string,
@@ -696,7 +696,7 @@ class MemoryScope implements Scope {
     }
   }
 
-  private applyCreate(
+  protected applyCreate(
     op: Tree,
     shadow: Shadow,
     emitter: string,
@@ -1119,7 +1119,7 @@ class MemoryScope implements Scope {
 
   // ---- live re-answers ----
 
-  private reanswer(): void {
+  protected reanswer(): void {
     for (const live of this.store.live.values()) {
       const answer = this.runQuery(live.pattern, live.envelope, live.agent);
       if (answer.symbol === S.REFUSAL) continue;
@@ -1247,7 +1247,7 @@ class MemoryScope implements Scope {
 
   // ---- DESCRIBE ----
 
-  private onDescribe(signal: Tree): Tree {
+  protected onDescribe(signal: Tree): Tree {
     for (const c of signal.children ?? []) {
       if (c.symbol !== S.SCOPE) {
         return refusal('not-supported', `DESCRIBE/${c.symbol}`);
@@ -1272,9 +1272,15 @@ class MemoryScope implements Scope {
       t(S.LIVE), t(S.EXPECT),
       t('FLOW'), t('MULTI_AGENT'),
       t(S.SIGNAL), t(S.RESOLVE, undefined, t('MEM')),
+      ...this.capsExtra(),
       t('LEVELS', undefined, t('UNSIGNED')),
       t('ENFORCEMENT', 'none'));
     return t(S.DESCRIPTION, undefined, dna, caps);
+  }
+
+  /** Extra capability markers (the home scope adds HOME). */
+  protected capsExtra(): Tree[] {
+    return [];
   }
 }
 

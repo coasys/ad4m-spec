@@ -1,0 +1,195 @@
+{
+  "name": "home-scope-live",
+  "agent": "did:test:alice",
+  "requires": [
+    "HOME",
+    "LIVE"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/SCOPE(<a:ADDRESS>)"
+          },
+          {
+            "symbol": "LIVE"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "HANDLE",
+            "value": "$h"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "JOIN",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "nh://nope"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-found"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "JOIN/ADDRESS"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "$h",
+        "none": true
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SCOPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "team"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$nh"
+          }
+        ]
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "$h",
+        "expect": {
+          "symbol": "MATCHES",
+          "children": [
+            {
+              "symbol": "HANDLE"
+            },
+            {
+              "symbol": "MATCH",
+              "children": [
+                {
+                  "symbol": "RECORD"
+                },
+                {
+                  "symbol": "MODEL",
+                  "value": "SCOPE"
+                },
+                {
+                  "symbol": "a",
+                  "children": [
+                    {
+                      "symbol": "ADDRESS",
+                      "value": "$nh"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "LEAVE",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "$nh"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "$h",
+        "expect": {
+          "symbol": "MATCHES",
+          "children": [
+            {
+              "symbol": "HANDLE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "LEAVE",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "$nh"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-found"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "LEAVE/ADDRESS"
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

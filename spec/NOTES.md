@@ -250,6 +250,29 @@ not need a count).
   carry no scope check and no batching — RESOLVE is a lookup, not an
   EMIT.
 
+### Home scope (memory-scope)
+
+- **`createMemoryHome({agent, neighbourhoods?})`** returns
+  `{scope, neighbourhood(address)}` — a `MemoryScope` subclass that
+  seeds a `ME(AGENT <did>)` record (`ASK /ME` answers it) and treats
+  `SCOPE(ADDRESS …, ?NAME …)` records as the joined-neighbourhood
+  list (`ASK /SCOPE`, live — join/leave re-answers).
+- **`EMIT CREATE(SCOPE …)`** mints a neighbourhood on the registry
+  (`nh://N`) and joins it; **`EMIT JOIN(ADDRESS …)`** joins one that
+  exists on the shared registry (`not-found` otherwise,
+  `already-exists` when re-joining); **`EMIT LEAVE(ADDRESS …)`**
+  drops it (`not-found` when not a member). `PUBLISH` stays
+  `not-supported` — creating *is* publishing on an in-memory node.
+- **Sharing is by registry**: `createNeighbourhoodRegistry()` passed
+  to several homes lets them join each other's neighbourhoods;
+  `home.neighbourhood(addr)` hands out an ordinary `MemoryScope`
+  view (agent = the home's agent) on that store — signals, flows and
+  records work exactly as on any scope. Not joined → `undefined`.
+- The word is **neighbourhood** (a shared perspective); "space" was
+  the draft's word and is gone from code and docs.
+- A home is **single-agent**: multi-view (`as`) is meaningful for
+  neighbourhood views, not the home itself. Capabilities add `HOME`.
+
 ## Deferred to later steps
 
 - Pattern `#` count captures; value tests inside nested groups.

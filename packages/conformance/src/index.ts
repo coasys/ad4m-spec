@@ -61,6 +61,9 @@ export interface ConformanceOptions {
   timeoutMs?: number;
   /** Quiet period before accepting `none` (ms). */
   settleMs?: number;
+  /** Run only the vectors this accepts (e.g. a home-scope suite runs
+   *  just the HOME-requiring vectors). */
+  only?: (vector: Vector, file: string) => boolean;
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -83,6 +86,7 @@ export function runConformance(
 
   describe(name, () => {
     for (const { file, vector } of vectors) {
+      if (opts?.only !== undefined && !opts.only(vector, file)) continue;
       test(`${vector.name} (${file})`, async (ctx) => {
         const scope = await makeScope();
 

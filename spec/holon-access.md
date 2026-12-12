@@ -18,15 +18,15 @@ An **interface** (We, an AI agent, another scope) reaches a scope with **five si
 | **SIGNAL** | "Pass this short-lived tree to the peers of this scope. Do not store it." | nothing |
 | **RESOLVE** | "Give me the value behind this address", or "store this value and give me its address." | a tree, or an address |
 
-The audit proposed seven signals. I propose five, and **three kinds of scope** instead. Identity and spaces are not new verbs. They are things you ASK and EMIT in a scope you already know:
+The audit proposed seven signals. I propose five, and **three kinds of scope** instead. Identity and neighbourhoods are not new verbs. They are things you ASK and EMIT in a scope you already know:
 
 | Scope | What lives there | Replaces |
 |---|---|---|
-| **Home scope** (one per agent, on its node) | who I am, my session, the list of my spaces | IDENTITY, SPACE |
-| **Space scope** (a neighbourhood, a private perspective, a Moss group) | records, flows, votes, the social DNA itself | — |
+| **Home scope** (one per agent, on its node) | who I am, my session, the list of my neighbourhoods | IDENTITY, PERSPECTIVE, NEIGHBOURHOOD |
+| **Perspective scope** (a private perspective, a neighbourhood — a shared perspective — a Moss group) | records, flows, votes, the social DNA itself | — |
 | **Public scope of an agent** | profile, public key history | profile calls |
 
-So "list my spaces" is `ASK /SPACE` in the home scope. "Join" is an EMIT of a `JOIN` tree there. "Who is Alice" is an ASK in Alice's public scope. This is what makes it holon access: the same five signals at every level.
+So "list my neighbourhoods" is `ASK /SCOPE` in the home scope. "Join" is an EMIT of a `JOIN` tree there. "Who is Alice" is an ASK in Alice's public scope. This is what makes it holon access: the same five signals at every level.
 
 One thing stays outside: **sign-in**. Before the node is unlocked there is no home scope to ask. The host (launcher, browser extension) does that, as today.
 
@@ -42,7 +42,7 @@ One thing stays outside: **sign-in**. Before the node is unlocked there is no ho
 | 6 | EMIT batch = all or nothing | Batch **returns ids** and can carry an **EXPECT** (fail if an earlier answer moved) | We's operations: find, check, expect, undo |
 | 7 | Definitions were installed by a side door | Installing a model or flow is an **EMIT of a definition tree** | the connector writes definitions as raw links today |
 | 8 | Votes were raw links | Votes and the state of a run are **askable trees** | workflow UI reads approvers, waiting asks, history |
-| 9 | Three signals | Five signals, three kinds of scope | 21 of 41 needs are not data in a space |
+| 9 | Three signals | Five signals, three kinds of scope | 21 of 41 needs are not data in a neighbourhood |
 | 10 | A scope was an object in memory | A scope is an **address** | the app passes the `PerspectiveProxy` around today |
 
 ## 3 · The base (unchanged, short)
@@ -163,7 +163,7 @@ Answer: `RECEIPT ( *ID <address> )` or `REFUSAL`. Refusal kinds follow AD4M's `F
 
 - An interface never writes single edges. It emits one of these trees, and the scope turns it into statements signed by the emitting agent.
 - **Installing social DNA is an EMIT**: `CREATE ( MODEL … )` or `CREATE ( FLOW … )` with the definition tree from section 4. No extra signal.
-- In the home scope the same verb manages spaces: `CREATE ( SPACE … )`, `JOIN ( URI … )`, `PUBLISH ( SPACE … )`, `LEAVE ( SPACE … )`.
+- In the home scope the same verb manages neighbourhoods: `CREATE ( SCOPE … )`, `JOIN ( ADDRESS … )`, `PUBLISH ( SCOPE … )`, `LEAVE ( ADDRESS … )`.
 
 ### DESCRIBE
 
@@ -211,7 +211,7 @@ The unknown cells are the questions for Eric.
 
 ## 7 · Not in v0
 
-AI calls (prompt, interpretation, transcription) · node settings · key custody and devices · call media · cursor paging · more than one order key · order by a count · walks with a limit per level (the space tree may need one form of this on day one; to be checked with James) · getters.
+AI calls (prompt, interpretation, transcription) · node settings · key custody and devices · call media · cursor paging · more than one order key · order by a count · walks with a limit per level (the neighbourhood tree may need one form of this on day one; to be checked with James) · getters.
 
 ## 8 · To decide
 
