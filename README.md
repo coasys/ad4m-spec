@@ -127,7 +127,7 @@ ASK ( PATTERN /RUN/(.*,<t:OPEN_TRANSITION>,.*) )
 capability-gated: a scope that truthfully doesn't claim a capability
 skips the vectors needing it). The
 **real AD4M executor** column is "not run" everywhere: the adapter is
-exercised against a faithful fake client
+exercised against a fake client
 (`packages/adapter-ad4m/test/fake-perspective.ts`), which proves the
 translation layer and nothing more.
 
@@ -139,7 +139,8 @@ translation layer and nothing more.
 | EXPECT (pattern/handle hash pre-condition) | ✅ | ⚠️ pre-check, not atomic (GAPS) | not run | 20, 21 |
 | ASK: value/set/negated tests, `~(...)`, alternation | ✅ | ✅ | not run | 03–07 |
 | ASK: nested relation patterns | ✅ | ✅ | not run | 08 |
-| ASK: repetition `*`/`+`/`?`, walks `%`, `//` descend | ✅ | ❌ no ModelQuery form | not run | 30 (skipped on adapter) |
+| ASK: repetition `*` | ✅ | ⚠️ star-capture idiom only | not run | 08, 56, 60 |
+| ASK: repetition `+`/`?`, walks `%`, `//` descend | ⚠️ claimed as capability (30), parsed by ceptr-js, no vector exercises them | ❌ no ModelQuery form | not run | — |
 | ASK: `!F`, `#` count tests | ⚠️ `!F` not pinned by a vector; ❌ `#` deferred | ❌ both | not run | — |
 | ASK: captures `<c:F>`, `*<c:X>`, unions | ✅ | ⚠️ star-capture idiom only | not run | 08, 41, 60 |
 | ASK: value tests `~` contains, `<`/`>` ranges | ✅ | ✅ | not run | 33, 34 |
@@ -159,7 +160,7 @@ translation layer and nothing more.
 | RESOLVE (`mem` language) | ✅ | ✅ needs expression port | not run | 52 |
 | home scope (`/ME`, `/SCOPE`, JOIN/LEAVE) | ✅ | ✅ | not run | 53, 54 |
 | provenance on statements | ✅ unsigned | ⚠️ signed, `level` semantics not applied | not run | (all) |
-| coverage / seal (signed whole trees) | ✅ in the ceptr-js fork (`ceptr-binding`) | — | not run | ceptr-binding tests |
+| coverage / seal (signed whole trees) | ❌ not used here. Built and tested in the ceptr-js fork only ([coasys/ceptr-js#2](https://github.com/coasys/ceptr-js/pull/2)); this repo depends on the branch without it | ❌ | not run | — |
 | global anchors / IRIs on symbols | ❌ (local names + free strings today) | ❌ | not run | — |
 | CID canonical encoding | ❌ | ❌ | not run | — |
 | languages as protocols (`INTERACTION` trees on DESCRIBE) | ❌ | ❌ | not run | — |
