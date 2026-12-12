@@ -8,8 +8,13 @@
  */
 
 export { createAd4mScope, type Ad4mScopeOptions } from './scope.js';
+export { createAd4mHome, type Ad4mHomeOptions } from './home.js';
 export {
   type Ad4mPerspectivePort, type Ad4mPerspectiveClientPort,
+  type Ad4mNeighbourhoodPort, type Ad4mExpressionPort,
+  type Ad4mAgentPort, type Ad4mPerspectivesPort, type Ad4mNeighbourhoodsPort,
+  type PerspectiveHandleLike, type PerspectiveUnsignedInput,
+  type PerspectiveExpressionLike, type ExpressionRenderedLike,
   type MutateOp, type ParentRef, type Returns, type MutateOptions,
   type PerspectiveMutateResult, type RegisterResult,
   type ShapeJson, type PropertyShapeJson, type Ad4mShapeAction, type Ad4mLink,

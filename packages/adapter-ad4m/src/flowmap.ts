@@ -1,0 +1,291 @@
+/**
+ * flowmap.ts — the spec FLOW tree ↔ SHACLFlow link-set codec, and the
+ * derived RUN tree an ASK `/RUN(…)` matches.
+ *
+ * The link layout mirrors `SHACLFlow.toLinks()` / `fromLinks()`
+ * (ad4m repo, branch dev, commit 942b05b, core/src/shacl/SHACLFlow.ts):
+ *
+ *   {flowUri}   rdf://type → ad4m://Flow
+ *   {flowUri}   ad4m://flowName → literal:string:<name>
+ *   {flowUri}   ad4m://inputTypes → literal:string:<JSON [names]>
+ *   {flowUri}   ad4m://hasState → {stateUri}     (stateUri = `${ns}${name}.${state}`)
+ *   {stateUri}  rdf://type → ad4m://FlowState
+ *   {stateUri}  ad4m://stateName / ad4m://stateValue → literals
+ *   {stateUri}  ad4m://requires → literal:string:<JSON ModelQuery[]>
+ *   {stateUri}  ad4m://consensusRule → literal:string:<JSON {n,fromRole?}>
+ *   {flowUri}   ad4m://hasTransition → {transitionUri}
+ *               (transitionUri = `${ns}${name}.transition/{from}/{to}/{action}`,
+ *                each part RFC 3986-encoded)
+ *   {trUri}     ad4m://actionName / ad4m://fromState / ad4m://toState
+ *   {trUri}     ad4m://transitionActions → literal:string:<JSON actions>
+ *
+ * What changes hands:
+ *   - spec `REQUIRES` is a pattern checked against the RUN's record;
+ *     the AD4M guard is a graph-wide `ModelQuery[]`. The translation
+ *     binds it to the base with `where.id = "$flow.base"` (the
+ *     executor's `id` where-key + the `$flow.base` template — both
+ *     verified on the wire).
+ *   - spec `FROM_ROLE` (a pattern whose capture names the DID field)
+ *     maps to `fromRole: {className, didProperty, where?}` — design
+ *     doc §7.2 Shape 1. Patterns with no DID capture, or more than
+ *     one, refuse `not-supported`.
+ *   - On the way back (DESCRIBE) REQUIRES/FROM_ROLE surface as the
+ *     stored JSON verbatim — a semtrex pattern cannot be recovered
+ *     from a ModelQuery (GAPS.md).
+ */
+
+import { type Tree, t, S, SD, type FlowDef } from '@ad4m-spec/core';
+import type { Ad4mLink, SHACLFlowLike } from './port.js';
+import { decodeLiteral, localName } from './shapes.js';
+
+/** `encodeRFC3986URIComponent` — `encodeURIComponent` plus `!'()*`. */
+export function encodeRFC3986(value: string | number | boolean): string {
+  return encodeURIComponent(value)
+    .replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** `Literal.from(v).toUrl()`. */
+export function literalUrl(v: string | number | boolean): string {
+  if (typeof v === 'boolean') return `literal:boolean:${v}`;
+  if (typeof v === 'number') return `literal:number:${v}`;
+  return `literal:string:${encodeRFC3986(v)}`;
+}
+
+const jsonLiteral = (v: unknown): string =>
+  `literal:string:${encodeRFC3986(JSON.stringify(v))}`;
+
+export function flowUriOf(name: string, namespace: string): string {
+  return `${namespace}${name}Flow`;
+}
+export function stateUriOf(flowName: string, namespace: string, state: string): string {
+  return `${namespace}${flowName}.${state}`;
+}
+export function transitionUriOf(
+  flowName: string, namespace: string, from: string, to: string, action: string,
+): string {
+  return `${namespace}${flowName}.transition/` +
+    `${encodeRFC3986(from)}/${encodeRFC3986(to)}/${encodeRFC3986(action)}`;
+}
+
+// ---- FlowDef + guard translations -> SHACLFlow links ----
+
+/** The `ModelQuery` wire shape a REQUIRES/FROM_ROLE becomes
+ *  (core/src/shacl/SHACLFlow.ts `ModelQuery`). */
+export interface ModelQueryJson {
+  className: string;
+  where?: Record<string, unknown>;
+  didProperty?: string;
+  [extra: string]: unknown;
+}
+
+export interface FlowGuardMap {
+  /** state name → ModelQuery[] for its REQUIRES. */
+  requires?: Map<string, ModelQueryJson[]>;
+  /** state name → the FROM_ROLE ModelQuery inside its CONSENSUS_RULE. */
+  roles?: Map<string, ModelQueryJson>;
+}
+
+/** `SHACLFlowLike` for `addFlow(name, flow)`: the `toLinks()` a
+ *  `SHACLFlow` built from `def` would return, written by hand. */
+export function flowDefToFlow(
+  def: FlowDef, namespace: string, guards: FlowGuardMap = {},
+): SHACLFlowLike {
+  const flowUri = flowUriOf(def.name, namespace);
+  const links: Ad4mLink[] = [
+    { source: flowUri, predicate: 'rdf://type', target: 'ad4m://Flow' },
+    { source: flowUri, predicate: 'ad4m://flowName', target: literalUrl(def.name) },
+  ];
+  if (def.inputTypes.length > 0) {
+    links.push({ source: flowUri, predicate: 'ad4m://inputTypes', target: jsonLiteral(def.inputTypes) });
+  }
+  for (const st of def.states) {
+    const uri = stateUriOf(def.name, namespace, st.name);
+    links.push({ source: flowUri, predicate: 'ad4m://hasState', target: uri });
+    links.push({ source: uri, predicate: 'rdf://type', target: 'ad4m://FlowState' });
+    links.push({ source: uri, predicate: 'ad4m://stateName', target: literalUrl(st.name) });
+    links.push({ source: uri, predicate: 'ad4m://stateValue', target: literalUrl(st.value) });
+    const req = guards.requires?.get(st.name);
+    if (req !== undefined && req.length > 0) {
+      links.push({ source: uri, predicate: 'ad4m://requires', target: jsonLiteral(req) });
+    }
+    if (st.consensus !== undefined) {
+      const rule: { n: number; fromRole?: ModelQueryJson } = { n: st.consensus.n };
+      const role = st.consensus.fromRole !== undefined
+        ? guards.roles?.get(st.name) : undefined;
+      if (role !== undefined) rule.fromRole = role;
+      links.push({ source: uri, predicate: 'ad4m://consensusRule', target: jsonLiteral(rule) });
+    }
+  }
+  for (const tr of def.transitions) {
+    const uri = transitionUriOf(def.name, namespace, tr.fromState, tr.toState, tr.actionName);
+    links.push({ source: flowUri, predicate: 'ad4m://hasTransition', target: uri });
+    links.push({ source: uri, predicate: 'rdf://type', target: 'ad4m://FlowTransition' });
+    links.push({ source: uri, predicate: 'ad4m://actionName', target: literalUrl(tr.actionName) });
+    links.push({
+      source: uri, predicate: 'ad4m://fromState',
+      target: stateUriOf(def.name, namespace, tr.fromState),
+    });
+    links.push({
+      source: uri, predicate: 'ad4m://toState',
+      target: stateUriOf(def.name, namespace, tr.toState),
+    });
+    // ACTIONS: AD4M writes ShapeActions here; spec ACTIONS trees have no
+    // ShapeAction form — they serialize as their JSON selves (GAPS.md).
+    const actions = tr.actions ?? [];
+    links.push({ source: uri, predicate: 'ad4m://transitionActions', target: jsonLiteral(actions) });
+  }
+  return { flowUri, toLinks: () => links };
+}
+
+// ---- stored links -> FLOW def tree (DESCRIBE) ----
+
+const literalString = (target: string): string | undefined => {
+  const v = decodeLiteral(target);
+  return typeof v === 'string' ? v : v !== undefined && v !== null ? String(v) : undefined;
+};
+const literalNumber = (target: string): number | undefined => {
+  const v = decodeLiteral(target);
+  return typeof v === 'number' ? v : undefined;
+};
+const literalJson = (target: string): string | undefined => {
+  const v = decodeLiteral(target);
+  if (typeof v === 'string') return v;
+  if (v === undefined) return undefined;
+  return JSON.stringify(v);
+};
+
+/**
+ * A stored SHACLFlow's links → the spec FLOW definition tree DESCRIBE
+ * shows. `REQUIRES` and `FROM_ROLE` carry the stored ModelQuery JSON
+ * verbatim (a pattern cannot be decoded back — GAPS.md). `inputTypes`
+ * stay flow-level; `consensusRule` reads per-state or flow-level.
+ */
+export function linksToFlowTree(flowUri: string, links: Ad4mLink[]): Tree {
+  const own = links.filter(l => l.source === flowUri);
+  const bySource = new Map<string, Ad4mLink[]>();
+  for (const l of links) {
+    const arr = bySource.get(l.source) ?? [];
+    arr.push(l);
+    bySource.set(l.source, arr);
+  }
+  const pred = (src: string, p: string): string | undefined =>
+    bySource.get(src)?.find(l => l.predicate === p)?.target;
+
+  const kids: Tree[] = [];
+  const name = literalString(pred(flowUri, 'ad4m://flowName') ?? '');
+  kids.push(t(SD.NAME, name ?? localName(flowUri).replace(/Flow$/, '')));
+
+  const itRaw = pred(flowUri, 'ad4m://inputTypes');
+  if (itRaw !== undefined) {
+    try {
+      const types = JSON.parse(literalJson(itRaw) ?? '[]') as string[];
+      for (const ty of types) kids.push(t(SD.INPUT_TYPES, ty));
+    } catch { /* an unparseable inputTypes link is skipped */ }
+  }
+
+  // state URI -> name, for transition endpoints
+  const stateNames = new Map<string, string>();
+  for (const l of own.filter(l => l.predicate === 'ad4m://hasState')) {
+    const uri = l.target;
+    if (uri === undefined) continue;
+    const kids2: Tree[] = [];
+    const sn = literalString(pred(uri, 'ad4m://stateName') ?? '');
+    if (sn !== undefined) {
+      stateNames.set(uri, sn);
+      kids2.push(t(SD.NAME, sn));
+    }
+    const sv = literalNumber(pred(uri, 'ad4m://stateValue') ?? '');
+    if (sv !== undefined) kids2.push(t('VALUE', sv));
+    const req = pred(uri, 'ad4m://requires');
+    if (req !== undefined) kids2.push(t(SD.REQUIRES, literalJson(req) ?? req));
+    const cons = pred(uri, 'ad4m://consensusRule');
+    if (cons !== undefined) {
+      try {
+        const rule = JSON.parse(literalJson(cons) ?? '{}') as { n?: number; fromRole?: unknown };
+        const ck: Tree[] = [];
+        if (typeof rule.n === 'number') ck.push(t(SD.N, rule.n));
+        if (rule.fromRole !== undefined) ck.push(t(SD.FROM_ROLE, JSON.stringify(rule.fromRole)));
+        kids2.push(t(SD.CONSENSUS_RULE, undefined, ...ck));
+      } catch { /* unparseable rule is skipped */ }
+    }
+    kids.push(t(SD.STATE, undefined, ...kids2));
+  }
+  for (const l of own.filter(l => l.predicate === 'ad4m://hasTransition')) {
+    const uri = l.target;
+    if (uri === undefined) continue;
+    const stateOf = (p: string): string | undefined => {
+      const su = pred(uri, p);
+      return su !== undefined ? stateNames.get(su) ?? localName(su) : undefined;
+    };
+    kids.push(t(SD.TRANSITION, undefined,
+      t(SD.ACTION_NAME, literalString(pred(uri, 'ad4m://actionName') ?? '') ?? ''),
+      t(SD.FROM_STATE, stateOf('ad4m://fromState') ?? ''),
+      t(SD.TO_STATE, stateOf('ad4m://toState') ?? ''),
+    ));
+  }
+  return t(SD.FLOW, undefined, ...kids);
+}
+
+// ---- the derived RUN tree ----
+
+/** Hydrated `FlowInstance` row (class `ad4m://FlowInstance`,
+ *  `ad4m://flow/flow_uri` + `ad4m://flow/base`). */
+export interface RunRow {
+  id: string;
+  flowUri: string;
+  subject: string;
+  author?: string;
+  createdAt?: string;
+}
+
+/** Hydrated `FlowTransitionProposal` row with `__links.acceptedBy`. */
+export interface ProposalRow {
+  id: string;
+  flowInstance: string;
+  fromState: string;
+  toState: string;
+  proposer: string;
+  rationale?: string;
+  createdAt?: string;
+  __links?: { acceptedBy?: Array<{ author: string; timestamp: string; data: { target: string } }> };
+}
+
+/**
+ * The RUN tree an ASK `/RUN(…)` matches — the same shape the memory
+ * scope derives: `RUN{prov} ( FLOW, STATE, RECORD,
+ * *PROPOSAL{prov}( TO_STATE, PROPOSER, *ACCEPTED_BY{prov}, FROM_STATE,
+ * ID, ?RATIONALE ) )`. The state comes from `flowStates` (the
+ * executor's own derived fold — never read off the record).
+ */
+export function runRowToTree(
+  row: RunRow, flowName: string, state: string, proposals: ProposalRow[],
+): Tree {
+  const kids: Tree[] = [
+    t(SD.FLOW, flowName),
+    t(SD.STATE, state),
+    t(S.RECORD, row.subject),
+  ];
+  for (const p of proposals) {
+    const pkids: Tree[] = [
+      t(SD.TO_STATE, p.toState),
+      t(SD.PROPOSER, p.proposer),
+      ...(p.__links?.acceptedBy ?? []).map(a => ({
+        symbol: SD.ACCEPTED_BY,
+        value: decodeLiteral(a.data.target) as string,
+        provenance: { author: a.author, time: a.timestamp },
+      })),
+      t(SD.FROM_STATE, p.fromState),
+      t(S.ID, p.id),
+    ];
+    if (p.rationale !== undefined) pkids.push(t(SD.RATIONALE, p.rationale));
+    kids.push({
+      symbol: SD.PROPOSAL,
+      provenance: { author: p.proposer, time: p.createdAt ?? '' },
+      children: pkids,
+    });
+  }
+  return {
+    symbol: SD.RUN, children: kids,
+    provenance: { author: row.author ?? '', time: row.createdAt ?? '' },
+  };
+}

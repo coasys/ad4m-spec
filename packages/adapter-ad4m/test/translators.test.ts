@@ -384,19 +384,27 @@ describe('emitToOps', () => {
     expect(r.value.ops[1].op).toBe('delete');
   });
 
-  test('CREATE(FLOW) -> not-supported EMIT/CREATE/FLOW', async () => {
+  test('CREATE(FLOW) -> install-flow op', async () => {
+    const def = t(SD.FLOW, undefined, t(SD.NAME, 'f'));
     const r = await emitToOps([
-      t(S.CREATE, undefined, t(SD.FLOW, undefined, t(SD.NAME, 'f'))),
+      t(S.CREATE, undefined, def),
     ], new ModelCatalog(), noResolve, NS);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(get(r.refusal, S.WHAT)).toBe('EMIT/CREATE/FLOW');
+    if (!r.ok) throw new Error(JSON.stringify(r.refusal));
+    expect(r.value.flowOps).toEqual([{ kind: 'install-flow', def }]);
+    expect(r.value.ops).toHaveLength(0);
   });
 
-  test('PROPOSE -> not-supported EMIT/PROPOSE', async () => {
-    const r = await emitToOps([t('PROPOSE', undefined, t(S.RECORD, 'x'))],
+  test('PROPOSE -> propose op; missing RUN is invalid EMIT/PROPOSE/RUN', async () => {
+    const r = await emitToOps([
+      t('PROPOSE', undefined, t(SD.RUN, 'mem://9'), t(SD.TO_STATE, 'done')),
+    ], new ModelCatalog(), noResolve, NS);
+    if (!r.ok) throw new Error(JSON.stringify(r.refusal));
+    expect(r.value.flowOps).toEqual([{ kind: 'propose', run: 'mem://9', toState: 'done' }]);
+
+    const bad = await emitToOps([t('PROPOSE', undefined, t(S.RECORD, 'x'))],
       new ModelCatalog(), noResolve, NS);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(get(r.refusal, S.WHAT)).toBe('EMIT/PROPOSE');
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(get(bad.refusal, S.WHAT)).toBe('EMIT/PROPOSE/RUN');
   });
 });
 

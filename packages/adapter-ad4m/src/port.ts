@@ -202,6 +202,34 @@ export interface CallOptions {
   signal?: AbortSignal;
 }
 
+// ---- Signals / expressions / home (wire types, copied too) ----
+
+/** `PerspectiveUnsignedInput` — the unsigned payload of
+ *  `sendSignalU`/`sendBroadcastU`: a links-set like `Perspective`,
+ *  without proofs. */
+export interface PerspectiveUnsignedInput {
+  links: Ad4mLink[];
+}
+
+/** `PerspectiveExpression` — what `addSignalHandler` handlers receive:
+ *  a signed links-set. */
+export interface PerspectiveExpressionLike {
+  author: string;
+  timestamp: string;
+  data: PerspectiveUnsignedInput;
+  proof?: { signature?: string; key?: string; valid?: boolean };
+}
+
+/** `ExpressionRendered` — an `expression.get` answer
+ *  (`ExpressionGeneric` fields). `data` is the language's serialized
+ *  content (the adapter stores JSON trees). */
+export interface ExpressionRenderedLike {
+  author: string;
+  timestamp: string;
+  data: string;
+  proof?: { signature?: string; key?: string; valid?: boolean };
+}
+
 // ---- The ports ----
 
 /**
@@ -269,4 +297,68 @@ export interface Ad4mPerspectivePort {
   acceptFlowProposal(proposalUri: string): Promise<FlowFireOutcome[]>;
   rejectFlowProposal(proposalUri: string): Promise<number>;
   flowStates(instances?: string[]): Promise<FlowStateEntry[]>;
+}
+
+/**
+ * The `NeighbourhoodProxy` calls SIGNAL needs — present only when the
+ * perspective is a neighbourhood (the app hands the proxy it got from
+ * `neighbourhood.joinFromUrl`/`publishFromPerspective` to the adapter).
+ * Signatures as read on commit 942b05b
+ * (core/src/neighbourhood/NeighbourhoodProxy.ts L66-L102): the `U`
+ * variants send unsigned `PerspectiveUnsignedInput` payloads — spec
+ * signals carry no proof (level hosted).
+ */
+export interface Ad4mNeighbourhoodPort {
+  sendSignalU(remoteAgentDid: string, payload: PerspectiveUnsignedInput): Promise<boolean>;
+  sendBroadcastU(
+    payload: PerspectiveUnsignedInput, loopback?: boolean, options?: CallOptions,
+  ): Promise<boolean>;
+  addSignalHandler(handler: (payload: PerspectiveExpressionLike) => void): void;
+  removeSignalHandler(handler: (payload: PerspectiveExpressionLike) => void): void;
+}
+
+/**
+ * The `ExpressionClient` calls RESOLVE needs
+ * (core/src/expression/ExpressionClient.ts L54/L83): `get` answers the
+ * rendered expression, `create` stores `content` under the language and
+ * returns its URL. The adapter serializes trees to JSON and stores them
+ * under the `mem` language — the only one the reference scope hosts.
+ */
+export interface Ad4mExpressionPort {
+  get(url: string, alwaysGet?: boolean): Promise<ExpressionRenderedLike>;
+  create(content: unknown, languageAddress: string): Promise<string>;
+}
+
+/**
+ * The client calls a home scope needs
+ * (core/src/agent/AgentClient.ts `me` L99, core/src/perspectives/
+ * PerspectiveClient.ts `all` L106 / `byUUID` L120 / `add`, and
+ * core/src/neighbourhood/NeighbourhoodClient.ts `joinFromUrl` L51 /
+ * `publishFromPerspective` L34). `me`/`all` are mirror `Live` entries
+ * in the SDK — anything thenable satisfies the port.
+ */
+export interface Ad4mAgentPort {
+  me(): Promise<{ did: string }>;
+}
+
+/** A `PerspectiveHandle` — only the fields the home scope reads. */
+export interface PerspectiveHandleLike {
+  uuid: string;
+  name?: string;
+  /** `neighbourhood.sharedUrl` when the perspective backs a neighbourhood. */
+  sharedUrl?: string;
+}
+
+export interface Ad4mPerspectivesPort {
+  all(): Promise<PerspectiveHandleLike[]>;
+  byUUID(uuid: string): Promise<PerspectiveHandleLike | null>;
+  add(name: string): Promise<PerspectiveHandleLike>;
+  remove(uuid: string): Promise<PerspectiveHandleLike | null>;
+}
+
+export interface Ad4mNeighbourhoodsPort {
+  joinFromUrl(url: string, options?: CallOptions): Promise<PerspectiveHandleLike>;
+  publishFromPerspective(
+    perspectiveUUID: string, linkLanguage: string, meta: PerspectiveUnsignedInput,
+  ): Promise<string>;
 }

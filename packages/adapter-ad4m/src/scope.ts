@@ -3,34 +3,61 @@
  * out by an AD4M perspective through `Ad4mPerspectivePort`.
  *
  *   ASK      -> patternToModelQuery + `modelQuery` (+`subscribe` for LIVE,
- *               re-answers pushed through `onQueryUpdate`)
- *   EMIT     -> emitToOps + `registerShapes` (model installs) + `mutate`
- *   DESCRIBE -> `shapes` + `sdnaFlows` + a hand-written CAPABILITIES
+ *               re-answers pushed through `onQueryUpdate`); a `/RUN(…)`
+ *               pattern goes to the derived-run pipeline (`runMatches` —
+ *               FlowInstance + FlowTransitionProposal rows + `flowStates`)
+ *   EMIT     -> emitToOps + `registerShapes` (model installs) +
+ *               `addFlow` (flow installs) + `mutate` + the flow calls
+ *               (`proposeFlowTransition`, `acceptFlowProposal`,
+ *               `rejectFlowProposal`)
+ *   DESCRIBE -> `shapes` + `sdnaFlows`/`getFlow` + a hand-written CAPABILITIES
+ *   SIGNAL   -> `sendSignalU`/`sendBroadcastU` on the neighbourhood port;
+ *               received payloads land on `on('signal:<tag>')` listeners
+ *   RESOLVE  -> `expression.get`/`expression.create` on the expression
+ *               port (the `mem` language only — others error through as
+ *               `not-supported`)
  *   CANCEL   -> `disposeQuerySubscription`
- *   SIGNAL, RESOLVE, flows, ENVELOPE/FOR, `~<>"#` in patterns, `!`, `%`,
- *   other EMIT ops -> REFUSAL `not-supported` with WHAT
  *
  * Single-agent rule (as the spec wants it): a signal naming an author
  * other than the scope's agent is refused `not-allowed` — the executor
- * can only sign as its own agent anyway.
+ * can only sign as its own agent anyway. `as(agent)` exists only when
+ * the caller wires `viewFor` (a second executor/perspective per agent);
+ * without it MULTI_AGENT is not claimed.
  */
 
 import {
-  type Tree, type Scope, t, child, get,
+  type Tree, type TreeValue, type Scope, t, child, get,
   S, SD, refusal, receipt, matchNode, answerHash, symbolName,
+  readFlowDef, flowStateOf,
 } from '@ad4m-spec/core';
 import {
   type SemTable, createBindingTable, ensureSymbol, installModelSymbols,
+  splitValueTests, parsePattern, patternToAst,
 } from '@ad4m-spec/ceptr-binding';
 import {
-  type Ad4mPerspectivePort, type QueryUpdate, type QueryLagged,
+  type Ad4mPerspectivePort, type Ad4mNeighbourhoodPort,
+  type Ad4mExpressionPort, type QueryUpdate, type QueryLagged,
+  type FlowOutputRef, type SHACLFlowLike,
 } from './port.js';
-import { ModelCatalog, shapeToModel, localName } from './shapes.js';
+import { ModelCatalog, shapeToModel, localName, decodeLiteral } from './shapes.js';
 import type { ShapeJson } from './port.js';
-import { patternToModelQuery, type TranslatedQuery, type CapturePlan } from './query.js';
-import { emitToOps } from './emit.js';
+import {
+  patternToModelQuery, type TranslatedQuery, type CapturePlan,
+  type WhereClause,
+} from './query.js';
+import { emitToOps, type FlowOp } from './emit.js';
 import { rowsToMatches } from './rows.js';
-import { capabilitiesTree } from './capabilities.js';
+import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
+import {
+  flowDefToFlow, linksToFlowTree, runRowToTree,
+  type FlowGuardMap, type ModelQueryJson, type ProposalRow,
+} from './flowmap.js';
+import { askCandidates, type Candidate } from './candidates.js';
+
+/** The hard-wired flow classes (executor SDNA, `FlowModels.ts`): the
+ *  on-graph class names are `FlowInstance` / `FlowTransitionProposal`. */
+const FLOW_INSTANCE_CLASS = 'FlowInstance';
+const FLOW_PROPOSAL_CLASS = 'FlowTransitionProposal';
 
 export interface Ad4mScopeOptions {
   perspective: Ad4mPerspectivePort;
@@ -40,6 +67,19 @@ export interface Ad4mScopeOptions {
   namespace?: string;
   /** The scope's own address — SCOPE children are checked against it. */
   address?: string;
+  /** Neighbourhood proxy for SIGNAL — absent when the perspective is
+   *  not a neighbourhood (SIGNAL then refuses `not-supported`). */
+  neighbourhood?: Ad4mNeighbourhoodPort;
+  /** Expression client for RESOLVE — absent when the host wires none. */
+  expressions?: Ad4mExpressionPort;
+  /** Second-agent views: `as(agent)` returns a scope on the
+   *  perspective+neighbourhood pair this returns (e.g. another executor
+   *  connection). Absent → `as` returns a refusing scope and
+   *  MULTI_AGENT is not claimed. */
+  viewFor?: (agent: string) => {
+    perspective: Ad4mPerspectivePort;
+    neighbourhood?: Ad4mNeighbourhoodPort;
+  };
 }
 
 interface LiveAsk {
@@ -48,6 +88,9 @@ interface LiveAsk {
   classNames: string[];
   queryJson: string;
   captures: CapturePlan[];
+  /** Derived-answer re-evaluation (RUN asks) — the wire subscription
+   *  only fires the re-answer; the answer comes from `reanswer`. */
+  reanswer?: () => Promise<Tree[]>;
   /** contentHash of the last answer sent for this ask. */
   lastHash: string;
 }
@@ -61,6 +104,12 @@ class Ad4mScope implements Scope {
   private readonly agent: string;
   private readonly namespace: string;
   private readonly address: string;
+  private readonly neighbourhood?: Ad4mNeighbourhoodPort;
+  private readonly expressions?: Ad4mExpressionPort;
+  private readonly viewFor?: (agent: string) => {
+    perspective: Ad4mPerspectivePort;
+    neighbourhood?: Ad4mNeighbourhoodPort;
+  };
 
   private sem: SemTable = createBindingTable();
   private catalog = new ModelCatalog();
@@ -68,6 +117,8 @@ class Ad4mScope implements Scope {
   private modelsLoaded = false;
   private live = new Map<string, LiveAsk>();
   private listeners = new Map<string, Set<(answer: Tree) => void>>();
+  private signalListeners = new Map<string, Set<(answer: Tree) => void>>();
+  private signalHandler?: (payload: { author: string; timestamp: string; data: { links: Array<{ source: string; predicate: string | null; target: string }> } }) => void;
   private handleCounter = 0;
   private unlistenUpdates?: () => void;
 
@@ -76,9 +127,41 @@ class Ad4mScope implements Scope {
     this.agent = opts.agent;
     this.namespace = opts.namespace ?? 'spec://';
     this.address = opts.address ?? `perspective://${opts.perspective.uuid}`;
+    this.neighbourhood = opts.neighbourhood;
+    this.expressions = opts.expressions;
+    this.viewFor = opts.viewFor;
+  }
+
+  /** Another agent's view on the same neighbourhood — `viewFor` hands
+   *  back the perspective+neighbourhood that agent's connection exposes
+   *  (a real executor signs as its own agent; a second agent is a
+   *  second connection). Without `viewFor` the view is honest about
+   *  not existing: a scope that refuses everything `not-allowed`. */
+  as(agentId: string): Scope {
+    if (this.viewFor === undefined) return refuseScope(agentId);
+    const view = this.viewFor(agentId);
+    return new Ad4mScope({
+      perspective: view.perspective,
+      agent: agentId,
+      namespace: this.namespace,
+      neighbourhood: view.neighbourhood,
+      expressions: this.expressions,
+      viewFor: this.viewFor,
+    });
   }
 
   on(handle: string, listener: (answer: Tree) => void): () => void {
+    if (handle.startsWith('signal:')) {
+      const tag = handle.slice('signal:'.length);
+      let set = this.signalListeners.get(tag);
+      if (!set) {
+        set = new Set();
+        this.signalListeners.set(tag, set);
+      }
+      set.add(listener);
+      this.ensureSignalHandler();
+      return () => set!.delete(listener);
+    }
     let set = this.listeners.get(handle);
     if (!set) {
       set = new Set();
@@ -100,8 +183,8 @@ class Ad4mScope implements Scope {
         case S.EMIT: return await this.onEmit(signal);
         case S.DESCRIBE: return await this.onDescribe(signal);
         case S.CANCEL: return await this.onCancel(signal);
-        case S.SIGNAL: return refusal('not-supported', 'SIGNAL');
-        case S.RESOLVE: return refusal('not-supported', 'RESOLVE');
+        case S.SIGNAL: return await this.onSignal(signal);
+        case S.RESOLVE: return await this.onResolve(signal);
         default:
           return refusal('invalid', 'SIGNAL', `unknown signal ${signal.symbol}`);
       }
@@ -136,6 +219,21 @@ class Ad4mScope implements Scope {
 
   // ---- ASK ----
 
+  /** `/RUN(…)` needs the derived-tree path; everything else modelQueries. */
+  private isRunPattern(pattern: string): boolean {
+    try {
+      const { pattern: stripped } = splitValueTests(pattern);
+      const ast = patternToAst(this.sem, parsePattern(this.sem, stripped));
+      if (ast.kind === 'descend') return this.astRootRun(ast.of);
+      return this.astRootRun(ast);
+    } catch {
+      return false;
+    }
+  }
+  private astRootRun(ast: ReturnType<typeof patternToAst>): boolean {
+    return ast.kind === 'symbol' && ast.symbols.length === 1 && ast.symbols[0] === SD.RUN;
+  }
+
   private async onAsk(signal: Tree): Promise<Tree> {
     for (const c of signal.children ?? []) {
       if (!([S.SCOPE, S.PATTERN, S.ENVELOPE, S.LIVE] as string[]).includes(c.symbol)) {
@@ -153,6 +251,11 @@ class Ad4mScope implements Scope {
     const live = child(signal, S.LIVE) !== undefined;
 
     await this.ensureModels();
+
+    if (this.isRunPattern(patternNode.value)) {
+      return this.onRunAsk(patternNode.value, env, live);
+    }
+
     const tq = patternToModelQuery(this.sem, this.catalog, patternNode.value, env, { agent: this.agent });
     if (!tq.ok) return tq.refusal;
     const { classNames, query, captures } = tq.value;
@@ -188,6 +291,113 @@ class Ad4mScope implements Scope {
     return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...kids);
   }
 
+  /** `/RUN` ASK: derived run trees matched client-side. LIVE watches
+   *  both flow classes — any run or proposal commit re-answers. */
+  private async onRunAsk(pattern: string, env: Tree | undefined, live: boolean): Promise<Tree> {
+    const reanswer = async (): Promise<Tree[]> => {
+      const r = await this.runMatches(pattern, env);
+      if (!r.ok) throw new Error('run ask refused');
+      return r.value;
+    };
+    const first = await this.runMatches(pattern, env);
+    if (!first.ok) return first.refusal;
+    if (!live) return t(S.MATCHES, undefined, ...first.value);
+
+    let sub;
+    try {
+      sub = await this.perspective.client.subscribe(
+        this.perspective.uuid,
+        { className: [FLOW_INSTANCE_CLASS, FLOW_PROPOSAL_CLASS], queryJson: '{}' },
+      );
+    } catch (e) {
+      return this.portError('ASK', e);
+    }
+    this.listenUpdates();
+    const handle = `live-${++this.handleCounter}`;
+    this.live.set(handle, {
+      handle, subscriptionId: sub.subscriptionId,
+      classNames: [FLOW_INSTANCE_CLASS, FLOW_PROPOSAL_CLASS], queryJson: '{}',
+      captures: [], reanswer, lastHash: contentHash(first.value),
+    });
+    return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...first.value);
+  }
+
+  /** Derived RUN candidates → matched answer children. */
+  private async runMatches(pattern: string, env: Tree | undefined): Promise<
+    { ok: true; value: Tree[] } | { ok: false; refusal: Tree }
+  > {
+    let candidates: Candidate[];
+    try {
+      candidates = await this.runCandidates();
+    } catch (e) {
+      return { ok: false, refusal: this.portError('ASK', e) };
+    }
+    return askCandidates(this.sem, pattern, env, candidates, { self: this.agent });
+  }
+
+  /** The derived RUN tree of every `FlowInstance` row: the state from
+   *  `flowStates` (the executor's fold), proposals hydrated with their
+   *  `acceptedBy` link rows. */
+  private async runCandidates(): Promise<Candidate[]> {
+    let runs, proposals;
+    try {
+      runs = await this.perspective.modelQuery(
+        FLOW_INSTANCE_CLASS,
+        JSON.stringify({ links: ['flowUri', 'subject'] }),
+      );
+    } catch {
+      return []; // a perspective without the flow classes hosts no runs
+    }
+    try {
+      proposals = await this.perspective.modelQuery(
+        FLOW_PROPOSAL_CLASS,
+        JSON.stringify({
+          links: ['flowInstance', 'fromState', 'toState', 'proposer', 'rationale', 'acceptedBy'],
+        }),
+      );
+    } catch {
+      proposals = { instances: [] };
+    }
+
+    const uriToName = new Map<string, string>();
+    for (const name of await this.perspective.sdnaFlows()) {
+      try {
+        const f = await this.perspective.getFlow(name);
+        if (f !== null) uriToName.set(f.flowUri, name);
+      } catch { /* a flow that reads back broken still leaves its runs */ }
+    }
+    const ids = runs.instances.map((r: { id: string }) => r.id);
+    const states = new Map<string, string>();
+    try {
+      for (const e of await this.perspective.flowStates(ids)) {
+        states.set(e.instance, e.currentState ?? '');
+      }
+    } catch { /* without a derive the answer simply lacks states */ }
+
+    const byRun = new Map<string, ProposalRow[]>();
+    for (const p of proposals.instances as ProposalRow[]) {
+      const list = byRun.get(p.flowInstance) ?? [];
+      list.push(p);
+      byRun.set(p.flowInstance, list);
+    }
+    for (const list of byRun.values()) {
+      list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
+    }
+
+    return (runs.instances as Array<{
+      id: string; flowUri: string; subject: string; author?: string; createdAt?: string;
+    }>).map((row, i) => ({
+      address: row.id,
+      seq: i,
+      tree: runRowToTree(
+        row,
+        uriToName.get(row.flowUri) ?? localName(row.flowUri).replace(/Flow$/, ''),
+        states.get(row.id) ?? '',
+        byRun.get(row.id) ?? [],
+      ),
+    }));
+  }
+
   private answerKids(result: unknown, captures: CapturePlan[], classNames: string[]): Tree[] {
     const r = result as { instances?: any[]; totalCount?: number };
     const kids: Tree[] = [];
@@ -212,7 +422,8 @@ class Ad4mScope implements Scope {
         try {
           const r = await this.perspective.client.resyncSubscription(
             this.perspective.uuid, live.subscriptionId);
-          this.maybePush(live, r.result);
+          if (live.reanswer !== undefined) this.pushKids(live, await live.reanswer());
+          else this.maybePush(live, r.result);
         } catch { /* a dead subscription is cleaned up at CANCEL */ }
       }
       return;
@@ -220,6 +431,10 @@ class Ad4mScope implements Scope {
     const up = update as QueryUpdate;
     const live = [...this.live.values()].find(l => l.subscriptionId === up.subscriptionId);
     if (live === undefined) return;
+    if (live.reanswer !== undefined) {
+      try { this.pushKids(live, await live.reanswer()); } catch { /* refused */ }
+      return;
+    }
     if (up.result !== undefined) {
       this.maybePush(live, up.result);
       return;
@@ -234,7 +449,10 @@ class Ad4mScope implements Scope {
   }
 
   private maybePush(live: LiveAsk, result: unknown): void {
-    const kids = this.answerKids(result, live.captures, live.classNames);
+    this.pushKids(live, this.answerKids(result, live.captures, live.classNames));
+  }
+
+  private pushKids(live: LiveAsk, kids: Tree[]): void {
     const h = contentHash(kids);
     if (h === live.lastHash) return;
     live.lastHash = h;
@@ -245,6 +463,7 @@ class Ad4mScope implements Scope {
   /** Re-run a live ask's query (EXPECT with HANDLE uses the same path as
    *  a pushed answer would carry). */
   private async runLive(live: LiveAsk): Promise<Tree[]> {
+    if (live.reanswer !== undefined) return live.reanswer();
     const result = await this.perspective.modelQuery(live.classNames, live.queryJson);
     return this.answerKids(result, live.captures, live.classNames);
   }
@@ -275,14 +494,11 @@ class Ad4mScope implements Scope {
       if (r) return r;
     }
 
-    const plan = await emitToOps(
-      opTrees, this.catalog,
-      async uri => {
-        const classes = (await this.perspective.subjectClassesOf([uri]))[uri];
-        return classes !== undefined && classes.length > 0 ? localName(classes[0]) : undefined;
-      },
-      this.namespace,
-    );
+    const resolveClass = async (uri: string) => {
+      const classes = (await this.perspective.subjectClassesOf([uri]))[uri];
+      return classes !== undefined && classes.length > 0 ? localName(classes[0]) : undefined;
+    };
+    const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace);
     if (!plan.ok) return plan.refusal;
 
     // installs first — they do NOT ride the mutate's atomicity (GAPS.md)
@@ -300,20 +516,273 @@ class Ad4mScope implements Scope {
         installModelSymbols(this.sem, i.def);
       }
     }
+    // flow installs ride the same phase — `addFlow` is its own write
+    const flowIds = new Array<string | undefined>(plan.value.flowOps.length);
+    for (let i = 0; i < plan.value.flowOps.length; i++) {
+      const op = plan.value.flowOps[i];
+      if (op.kind !== 'install-flow') continue;
+      const r = await this.installFlow(op.def);
+      if (r) return r;
+    }
 
-    if (plan.value.ops.length === 0) return receipt();
+    let mutIds: string[] = [];
+    if (plan.value.ops.length > 0) {
+      let result;
+      try {
+        result = await this.perspective.mutate(plan.value.ops);
+      } catch (e) {
+        return this.portError('EMIT', e);
+      }
+      mutIds = result.ids;
+    }
 
+    // the remaining flow ops, in EMIT order
+    for (let i = 0; i < plan.value.flowOps.length; i++) {
+      const op = plan.value.flowOps[i];
+      if (op.kind === 'install-flow') continue;
+      const r = await this.flowOp(op);
+      if (r.refusal) return r.refusal;
+      flowIds[i] = r.id;
+    }
+
+    const ids: string[] = [];
+    for (const slot of plan.value.receipt) {
+      const id = slot.src === 'mut' ? mutIds[slot.i] : flowIds[slot.i];
+      if (id !== undefined) ids.push(id);
+    }
+    return receipt(...ids);
+  }
+
+  // ---- EMIT flow ops ----
+
+  /** `CREATE ( FLOW … )` → `readFlowDef` + `addFlow` (SHACLFlow links,
+   *  REQUIRES/FROM_ROLE patterns translated to `ModelQuery` guards). */
+  private async installFlow(defTree: Tree): Promise<Tree | undefined> {
+    const r = readFlowDef(defTree);
+    if ('error' in r) return refusal('invalid', r.error.what, r.error.message);
+    const def = r.def;
+    if (def.states.length === 0) {
+      return refusal('invalid', 'FLOW', `flow '${def.name}' declares no states`);
+    }
+    let names: string[] = [];
+    try {
+      names = await this.perspective.sdnaFlows();
+    } catch (e) {
+      return this.portError('EMIT/CREATE/FLOW', e);
+    }
+    if (names.includes(def.name)) {
+      return refusal('already-exists', 'CREATE/FLOW', `flow '${def.name}' already installed`);
+    }
+    const guards: FlowGuardMap = { requires: new Map(), roles: new Map() };
+    for (const st of def.states) {
+      if (st.requires !== undefined) {
+        const mq = this.patternToFlowQuery(st.requires, 'requires');
+        if (!mq.ok) return mq.refusal;
+        guards.requires!.set(st.name, [mq.value]);
+      }
+      if (st.consensus?.fromRole !== undefined) {
+        const mq = this.patternToFlowQuery(st.consensus.fromRole, 'role');
+        if (!mq.ok) return mq.refusal;
+        guards.roles!.set(st.name, mq.value);
+      }
+    }
+    try {
+      await this.perspective.addFlow(def.name, flowDefToFlow(def, this.namespace, guards));
+    } catch (e) {
+      return this.portError('EMIT/CREATE/FLOW', e);
+    }
+    return undefined;
+  }
+
+  /**
+   * A spec REQUIRES/FROM_ROLE pattern → the executor's `ModelQuery`.
+   * REQUIRES patterns bind to the run's record: `where.id =
+   * "$flow.base"` — the executor substitutes the token against the
+   * instance. FROM_ROLE needs exactly one captured field — the
+   * `didProperty` the engine reads the member DID from.
+   */
+  private patternToFlowQuery(
+    pattern: string, kind: 'requires' | 'role',
+  ): { ok: true; value: ModelQueryJson } | { ok: false; refusal: Tree } {
+    const what = kind === 'requires' ? 'CREATE/FLOW/REQUIRES' : 'CREATE/FLOW/FROM_ROLE';
+    const tq = patternToModelQuery(this.sem, this.catalog, pattern, undefined, { agent: this.agent });
+    if (!tq.ok) {
+      return { ok: false, refusal: refusal('not-supported', what, stripPrefix(tq.refusal)) };
+    }
+    if (tq.value.classNames.length !== 1) {
+      return {
+        ok: false,
+        refusal: refusal('not-supported', what, 'a multi-class pattern has no ModelQuery form'),
+      };
+    }
+    const where = conditionsToModelQuery(tq.value.query.where ?? {});
+    if (where === null) {
+      return {
+        ok: false,
+        refusal: refusal('not-supported', what, 'the pattern conditions have no ModelQuery form'),
+      };
+    }
+    const mq: ModelQueryJson = { className: tq.value.classNames[0] };
+    if (kind === 'requires') {
+      mq.where = { ...where, id: '$flow.base' };
+      return { ok: true, value: mq };
+    }
+    // role: exactly one captured field names the DID carrier
+    const caps = tq.value.captures.filter(c => c.kind === 'fields' && c.props.length === 1);
+    if (caps.length !== 1 || tq.value.captures.length !== 1) {
+      return {
+        ok: false,
+        refusal: refusal('not-supported', what,
+          'a FROM_ROLE pattern needs exactly one <name:FIELD> capture'),
+      };
+    }
+    mq.didProperty = caps[0].props[0];
+    if (Object.keys(where).length > 0) mq.where = where;
+    return { ok: true, value: mq };
+  }
+
+  /** `CREATE ( RUN ( FLOW "n", RECORD <addr> ) )` → a `FlowInstance`
+   *  record — `FlowInstance.start`: an existing run on the same
+   *  (flow, record) answers with its own URI, no second mint. */
+  private async createRun(flowName: string, record: string): Promise<{ id?: string; refusal?: Tree }> {
+    let flow: SHACLFlowLike | null;
+    try {
+      flow = await this.perspective.getFlow(flowName);
+    } catch (e) {
+      return { refusal: this.portError('CREATE/RUN/FLOW', e) };
+    }
+    if (flow === null) {
+      return { refusal: refusal('not-found', 'CREATE/RUN/FLOW', `unknown flow '${flowName}'`) };
+    }
+    const classes = (await this.perspective.subjectClassesOf([record]))[record];
+    if (classes === undefined || classes.length === 0) {
+      return { refusal: refusal('not-found', 'CREATE/RUN/RECORD', `no record ${record}`) };
+    }
+    const inputTypes = flowInputTypes(flow);
+    if (inputTypes.length > 0 && !inputTypes.includes('any')
+        && !inputTypes.includes(localName(classes[0]))) {
+      return {
+        refusal: refusal('invalid', 'CREATE/RUN',
+          `record of '${localName(classes[0])}' is not an input type of '${flowName}'`),
+      };
+    }
+    let existing;
+    try {
+      existing = await this.perspective.modelQuery(
+        FLOW_INSTANCE_CLASS,
+        JSON.stringify({ where: { flowUri: flow.flowUri, subject: record } }),
+      );
+    } catch { existing = { instances: [] }; }
+    if (existing.instances.length > 0) return { id: existing.instances[0].id };
     let result;
     try {
-      result = await this.perspective.mutate(plan.value.ops);
+      result = await this.perspective.mutate([{
+        op: 'create', class: FLOW_INSTANCE_CLASS,
+        values: { flowUri: flow.flowUri, subject: record },
+      }]);
     } catch (e) {
-      return this.portError('EMIT', e);
+      return { refusal: this.portError('CREATE/RUN', e) };
     }
-    const ids: string[] = [];
-    plan.value.ops.forEach((op, i) => {
-      if (op.op === 'create') ids.push(result.ids[i]);
-    });
-    return receipt(...ids);
+    return { id: result.ids[0] };
+  }
+
+  /** The non-install flow ops, in EMIT order. */
+  private async flowOp(op: FlowOp): Promise<{ id?: string; refusal?: Tree }> {
+    switch (op.kind) {
+      case 'create-run':
+        return this.createRun(op.flowName, op.record);
+      case 'propose':
+        return this.flowPropose(op);
+      case 'accept':
+      case 'reject': {
+        const call = op.kind === 'accept'
+          ? () => this.perspective.acceptFlowProposal(op.proposal)
+          : () => this.perspective.rejectFlowProposal(op.proposal);
+        try {
+          await call();
+        } catch (e) {
+          // `no-proposal`/`no-instance` pin the missing node (`.../PROPOSAL`);
+          // the move refusals (`not-your-proposal` …) name the op itself
+          const k = (e as { data?: { kind?: string } })?.data?.kind;
+          const what = k === 'no-proposal' || k === 'no-instance'
+            ? `EMIT/${op.kind.toUpperCase()}/PROPOSAL` : `EMIT/${op.kind.toUpperCase()}`;
+          return { refusal: refusal(errorKind(e), what, errorMessage(e)) };
+        }
+        return { id: op.proposal };
+      }
+    }
+    return {};
+  }
+
+  private async flowPropose(
+    op: Extract<FlowOp, { kind: 'propose' }>,
+  ): Promise<{ id?: string; refusal?: Tree }> {
+    let classes;
+    try {
+      classes = (await this.perspective.subjectClassesOf([op.run]))[op.run];
+    } catch (e) {
+      return { refusal: this.portError('EMIT/PROPOSE', e) };
+    }
+    if (classes === undefined || localName(classes[0]) !== FLOW_INSTANCE_CLASS) {
+      return { refusal: refusal('not-found', 'EMIT/PROPOSE', `no-instance: no run ${op.run}`) };
+    }
+    // declared-state pre-check: the executor answers `not-reachable`
+    // (not-allowed) for a real state with no edge — a state the flow
+    // does not declare at all is the spec's `invalid` case, and only
+    // the caller can tell them apart.
+    const flowOf = await this.flowOfRun(op.run);
+    if (flowOf !== undefined) {
+      const def = flowDefOf(flowOf);
+      if (def !== undefined && flowStateOf(def, op.toState) === undefined) {
+        return {
+          refusal: refusal('invalid', 'EMIT/PROPOSE/TO_STATE', `no such state '${op.toState}'`),
+        };
+      }
+    }
+    let outputs: FlowOutputRef[] | undefined;
+    if (op.outputs !== undefined) {
+      outputs = [];
+      for (const c of op.outputs.children ?? []) {
+        if (c.symbol !== S.RECORD || typeof c.value !== 'string') {
+          return {
+            refusal: refusal('not-supported', 'EMIT/PROPOSE/OUTPUTS',
+              'OUTPUTS takes RECORD children (each resolves to {className, id})'),
+          };
+        }
+        const cls = (await this.perspective.subjectClassesOf([c.value]))[c.value];
+        if (cls === undefined || cls.length === 0) {
+          return {
+            refusal: refusal('not-found', 'EMIT/PROPOSE/OUTPUTS', `no record ${c.value}`),
+          };
+        }
+        outputs.push({ className: localName(cls[0]), id: c.value });
+      }
+    }
+    try {
+      const res = await this.perspective.proposeFlowTransition(
+        op.run, op.toState,
+        typeof op.rationale === 'string' ? op.rationale : undefined,
+        outputs,
+      );
+      return { id: res.proposalUri };
+    } catch (e) {
+      return { refusal: this.portError('EMIT/PROPOSE', e) };
+    }
+  }
+
+  /** The run's flow: `flowUri` → the registered `SHACLFlowLike`. */
+  private async flowOfRun(run: string): Promise<SHACLFlowLike | undefined> {
+    try {
+      const r = await this.perspective.modelQuery(
+        FLOW_INSTANCE_CLASS, JSON.stringify({ where: { id: run } }));
+      const uri = r.instances[0]?.flowUri;
+      if (typeof uri !== 'string') return undefined;
+      for (const name of await this.perspective.sdnaFlows()) {
+        const f = await this.perspective.getFlow(name);
+        if (f !== null && f.flowUri === uri) return f;
+      }
+    } catch { /* no def → the executor's own checks decide */ }
+    return undefined;
   }
 
   private async checkExpect(e: Tree): Promise<Tree | undefined> {
@@ -325,15 +794,23 @@ class Ad4mScope implements Scope {
     const handleNode = child(e, S.HANDLE);
     let actual: string;
     if (patternNode !== undefined && typeof patternNode.value === 'string') {
-      const tq = patternToModelQuery(this.sem, this.catalog, patternNode.value, undefined, { agent: this.agent });
-      if (!tq.ok) return tq.refusal;
-      let result;
-      try {
-        result = await this.perspective.modelQuery(tq.value.classNames, JSON.stringify(tq.value.query));
-      } catch (err) {
-        return this.portError('ASK', err);
+      let kids: Tree[];
+      if (this.isRunPattern(patternNode.value)) {
+        const r = await this.runMatches(patternNode.value, undefined);
+        if (!r.ok) return r.refusal;
+        kids = r.value;
+      } else {
+        const tq = patternToModelQuery(this.sem, this.catalog, patternNode.value, undefined, { agent: this.agent });
+        if (!tq.ok) return tq.refusal;
+        let result;
+        try {
+          result = await this.perspective.modelQuery(tq.value.classNames, JSON.stringify(tq.value.query));
+        } catch (err) {
+          return this.portError('ASK', err);
+        }
+        kids = this.answerKids(result, tq.value.captures, tq.value.classNames);
       }
-      actual = contentHash(this.answerKids(result, tq.value.captures, tq.value.classNames));
+      actual = contentHash(kids);
     } else if (handleNode !== undefined && typeof handleNode.value === 'string') {
       const live = this.live.get(handleNode.value);
       if (live === undefined) {
@@ -373,6 +850,125 @@ class Ad4mScope implements Scope {
     return t(S.RECEIPT, undefined, t(S.HANDLE, handle.value));
   }
 
+  // ---- SIGNAL ----
+
+  /** `SIGNAL ( TAG "t", ?TO <did>, PAYLOAD ( tree ) )` → a
+   *  `sendSignalU`/`sendBroadcastU` call. The payload tree travels as
+   *  one JSON literal on `ad4m://signal/<tag>` — AD4M signals carry a
+   *  Perspective (a links-set); a single link is the faithful carrier
+   *  (GAPS.md). */
+  private async onSignal(signal: Tree): Promise<Tree> {
+    const badScope = this.checkScope(signal);
+    if (badScope) return badScope;
+    if (this.neighbourhood === undefined) {
+      return refusal('not-supported', 'SIGNAL', 'no neighbourhood on this perspective');
+    }
+    const tag = get(signal, S.TAG);
+    if (typeof tag !== 'string') {
+      return refusal('invalid', 'SIGNAL/TAG', 'SIGNAL needs a TAG');
+    }
+    const payload = child(signal, S.PAYLOAD);
+    const payloadTree = payload?.children?.[0] ?? payload;
+    if (payloadTree === undefined) {
+      return refusal('invalid', 'SIGNAL/PAYLOAD', 'SIGNAL needs a PAYLOAD');
+    }
+    const to = get(signal, S.TO);
+    if (to !== undefined && typeof to !== 'string') {
+      return refusal('invalid', 'SIGNAL/TO', 'TO takes an agent id');
+    }
+    const wire = {
+      links: [{
+        source: 'ad4m://self',
+        predicate: `ad4m://signal/${encodeURIComponent(tag)}`,
+        target: `literal:string:${encodeURIComponent(JSON.stringify(stripProv(payloadTree)))}`,
+      }],
+    };
+    try {
+      if (to !== undefined) await this.neighbourhood.sendSignalU(to, wire);
+      else await this.neighbourhood.sendBroadcastU(wire, false);
+    } catch (e) {
+      return this.portError('SIGNAL', e);
+    }
+    return receipt();
+  }
+
+  /** Neighbourhood signals → `signal:<tag>` listeners, provenance
+   *  `author` + `via` the scope address (level hosted — the `U` send
+   *  writes no proof). */
+  private ensureSignalHandler(): void {
+    if (this.neighbourhood === undefined || this.signalHandler !== undefined) return;
+    this.signalHandler = (expr) => {
+      const link = expr.data.links.find(l => typeof l.predicate === 'string'
+        && l.predicate.startsWith('ad4m://signal/'));
+      if (link === undefined) return;
+      const tag = decodeURIComponent(link.predicate!.slice('ad4m://signal/'.length));
+      const decoded = decodeLiteral(link.target);
+      let tree: Tree | undefined;
+      if (typeof decoded === 'string') {
+        try { tree = JSON.parse(decoded) as Tree; } catch { tree = undefined; }
+      }
+      if (tree === undefined) return;
+      const received: Tree = {
+        ...tree,
+        provenance: { author: expr.author, time: expr.timestamp, via: this.address },
+      };
+      for (const l of this.signalListeners.get(tag) ?? []) l(received);
+    };
+    this.neighbourhood.addSignalHandler(this.signalHandler);
+  }
+
+  // ---- RESOLVE ----
+
+  /** `RESOLVE ( GET <url> )` → `expression.get`; `RESOLVE ( PUT ( KIND
+   *  <lang>, VALUE ( tree ) ) )` → `expression.create` — the tree
+   *  serialized to JSON. The language kind passes straight through as
+   *  `languageAddress`: a language the executor does not host errors
+   *  back `not-supported`. */
+  private async onResolve(signal: Tree): Promise<Tree> {
+    if (this.expressions === undefined) {
+      return refusal('not-supported', 'RESOLVE', 'no expression service on this host');
+    }
+    for (const c of signal.children ?? []) {
+      if (c.symbol !== S.GET && c.symbol !== S.PUT) {
+        return refusal('invalid', `RESOLVE/${c.symbol}`, 'expected GET or PUT');
+      }
+    }
+    const getNode = child(signal, S.GET);
+    const putNode = child(signal, S.PUT);
+    if (getNode !== undefined) {
+      const addr = getNode.value;
+      if (typeof addr !== 'string') {
+        return refusal('invalid', 'RESOLVE/GET', 'GET needs an address value');
+      }
+      try {
+        const e = await this.expressions.get(addr);
+        const tree = JSON.parse(e.data) as Tree;
+        return { ...tree, provenance: { author: e.author, time: e.timestamp } };
+      } catch (e) {
+        return this.portError('RESOLVE/GET', e);
+      }
+    }
+    if (putNode !== undefined) {
+      const kind = get(putNode, 'KIND');
+      const value = child(putNode, S.VALUE);
+      const payload = value?.children?.[0]
+        ?? (value !== undefined ? { symbol: S.VALUE, value: value.value } : undefined);
+      if (payload === undefined) {
+        return refusal('invalid', 'RESOLVE/PUT/VALUE', 'PUT needs a VALUE');
+      }
+      if (typeof kind !== 'string') {
+        return refusal('invalid', 'RESOLVE/PUT/KIND', 'PUT needs a KIND language');
+      }
+      try {
+        const url = await this.expressions.create(JSON.stringify(payload), kind);
+        return receipt(url);
+      } catch (e) {
+        return this.portError('RESOLVE/PUT/KIND', e);
+      }
+    }
+    return refusal('invalid', 'RESOLVE', 'RESOLVE takes a GET or a PUT');
+  }
+
   // ---- DESCRIBE ----
 
   private async onDescribe(signal: Tree): Promise<Tree> {
@@ -392,12 +988,18 @@ class Ad4mScope implements Scope {
       m.def ?? shapeToModel(this.shapeJsons.get(m.symbol) ?? { target_class: `${this.namespace}${m.name}`, properties: [] }));
     let flows: Tree[] = [];
     try {
-      const names = await this.perspective.sdnaFlows();
-      flows = names.map(n => t(SD.FLOW, undefined, t(SD.NAME, n)));
+      for (const name of await this.perspective.sdnaFlows()) {
+        const f = await this.perspective.getFlow(name);
+        flows.push(f !== null ? linksToFlowTree(f.flowUri, f.toLinks()) : t(SD.FLOW, undefined, t(SD.NAME, name)));
+      }
     } catch { /* a perspective without flows describes none */ }
 
     const dna = t(S.SOCIAL_DNA, undefined, symbolTable, ...models, ...flows);
-    return t(S.DESCRIPTION, undefined, dna, capabilitiesTree());
+    return t(S.DESCRIPTION, undefined, dna, capabilitiesTree({
+      multiAgent: this.viewFor !== undefined,
+      signal: this.neighbourhood !== undefined,
+      resolve: this.expressions !== undefined,
+    }));
   }
 
   // ---- errors ----
@@ -409,21 +1011,113 @@ class Ad4mScope implements Scope {
   }
 }
 
+/** The `as()` answer when no second-agent wiring exists — a scope
+ *  whose every send refuses `not-allowed` (the executor can only sign
+ *  as its own agent). */
+function refuseScope(agent: string): Scope {
+  return {
+    send: (signal: Tree) => Promise.resolve(
+      refusal('not-allowed', signal.symbol,
+        `no view for ${agent} — a second agent is a second executor`),
+    ),
+    on: () => () => undefined,
+  };
+}
+
+/** The `inputTypes` a stored SHACLFlow declares (`addFlow` wrote them
+ *  as one JSON literal). */
+function flowInputTypes(flow: SHACLFlowLike): string[] {
+  for (const l of flow.toLinks()) {
+    if (l.predicate === 'ad4m://inputTypes') {
+      try {
+        const v = JSON.parse(decodeLiteral(l.target) as string) as string[];
+        return Array.isArray(v) ? v : [];
+      } catch { return []; }
+    }
+  }
+  return [];
+}
+
+/** Rebuild a `FlowDef` from stored SHACLFlow links (only the fields
+ *  the adapter's own checks need: state names). */
+function flowDefOf(flow: SHACLFlowLike): import('@ad4m-spec/core').FlowDef | undefined {
+  const tree = linksToFlowTree(flow.flowUri, flow.toLinks());
+  const r = readFlowDef(tree);
+  return 'error' in r ? undefined : r.def;
+}
+
 /** Executor `data.kind` → REFUSAL kind; anything unknown is `invalid`
- *  with the executor's own kind left in the message. */
+ *  with the executor's own kind left in the message. The flow refusal
+ *  union (`FlowRefusal` — core/src/generated/api/FlowRefusal.ts)
+ *  lands here: `no-instance`/`no-proposal` are `not-found`, the move
+ *  refusals are `not-allowed`. */
 function errorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
   const k = (e as { data?: { kind?: string } })?.data?.kind;
   switch (k) {
     case 'notFound': case 'no-instance': case 'no-proposal': case 'not-found':
+    case 'expressionNotFound':
       return 'not-found';
     case 'alreadyExists': case 'already-exists':
       return 'already-exists';
     case 'timeout': return 'timeout';
     case 'unavailable': case 'offline': return 'unavailable';
-    case 'notAllowed': case 'unauthorized': case 'forbidden': return 'not-allowed';
-    case 'notSupported': return 'not-supported';
+    case 'notAllowed': case 'unauthorized': case 'forbidden':
+    // the FlowRefusal move refusals:
+    case 'not-reachable': case 'guard-unmet': case 'contested':
+    case 'not-terminal': case 'different-outputs': case 'stale-proposal':
+    case 'not-engine-visible': case 'evidence-unreproducible':
+    case 'not-your-proposal': case 'output-not-instance':
+    case 'outputs-uncommitted': case 'outputs-mismatch':
+      return 'not-allowed';
+    case 'notSupported': case 'not-supported':
+    case 'unknownLanguage': case 'languageNotInstalled': case 'unsupportedUrl':
+      return 'not-supported';
     default: return 'invalid';
   }
+}
+
+/** Adapter where-ops → the `PropertyCondition` subset a flow
+ *  `ModelQuery` declares (`equals`/`in`/`exists`/`matches` + scalar
+ *  shorthand). Returns null when a condition has no form. */
+function conditionsToModelQuery(where: WhereClause): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(where)) {
+    if (v === undefined) continue;
+    if (k === 'OR' || k === 'AND' || k === 'NOT') {
+      const inner = Array.isArray(v)
+        ? (v as WhereClause[]).map(conditionsToModelQuery)
+        : [conditionsToModelQuery(v as WhereClause)];
+      if (inner.some(x => x === null)) return null;
+      out[k] = inner;
+      continue;
+    }
+    if (k === 'author' || k === 'producedByFlow') return null;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      const ops = v as Record<string, unknown>;
+      const keys = Object.keys(ops);
+      if (keys.length === 1 && 'eq' in ops) { out[k] = { equals: ops.eq }; continue; }
+      if (keys.length === 1 && 'in' in ops) { out[k] = { in: ops.in }; continue; }
+      if (keys.length === 1 && 'some' in ops
+          && Object.keys(ops.some as object).length === 0) {
+        out[k] = { exists: true }; continue;
+      }
+      return null;
+    }
+    out[k] = Array.isArray(v) ? { in: v } : v;
+  }
+  return out;
+}
+
+/** The message part of a REFUSAL tree (for rewrapping). */
+function stripPrefix(refusalTree: Tree): string {
+  return (get(refusalTree, 'MESSAGE') as string) ?? '';
+}
+
+/** The provenance a received signal drops — the wire's author+time
+ *  replace it (delivery stamps its own). */
+function stripProv(tree: Tree): Tree {
+  const { provenance: _p, ...rest } = tree;
+  return rest as Tree;
 }
 
 /** Hash of an answer's content: the MATCH children of a MATCHES tree. */

@@ -35,9 +35,29 @@ export interface ShapeInstall {
   shape: ShapeJson;
 }
 
+/**
+ * Flow work EMIT carries — runs after the mutate commit, in EMIT
+ * order. `install-flow` keeps the raw def tree: `readFlowDef` +
+ * SHACLFlow link building are the caller's (they need the sem table).
+ */
+export type FlowOp =
+  | { kind: 'install-flow'; def: Tree }
+  | { kind: 'create-run'; flowName: string; record: string }
+  | {
+      kind: 'propose'; run: string; toState: string;
+      rationale?: TreeValue; outputs?: Tree;
+    }
+  | { kind: 'accept'; proposal: string }
+  | { kind: 'reject'; proposal: string };
+
 export interface EmitPlan {
   installs: ShapeInstall[];
   ops: MutateOp[];
+  flowOps: FlowOp[];
+  /** Which op list each receipt ID comes from, in EMIT order — only
+   *  id-producing ops land here (create-record, create-run,
+   *  propose/accept/reject). */
+  receipt: Array<{ src: 'mut' | 'flow'; i: number }>;
 }
 
 type Res<T> = { ok: true; value: T } | { ok: false; refusal: Tree };
@@ -50,9 +70,7 @@ const invalid = (what: string, msg?: string): Res<never> =>
 const kind = (k: 'not-found' | 'already-exists') =>
   (what: string, msg?: string): Res<never> => bad(refusal(k, what, msg));
 
-const KNOWN_UNIMPLEMENTED_OPS = new Set([
-  'PROPOSE', 'ACCEPT', 'REJECT', 'JOIN', 'LEAVE', 'PUBLISH',
-]);
+const KNOWN_UNIMPLEMENTED_OPS = new Set(['JOIN', 'LEAVE', 'PUBLISH']);
 const DEFINITION_SYMBOLS: Set<string> = new Set([
   SD.MODEL, SD.FLOW, SD.VIEW, SD.SOCIAL_DNA,
 ]);
@@ -94,7 +112,7 @@ export async function emitToOps(
   resolveClass: ResolveClass,
   namespace: string,
 ): Promise<Res<EmitPlan>> {
-  const plan: EmitPlan = { installs: [], ops: [] };
+  const plan: EmitPlan = { installs: [], ops: [], flowOps: [], receipt: [] };
   // models defined by this EMIT itself (registered before the mutate lands)
   const installed = new Map<string, ModelEntry>();
   const modelOf = (name: string): ModelEntry | undefined =>
@@ -117,6 +135,25 @@ export async function emitToOps(
         const r = await deleteOp(op, resolveClass);
         if (!r.ok) return r;
         plan.ops.push(r.value);
+        break;
+      }
+      case 'PROPOSE': {
+        const r = proposeOp(op);
+        if (!r.ok) return r;
+        plan.receipt.push({ src: 'flow', i: plan.flowOps.length });
+        plan.flowOps.push(r.value);
+        break;
+      }
+      case 'ACCEPT':
+      case 'REJECT': {
+        const p = get(op, 'PROPOSAL');
+        if (typeof p !== 'string') {
+          return invalid(`EMIT/${op.symbol}/PROPOSAL`, `${op.symbol} needs a PROPOSAL address`);
+        }
+        plan.receipt.push({ src: 'flow', i: plan.flowOps.length });
+        plan.flowOps.push({
+          kind: op.symbol === 'ACCEPT' ? 'accept' : 'reject', proposal: p,
+        });
         break;
       }
       default:
@@ -142,6 +179,20 @@ async function createOp(
 ): Promise<Res<void>> {
   const first = op.children?.[0];
   if (first === undefined) return invalid('CREATE', 'CREATE needs a MODEL child');
+  if (first.symbol === SD.FLOW) {
+    plan.flowOps.push({ kind: 'install-flow', def: first });
+    return ok(undefined);
+  }
+  if (first.symbol === SD.RUN) {
+    const flowName = get(first, SD.FLOW);
+    const record = get(first, S.RECORD);
+    if (typeof flowName !== 'string' || typeof record !== 'string') {
+      return invalid('CREATE/RUN', 'RUN needs a FLOW name and a RECORD address');
+    }
+    plan.receipt.push({ src: 'flow', i: plan.flowOps.length });
+    plan.flowOps.push({ kind: 'create-run', flowName, record });
+    return ok(undefined);
+  }
   if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.MODEL) {
     return notSupported(`EMIT/CREATE/${first.symbol}`);
   }
@@ -211,8 +262,29 @@ async function createRecord(
   if (id !== undefined && (await resolveClass(id)) !== undefined) {
     return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
   }
+  plan.receipt.push({ src: 'mut', i: plan.ops.length });
   plan.ops.push({ op: 'create', class: model.name, ...(id !== undefined ? { id } : {}), values });
   return ok(undefined);
+}
+
+/** `PROPOSE ( RUN <addr>, TO_STATE "s", ?RATIONALE v, ?OUTPUTS (…))` —
+ *  reachability and guard checks are the executor's (they come back as
+ *  `FlowRefusal` data kinds). */
+function proposeOp(op: Tree): Res<FlowOp> {
+  const run = get(op, SD.RUN);
+  const toState = get(op, SD.TO_STATE);
+  if (typeof run !== 'string') {
+    return invalid('EMIT/PROPOSE/RUN', 'PROPOSE needs a RUN address');
+  }
+  if (typeof toState !== 'string') {
+    return invalid('EMIT/PROPOSE/TO_STATE', 'PROPOSE needs a TO_STATE name');
+  }
+  const out: Extract<FlowOp, { kind: 'propose' }> = { kind: 'propose', run, toState };
+  const rationale = get(op, SD.RATIONALE);
+  if (rationale !== undefined) out.rationale = rationale;
+  const outputs = child(op, SD.OUTPUTS);
+  if (outputs !== undefined) out.outputs = outputs;
+  return ok(out);
 }
 
 // ---- UPDATE ----

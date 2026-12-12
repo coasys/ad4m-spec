@@ -49,14 +49,72 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | provenance `level`, per-statement `at`, `by:role`, `by:<cap>` on fields | per-link `author` only; `level`/`at`-per-link nothing | missing | `__links` rows carry timestamps — a post-filter could do `at` per link, it just isn't pushed into the where |
 | ENVELOPE `FOR <cap> (ORDER…, LIMIT, OFFSET)` (per-capture envelope) | `__links` rows are clipped adapter-side: `created`/`updated` order by link `timestamp` | fits | was wrongly described here as time travel — it is the per-capture envelope, and it lands on the rows the capture plan already asks for |
 | 2nd+ ORDER key | `order` is a `Vec<(String,dir)>` — multi-key works executor-side | fits | maps to `query.order` entries in envelope order |
-| EMIT CREATE FLOW | `addFlow(name, SHACLFlow)` exists | missing (refused `EMIT/CREATE/FLOW`) | FLOW def tree → SHACLFlow mapping is mechanical; not needed by the vectors |
-| EMIT PROPOSE/ACCEPT/REJECT | `proposeFlowTransition`/`accept`/`rejectFlowProposal` | missing (refused) | spec RECEIPT would want the `proposalUri`/`outcomes`; mapping exists, semantics of votes/minting needs a pass |
-| SIGNAL | `NeighbourhoodProxy.sendSignal`/`sendBroadcast(U)` | missing (refused) | only reachable where the perspective is a neighbourhood; adapter would take a `neighbourhood` port |
-| RESOLVE | `expression.create`/`expression.get` (languages) | missing (refused) | scope.RESOLVE(URI) → `expression.get(uri)`; RESOLVE of a value → `expression.create` — needs a language handle, not just the perspective |
+| EMIT CREATE FLOW | `addFlow(name, flow)` — the adapter writes `SHACLFlow.toLinks()` itself (`flowmap.ts`) | awkward | see "Flows" below — REQUIRES is a one-way translation; a state-less flow refuses `invalid FLOW` before the port call |
+| EMIT CREATE RUN | `FlowInstance` record (`ad4m://flow/flow_uri` + `ad4m://flow/base`) — `FlowInstance.start` semantics | awkward | idempotent per (flow, base): the adapter queries for an existing instance first (the executor's `start` does the same fold); two racing starts still double-mint — the dedupe window is client-side |
+| EMIT PROPOSE | `proposeFlowTransition(run, toState, rationale?, outputs?)` | fits | receipt ID = `proposalUri`; `FlowRefusal` `data.kind` maps `no-instance`/`no-proposal`→`not-found`, the move refusals→`not-allowed`; a `TO_STATE` the flow never declares is `invalid` — the adapter pre-checks the stored def (only it can tell unknown-state from no-edge) |
+| EMIT ACCEPT/REJECT | `acceptFlowProposal`/`rejectFlowProposal` | fits | REJECT deletes the proposal when the agent proposed, retracts its `acceptedBy` vote otherwise, `not-your-proposal` when neither — exactly the spec's semantics |
+| ASK `/RUN(…)` | no query — run trees are derived | awkward | adapter folds `FlowInstance` rows + proposal `__links.acceptedBy` + `flowStates` into the spec's RUN tree and matches client-side (`candidates.ts`); state comes from `flowStates` (the executor's derived fold), never stored |
+| LIVE `/RUN` | subscribe on `FlowInstance` + `FlowTransitionProposal`, re-derive per commit | fits | any run or proposal commit re-answers every live run ask — noisier than a per-run channel but correct |
+| FLOW guards: `REQUIRES` pattern | `ad4m://requires` holds `ModelQuery[]` JSON — `where.id = "$flow.base"` binds the run's record | awkward | **one-way**: a semtrex pattern cannot be recovered from a ModelQuery — DESCRIBE hands the stored JSON back verbatim; patterns that have no ModelQuery form refuse `not-supported` |
+| FLOW `CONSENSUS_RULE(N, ?FROM_ROLE)` | `ad4m://consensusRule` JSON `{n, fromRole?}` | awkward | FROM_ROLE maps to Shape 1 (`{className, didProperty, where?}`) — the pattern must carry exactly one `<name:FIELD>` capture naming the DID carrier; `$did`-templated Shape 2 has no spec spelling yet |
+| SIGNAL | `sendBroadcastU`/`sendSignalU` on a neighbourhood port | awkward | payloads are `PerspectiveUnsignedInput` link-sets: the payload tree travels as ONE JSON literal on `ad4m://signal/<tag>` — no native tree type; received provenance = `expr.author` + `via` the scope address, level hosted (unsigned `U` calls, no proof) |
+| RESOLVE | `expression.get`/`expression.create` | fits | trees serialize to JSON under the `mem` language; any other language errors `unknownLanguage`→`not-supported` — on a real executor the language must exist and the URL form is the language's |
+| HOME scope | `agent.me` + `perspectives.all` + `neighbourhoods.joinFromUrl`/`publishFromPerspective` | awkward | `/SCOPE` = handles carrying `sharedUrl`; CREATE(SCOPE) = `add` + `publish` (needs a real link-language address on a real executor); LIVE /SCOPE re-evaluates after each mutating EMIT — `perspective.all` is a mirror `Live` but the port exposes no update channel |
 | DESCRIBE MODELS from existing SDNA | `shapes()` → shapeToModel | awkward | lossy: getters, `in` lists, transforms, conformance conditions, polymorphism have no spec spelling — dropped, not invented |
-| DESCRIBE FLOWS | `sdnaFlows()` names | fits | flow definitions aren't read back — DESCRIBE lists names only |
+| DESCRIBE FLOWS | `sdnaFlows()` + `getFlow` → `toLinks()` → FLOW def tree | awkward | REQUIRES/FROM_ROLE surface as the stored ModelQuery JSON verbatim (the one-way guard translation above); `transitionActions` likewise |
 | AUTHOR ≠ scope agent | `not-allowed` client-side | fits | executor signs only as its own agent anyway |
+| MULTI_AGENT (`by` steps) | `viewFor` wiring — one perspective+neighbourhood pair per agent (a second executor connection) | fits | claimed only when `viewFor` is provided; `as()` on an unwired scope returns a scope that refuses everything `not-allowed` |
 | SCOPE check | `perspective.uuid` → `perspective://<uuid>` | awkward | spec scope addresses vs perspective uuids vs neighbourhood URLs: one `checkScope` string today; a real deployment needs a naming rule |
+
+## Flows, in prose
+
+A spec FLOW def becomes `SHACLFlow.toLinks()` verbatim — the adapter
+builds the same link set the SDK's class would (`flowmap.ts`), so
+`getFlow` reads it back as a flow. REQUIRES patterns and FROM_ROLE
+patterns are translated into `ModelQuery` JSON at install; the state
+URI stores them, not the pattern, so DESCRIBE can only hand back the
+stored JSON — the mapping is one-way and documented as such.
+
+A RUN is the hard-wired `FlowInstance` class (`ad4m://flow/flow_uri` +
+`ad4m://flow/base`); the adapter mints it through `mutate` after a
+dedupe `modelQuery` — `FlowInstance.start`'s own rule. PROPOSE goes to
+`proposeFlowTransition` (receipt = `proposalUri`), ACCEPT/REJECT to the
+matching calls; `data.kind` FlowRefusals map to spec refusal kinds
+(`no-instance`/`no-proposal` → `not-found`, the move refusals →
+`not-allowed`). Two spec checks have no FlowRefusal kind and are done
+client-side before the call: a `TO_STATE` the def never declares →
+`invalid EMIT/PROPOSE/TO_STATE`, and a RECORD with no class →
+`not-found CREATE/RUN/RECORD`.
+
+ASK `/RUN` derives trees adapter-side: `FlowInstance` rows + hydrated
+`acceptedBy` link rows per proposal + `flowStates` for the folded
+state, then `candidates.ts` matches (the same post-match pipeline the
+memory scope runs). The RUN/proposal trees' provenance is the
+record/proposal author's — the proposer DID is what `PROPOSER` and the
+proposal's `provenance.author` both report, matching the spec.
+
+## SIGNAL / RESOLVE / home, in prose
+
+SIGNAL needs a neighbourhood — the adapter takes a separate
+`Ad4mNeighbourhoodPort` (absent → `not-supported`). The spec payload
+tree has no wire type; it travels as one `literal:string:` JSON link on
+`ad4m://signal/<tag>` inside the `PerspectiveUnsignedInput`, and
+receivers get `author` + `via` with level hosted (the `U` calls carry
+no proof — the spec says signals are hosted, not signed).
+
+RESOLVE maps `GET`/`PUT` to `expression.get`/`expression.create` with
+the tree JSON-serialized; the fake hosts the `mem` language only, which
+is what the spec vectors exercise. `KIND` passes through as
+`languageAddress` — unknown languages refuse `not-supported`.
+
+The home scope (`createAd4mHome`) answers `/ME` from `agent.me()`,
+`/SCOPE` from `perspectives.all()` filtered to `sharedUrl`, CREATE(SCOPE)
+as `perspectives.add` + `publishFromPerspective` (a real deployment must
+wire a link-language address and meta), JOIN/LEAVE as
+`joinFromUrl`/`perspectives.remove`. LIVE `/SCOPE` re-evaluates after
+each mutating EMIT — `perspective.all` is a mirror `Live` in the SDK
+but the port exposes no update hook, so pushes arrive only for changes
+made *through* this home.
 
 ## The four you asked about, in prose
 
@@ -132,13 +190,24 @@ the same edge cases.
 ## What the fake hides
 
 `test/fake-perspective.ts` mimics the *surface* faithfully: per-class
-store, the `where` subset (scalars, IN, `not`, comparisons, `author`,
-`some`/`none`, `OR`/`AND`/`NOT`, record keys), `order`/`limit`/`offset`/
-`count`, `links` → `__links`, atomic `mutate`, subscribe + updates.
+store, the `where` subset (scalars, IN, `not`, comparisons, `contains`,
+`author`, `some`/`none`, `OR`/`AND`/`NOT`, record keys, and the
+`PropertyCondition` ops a flow `ModelQuery` carries), `order`/`limit`/
+`offset`/`count`, `links` → `__links`, atomic `mutate`, subscribe +
+updates; the flow calls run the executor's fold (proposals in creation
+order fire when FROM_STATE is current, the target's REQUIRES
+ModelQueries hold with `$flow.base` bound, and its consensusRule's
+distinct-DID count is met through `didProperty`), `sendSignalU`/
+`sendBroadcastU` deliver across a shared bus, `mem` expressions are
+content-addressed. A `SharedFake` makes several fakes one
+neighbourhood — the `by` vectors exercise exactly that.
+
 It does NOT mimic: SPARQL compilation subtleties, real signatures,
 neighbourhood sync, permissioning, `literal:` edge cases beyond the
 encodings the adapter emits, timing (updates are synchronous microtasks),
 InstanceError coverage (the fake throws the kinds the adapter maps but
-not every variant the executor can raise), or `mutate`'s `batch`/cursor
-options. Passing the conformance suite here proves the translation layer
-and nothing more.
+not every variant the executor can raise), `mutate`'s `batch`/cursor
+options, or the engine's evidence/outputs machinery (rationale is
+stored; `evidence`/`outputs_hash`/`nonce` are minted but never checked).
+Passing the conformance suite here proves the translation layer and
+nothing more.
