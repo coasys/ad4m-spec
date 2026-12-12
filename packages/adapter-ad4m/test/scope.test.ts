@@ -1,0 +1,215 @@
+// scope.test.ts — scope-level behaviour the vectors cannot express:
+// forged votes, ambiguous class picks, diff-form live updates, an
+// update landing before subscribe resolves, an unreadable flow state.
+
+import { describe, test, expect } from 'vitest';
+import { type Tree } from '@ad4m-spec/core';
+import { createAd4mScope } from '../src/index.js';
+import {
+  createSharedFake, FakePerspective, injectLink, type SharedFake,
+} from './fake-perspective.js';
+
+const setup = (): { scope: ReturnType<typeof createAd4mScope>; shared: SharedFake; fake: FakePerspective } => {
+  const shared = createSharedFake();
+  const fake = new FakePerspective({ agent: 'did:test:alice', shared });
+  return { shared, fake, scope: createAd4mScope({ perspective: fake, agent: 'did:test:alice' }) };
+};
+
+const send = async (scope: ReturnType<typeof createAd4mScope>, tree: Tree): Promise<Tree> =>
+  scope.send(tree);
+
+const kids = (t: Tree): Tree[] => t.children ?? [];
+
+const TASK_SHAPE: Tree = {
+  symbol: 'SHAPE', children: [
+    { symbol: 'NAME', value: 'Task' },
+    { symbol: 'PROPERTY', children: [
+      { symbol: 'NAME', value: 'title' },
+      { symbol: 'TYPE', value: 'string' },
+      { symbol: 'REQUIRED' }] },
+    { symbol: 'PROPERTY', children: [
+      { symbol: 'NAME', value: 'status' },
+      { symbol: 'TYPE', value: 'string' }] },
+  ],
+};
+
+const REVIEW_FLOW = (consensusN: number): Tree => ({
+  symbol: 'FLOW', children: [
+    { symbol: 'NAME', value: 'Review' },
+    { symbol: 'INPUT_TYPES', value: 'Task' },
+    { symbol: 'STATE', children: [
+      { symbol: 'NAME', value: 'start' }, { symbol: 'VALUE', value: 0 }] },
+    { symbol: 'STATE', children: [
+      { symbol: 'NAME', value: 'reviewed' }, { symbol: 'VALUE', value: 1 },
+      { symbol: 'CONSENSUS_RULE', children: [{ symbol: 'N', value: consensusN }] }] },
+    { symbol: 'TRANSITION', children: [
+      { symbol: 'ACTION_NAME', value: 'review' },
+      { symbol: 'FROM_STATE', value: 'start' },
+      { symbol: 'TO_STATE', value: 'reviewed' }] },
+  ],
+});
+
+const emit = (...ops: Tree[]): Tree => ({ symbol: 'EMIT', children: ops });
+const create = (...children: Tree[]): Tree => ({ symbol: 'CREATE', children });
+const ask = (pattern: string): Tree => ({ symbol: 'ASK', children: [{ symbol: 'PATTERN', value: pattern }] });
+
+const receiptId = (receipt: Tree): string => {
+  const id = kids(receipt).find(c => c.symbol === 'ID');
+  if (typeof id?.value !== 'string') throw new Error(`no ID on ${JSON.stringify(receipt)}`);
+  return id.value;
+};
+
+/** The `p` capture's PROPOSAL child of the first MATCH. */
+const proposalOf = (matches: Tree): Tree => {
+  const p = kids(matches)[0]?.children?.find(c => c.symbol === 'p');
+  const prop = kids(p ?? { symbol: '' }).find(c => c.symbol === 'PROPOSAL');
+  if (prop === undefined) throw new Error(`no PROPOSAL in ${JSON.stringify(matches)}`);
+  return prop;
+};
+
+describe('forged votes (F5)', () => {
+  test('an acceptedBy link signed by a different DID than it names does not count', async () => {
+    const { scope, shared } = setup();
+    await send(scope, emit(create(TASK_SHAPE)));
+    await send(scope, emit(create(REVIEW_FLOW(3))));
+
+    const task = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'x' }))));
+    const run = receiptId(await send(scope, emit(create(
+      { symbol: 'RUN', children: [
+        { symbol: 'FLOW', value: 'Review' }, { symbol: 'INSTANCE', value: task }] }))));
+    const prop = receiptId(await send(scope, emit(
+      { symbol: 'PROPOSE', children: [
+        { symbol: 'RUN', value: run }, { symbol: 'TO_STATE', value: 'reviewed' }] })));
+
+    // a vote naming alice but authored by carol, and a valid-looking
+    // self-vote with a broken signature — both surface raw in __links
+    injectLink(shared, prop, 'ad4m://acceptedBy', 'did:test:carol', 'literal:string:did:test:alice');
+    injectLink(shared, prop, 'ad4m://acceptedBy', 'did:test:mallory', 'literal:string:did:test:mallory', { valid: false });
+
+    const m = await send(scope, ask('/RUN(*<p:PROPOSAL>)'));
+    const votes = kids(proposalOf(m)).filter(c => c.symbol === 'ACCEPTED_BY');
+    expect(votes).toEqual([]);
+
+    // a real self-vote from bob DOES count — the filter is not "no votes"
+    const bob = new FakePerspective({ agent: 'did:test:bob', shared });
+    const bobScope = createAd4mScope({ perspective: bob, agent: 'did:test:bob' });
+    await send(bobScope, emit({ symbol: 'ACCEPT', children: [{ symbol: 'PROPOSAL', value: prop }] }));
+
+    const m2 = await send(scope, ask('/RUN(*<p:PROPOSAL>)'));
+    const votes2 = kids(proposalOf(m2)).filter(c => c.symbol === 'ACCEPTED_BY');
+    expect(votes2.map(v => v.value)).toEqual(['did:test:bob']);
+  });
+});
+
+describe('ambiguous class pick (F8)', () => {
+  test('an instance conforming to two equally specific classes refuses UPDATE', async () => {
+    const { scope } = setup();
+    // both shapes require `title` — the same predicate path under the
+    // shared namespace, so one instance satisfies both structurally
+    const shape = (name: string): Tree => ({
+      symbol: 'SHAPE', children: [
+        { symbol: 'NAME', value: name },
+        { symbol: 'PROPERTY', children: [
+          { symbol: 'NAME', value: 'title' },
+          { symbol: 'TYPE', value: 'string' },
+          { symbol: 'REQUIRED' }] },
+      ],
+    });
+    await send(scope, emit(create(shape('ShapeA')), create(shape('ShapeB'))));
+    const inst = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'ShapeA' }, { symbol: 'TITLE', value: 'x' }))));
+
+    const ans = await send(scope, emit({
+      symbol: 'UPDATE', children: [
+        { symbol: 'INSTANCE', value: inst },
+        { symbol: 'SET', children: [{ symbol: 'TITLE', value: 'y' }] }],
+    }));
+    expect(ans.symbol).toBe('REFUSAL');
+    expect(kids(ans).find(c => c.symbol === 'KIND')?.value).toBe('invalid');
+    expect(kids(ans).find(c => c.symbol === 'WHAT')?.value).toBe('EMIT/INSTANCE');
+  });
+});
+
+describe('live updates (F7)', () => {
+  test('a diff-form {ids, upsert} update re-answers from its payload', async () => {
+    const { scope, shared } = setup();
+    shared.diffUpdates = true;
+    await send(scope, emit(create(TASK_SHAPE)));
+    await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'one' })));
+
+    const first = await send(scope, {
+      symbol: 'ASK', children: [
+        { symbol: 'PATTERN', value: '/TASK(TITLE)' },
+        { symbol: 'LIVE' }],
+    });
+    const handle = kids(first).find(c => c.symbol === 'HANDLE')?.value as string;
+    const pushed: Tree[] = [];
+    scope.on(handle, a => pushed.push(a));
+
+    const t2 = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'two' }))));
+
+    await new Promise(r => setTimeout(r, 50));
+    expect(pushed.length).toBeGreaterThan(0);
+    const last = pushed[pushed.length - 1];
+    const instances = kids(last).map(m => kids(m).find(c => c.symbol === 'INSTANCE')?.value);
+    expect(instances).toContain(t2);
+  });
+
+  test('an update landing before subscribe resolves is not lost', async () => {
+    const { scope, shared } = setup();
+    await send(scope, emit(create(TASK_SHAPE)));
+    // the wire beats subscribe's resolve: a diff update for the new
+    // subscription lands while the ask has only the global listener —
+    // it must be buffered, not dropped
+    const newId = 'mem://early-bird';
+    shared.diffUpdates = true;
+    shared.onBeforeSubscribeResult = (subscriptionId: string) => {
+      for (const l of shared.updateListeners) {
+        l({
+          subscriptionId, revision: 1,
+          ids: [newId],
+          upsert: [{ id: newId, title: 'early' }],
+        });
+      }
+    };
+
+    const first = await send(scope, {
+      symbol: 'ASK', children: [
+        { symbol: 'PATTERN', value: '/TASK(TITLE)' },
+        { symbol: 'LIVE' }],
+    });
+    const handle = kids(first).find(c => c.symbol === 'HANDLE')?.value as string;
+    const pushed: Tree[] = [];
+    scope.on(handle, a => pushed.push(a));
+
+    await new Promise(r => setTimeout(r, 80));
+    expect(pushed.length).toBeGreaterThan(0);
+    const last = pushed[pushed.length - 1];
+    const instances = kids(last).map(m => kids(m).find(c => c.symbol === 'INSTANCE')?.value);
+    expect(instances).toContain(newId);
+  });
+});
+
+describe('unavailable flow state (F9)', () => {
+  test('a failing flowStates surfaces as REFUSAL unavailable, not an empty state', async () => {
+    const { scope, fake } = setup();
+    await send(scope, emit(create(TASK_SHAPE)));
+    await send(scope, emit(create(REVIEW_FLOW(1))));
+    const task = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'x' }))));
+    await send(scope, emit(create(
+      { symbol: 'RUN', children: [
+        { symbol: 'FLOW', value: 'Review' }, { symbol: 'INSTANCE', value: task }] })));
+
+    const orig = fake.flowStates.bind(fake);
+    fake.flowStates = () => Promise.reject(new Error('executor gone'));
+    const ans = await send(scope, ask('/RUN(*<s:STATE>)'));
+    fake.flowStates = orig;
+
+    expect(ans.symbol).toBe('REFUSAL');
+    expect(kids(ans).find(c => c.symbol === 'KIND')?.value).toBe('unavailable');
+  });
+});
