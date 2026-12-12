@@ -1,6 +1,10 @@
 {
   "name": "describe",
   "agent": "did:test:alice",
+  "requires": [
+    "REPETITION",
+    "WALK"
+  ],
   "steps": [
     {
       "send": {

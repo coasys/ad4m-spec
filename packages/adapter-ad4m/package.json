@@ -1,0 +1,17 @@
+{
+  "name": "@ad4m-spec/adapter-ad4m",
+  "version": "0.1.0",
+  "description": "Scope implementation for the holon-access spec that runs its signals on an AD4M perspective through the JS client API (modelQuery/subscribe/mutate/registerShapes). Experimental: finds what does not fit.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ad4m-spec/core": "*",
+    "@ad4m-spec/ceptr-binding": "*"
+  },
+  "devDependencies": {
+    "@ad4m-spec/conformance": "*"
+  }
+}

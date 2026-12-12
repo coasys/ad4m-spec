@@ -1,0 +1,593 @@
+/**
+ * query.ts — the pattern's SemNode tree (as a plain `PatternAst`) plus the
+ * envelope → the `{ className | classNames, queryJson }` a
+ * `perspective.modelQuery` (or `perspective.subscribe`) call takes.
+ *
+ * Translation table (spec pattern → `ModelQueryJson`):
+ *
+ *   root symbol TASK            -> className 'Task'    (`A|B` -> classNames)
+ *   FIELD = v                   -> where.FIELD : v        (equality)
+ *   FIELD = {a,b}               -> where.FIELD : [a,b]    (IN)
+ *   FIELD != v / set            -> where.FIELD : {not: v|[..]}
+ *   bare FIELD child            -> where.FIELD : {some:{}}   (child present)
+ *   ~(.*,FIELD)                 -> where.FIELD : {none:{}}   (child absent)
+ *   FIELD | FIELD at field level -> where.OR : [..]
+ *   FIELD/(<children>)          -> where.FIELD : {some: <inner where>}   (relation)
+ *   FIELD{by:$self|by:"did"}    -> where.FIELD : {author: <did>}
+ *   /TASK{by:"did"}             -> where.author : <did>   (record rule: root author)
+ *   /TASK{at<"T">}              -> where.createdAt : {lt:"T"}   (root only)
+ *   <c:FIELD>                   -> FIELD required + capture plan
+ *   *<c:FIELD>  ((<c:F>|.)*)    -> capture plan only (FIELD optional)
+ *   ORDER/LIMIT/OFFSET/COUNT    -> order/limit/offset/count
+ *
+ * Everything else — `#` counts, `~"<"">"` value tests, `level`/`at` field
+ * provenance, `!` symbol negation, `%` walks, `|/`/`?`/`+` outside the
+ * star-capture idiom, captures under OR/NOT/nesting, ENVELOPE/FOR — is a
+ * `REFUSAL not-supported` with a precise WHAT. Nothing is dropped silently.
+ */
+
+import {
+  type Tree, type TreeValue, child, get, refusal, S,
+} from '@ad4m-spec/core';
+import { type SemTable } from 'ceptr-js';
+import {
+  parsePattern, patternToAst, captureNames,
+  scanUnsupported, type PatternAst, type ProvTest,
+} from '@ad4m-spec/ceptr-binding';
+import { type ModelCatalog, type ModelEntry, type FieldMeta } from './shapes.js';
+
+// ---- the ModelQuery JSON wire shape (subset — see port.ts header) ----
+
+export type WhereOpValue = TreeValue | TreeValue[];
+export interface WhereOps {
+  eq?: WhereOpValue;
+  not?: WhereOpValue;
+  in?: TreeValue[];
+  lt?: TreeValue; lte?: TreeValue; gt?: TreeValue; gte?: TreeValue;
+  between?: [TreeValue, TreeValue];
+  contains?: TreeValue;
+  author?: string | string[] | { not?: string | string[]; contains?: string };
+  some?: WhereClause;
+  none?: WhereClause;
+}
+export type FieldCondition = WhereOpValue | WhereOps;
+export interface WhereClause {
+  [prop: string]: FieldCondition | WhereClause[] | WhereClause | string | string[] | undefined;
+  OR?: WhereClause[];
+  AND?: WhereClause[];
+  NOT?: WhereClause;
+  author?: string | string[];
+  producedByFlow?: string;
+}
+
+export interface ModelQueryJson {
+  where?: WhereClause;
+  order?: [string, 'ASC' | 'DESC'][];
+  limit?: number;
+  offset?: number;
+  count?: boolean;
+  links?: string[];
+  [extra: string]: unknown;
+}
+
+// ---- the capture plan ----
+
+/** How one MATCH-capture child is built from a row's `__links`. */
+export interface CapturePlan {
+  /** Capture name as written in the pattern (case preserved). */
+  name: string;
+  kind: 'fields' | 'author';
+  /** Property names whose link rows feed this capture. */
+  props: string[];
+  /** Field symbols, for the emitted children. */
+  symbols: string[];
+  /** Restrict captured links to this author (`by:` inside the capture). */
+  authorFilter?: string;
+  /** Restrict captured links to these decoded values (`<c:F=v>`). */
+  valuesFilter?: { values: TreeValue[]; negated: boolean };
+}
+
+export interface TranslatedQuery {
+  /** One class name, or several for a `A|B` union query. */
+  classNames: string[];
+  query: ModelQueryJson;
+  captures: CapturePlan[];
+}
+
+interface Ctx {
+  agent: string;
+  catalog: ModelCatalog;
+  /** Models the current where-fragment resolves fields against. */
+  models: ModelEntry[];
+  /** Inside a nested (relation) pattern — captures cannot live there. */
+  depth: number;
+}
+
+type Res<T> = { ok: true; value: T } | { ok: false; refusal: Tree };
+const ok = <T>(v: T): Res<T> => ({ ok: true, value: v });
+const bad = (tree: Tree): Res<never> => ({ ok: false, refusal: tree });
+const notSupported = (what: string, msg?: string): Res<never> =>
+  bad(refusal('not-supported', what, msg));
+const invalid = (what: string, msg?: string): Res<never> =>
+  bad(refusal('invalid', what, msg));
+
+// ---- field resolution ----
+
+function resolveField(ctx: Ctx, symbol: string): FieldMeta | undefined {
+  for (const m of ctx.models) {
+    const f = m.fields.get(symbol);
+    if (f) return f;
+  }
+  return undefined;
+}
+
+interface ProvOut {
+  author?: string;
+  authorCapture?: string;
+  timeCmp?: { op: 'lt' | 'lte' | 'gt' | 'gte'; time: string };
+}
+
+function provOut(prov: ProvTest[], ctx: Ctx, atRoot: boolean): Res<ProvOut> {
+  const out: ProvOut = {};
+  for (const p of prov) {
+    if (p.kind === 'by') {
+      const by = p.by;
+      if (by.type === 'self') out.author = ctx.agent;
+      else if (by.type === 'did') out.author = by.did;
+      else if (by.type === 'capture') out.authorCapture = by.name;
+      else return notSupported('PATTERN/@', 'role provenance has no ModelQuery mapping');
+    } else if (p.kind === 'levelMin') {
+      return notSupported('PATTERN/level', 'provenance levels have no ModelQuery mapping');
+    } else {
+      if (!atRoot) {
+        return notSupported('PATTERN/at', 'per-statement time tests have no ModelQuery mapping');
+      }
+      const op = ({ '<': 'lt', '<=': 'lte', '>': 'gt', '>=': 'gte' } as
+        Record<string, 'lt' | 'lte' | 'gt' | 'gte'>)[p.op] ?? 'lt';
+      out.timeCmp = { op, time: p.time };
+    }
+  }
+  return ok(out);
+}
+
+// ---- item translation ----
+
+interface ItemOut {
+  where?: WhereClause;
+  capture?: CapturePlan;
+  /** Several captures under one `*` idiom. */
+  captures?: CapturePlan[];
+}
+
+/** One child-pattern element → a where-fragment and/or a capture plan entry. */
+function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
+  switch (ast.kind) {
+    case 'any':
+      if (ast.prov.length > 0) return notSupported('PATTERN/.', '`.{...}` has no ModelQuery mapping');
+      return ok(undefined);
+
+    case 'symbol': {
+      if (ast.negated) {
+        return notSupported('PATTERN/!', 'symbol negation (`!FIELD`) has no ModelQuery mapping');
+      }
+      const p = provOut(ast.prov, ctx, false);
+      if (!p.ok) return p;
+      if (p.value.authorCapture !== undefined) {
+        return notSupported('PATTERN/by', 'field-level `by:<capture>` has no ModelQuery mapping');
+      }
+      if (ast.symbols.length > 1) {
+        // {A,B} — a child whose symbol is any of the set
+        const branches: WhereClause[] = [];
+        for (const sym of ast.symbols) {
+          const meta = resolveField(ctx, sym);
+          if (meta === undefined) return invalid(`PATTERN/${sym}`, `no such field`);
+          branches.push({ [meta.name]: { some: {} } });
+        }
+        return ok({ where: { OR: branches } });
+      }
+      const meta = resolveField(ctx, ast.symbols[0]);
+      if (meta === undefined) return invalid(`PATTERN/${ast.symbols[0]}`, `no such field`);
+      if (ast.of !== undefined) {
+        if (meta.kind !== 'relation') {
+          return invalid('PATTERN', `field '${meta.name}' is not a relation`);
+        }
+        const target = meta.target !== undefined ? ctx.catalog.get(meta.target.toUpperCase()) : undefined;
+        const inner = childrenWhere(ast.of, { ...ctx, models: target ? [target] : ctx.models, depth: ctx.depth + 1 });
+        if (!inner.ok) return inner;
+        const ops: WhereOps = { some: inner.value };
+        if (p.value.author !== undefined) ops.author = p.value.author;
+        return ok({ where: { [meta.name]: ops } });
+      }
+      const ops: WhereOps = { some: {} };
+      if (p.value.author !== undefined) ops.author = p.value.author;
+      return ok({ where: { [meta.name]: ops } });
+    }
+
+    case 'value': {
+      const meta = resolveField(ctx, ast.field);
+      if (meta === undefined) return invalid(`PATTERN/${ast.field}`, `no such field`);
+      const p = provOut(ast.prov, ctx, false);
+      if (!p.ok) return p;
+      if (p.value.authorCapture !== undefined) {
+        return notSupported('PATTERN/by', 'field-level `by:<capture>` has no ModelQuery mapping');
+      }
+      const single = ast.values.length === 1 ? ast.values[0] : ast.values;
+      if (p.value.author === undefined) {
+        return ok({ where: { [meta.name]: ast.negated ? { not: single } : single } });
+      }
+      const ops: WhereOps = { author: p.value.author };
+      if (ast.negated) ops.not = single;
+      else if (ast.values.length === 1) ops.eq = ast.values[0];
+      else {
+        // a set + author: OR of eq+author per value
+        return ok({
+          where: {
+            OR: ast.values.map(v => ({ [meta.name]: { eq: v, author: p.value.author! } })),
+          },
+        });
+      }
+      return ok({ where: { [meta.name]: ops } });
+    }
+
+    case 'not': {
+      const caps: CapturePlan[] = [];
+      const inner = itemsWhere(ast.of, { ...ctx, depth: ctx.depth }, caps);
+      if (!inner.ok) return inner;
+      if (caps.length > 0) {
+        return notSupported('PATTERN/CAPTURE', 'captures under `~` have no ModelQuery mapping');
+      }
+      return ok({ where: { NOT: inner.value } });
+    }
+
+    case 'or': {
+      const branches: WhereClause[] = [];
+      for (const b of ast.branches) {
+        const caps: CapturePlan[] = [];
+        const r = itemsWhere(b, ctx, caps);
+        if (!r.ok) return r;
+        if (caps.length > 0) {
+          return notSupported('PATTERN/CAPTURE', 'captures under `|` have no ModelQuery mapping');
+        }
+        branches.push(r.value);
+      }
+      return ok({ where: { OR: branches } });
+    }
+
+    case 'group': {
+      if (ctx.depth > 0) {
+        return notSupported('PATTERN/CAPTURE', 'captures under a nested pattern have no ModelQuery mapping');
+      }
+      return groupOut(ast, ctx);
+    }
+
+    case 'repeat': {
+      if (ast.op === '*' && ast.of.kind === 'any') return ok(undefined);
+      // the `*<c:X>` idiom normalizes to `(<c:X>|.)*` (+ more groups allowed)
+      if (ast.op === '*' && ast.of.kind === 'or') {
+        const plans: CapturePlan[] = [];
+        const wheres: WhereClause = {};
+        for (const b of ast.of.branches) {
+          if (b.kind === 'any') continue;
+          if (b.kind !== 'group') return notSupported('PATTERN/*', 'a `*` other than the `*<c:X>` idiom has no ModelQuery mapping');
+          const r = groupOut(b, ctx);
+          if (!r.ok) return r;
+          if (r.value?.capture) plans.push(r.value.capture);
+          // a `*<c:X>` capture is optional — the {some:{}} a bare capture
+          // writes must NOT land in the where
+        }
+        return ok({ captures: plans, where: Object.keys(wheres).length > 0 ? wheres : undefined });
+      }
+      return notSupported(`PATTERN/${ast.op}`, `repetition '${ast.op}' has no ModelQuery mapping`);
+    }
+
+    case 'walk':
+      return notSupported('PATTERN/%', 'descendant walks have no ModelQuery mapping');
+    case 'descend':
+      return notSupported('PATTERN//', 'descend-at-depth has no ModelQuery mapping');
+    default:
+      return notSupported(`PATTERN/${(ast as { symbol?: string }).symbol ?? ast.kind}`,
+        'pattern element has no ModelQuery mapping');
+  }
+}
+
+/** `<name:inner>` → a capture plan entry + (for a bare capture) a where. */
+function groupOut(ast: Extract<PatternAst, { kind: 'group' }>, ctx: Ctx): Res<ItemOut> {
+  const inner = ast.of;
+  const plan = (props: FieldMeta[], extra?: Partial<CapturePlan>): CapturePlan => ({
+    name: ast.capture, kind: 'fields',
+    props: props.map(m => m.name), symbols: props.map(m => m.symbol),
+    ...extra,
+  });
+
+  // <c:FIELD>, <c:FIELD{by:..}>, <c:FIELD=v>, <c:FIELD!={..}>
+  if (inner.kind === 'symbol' || inner.kind === 'value') {
+    const fieldSym = inner.kind === 'symbol' ? inner.symbols[0] : inner.field;
+    if (inner.kind === 'symbol' && inner.negated) {
+      return notSupported('PATTERN/!', 'symbol negation inside a capture has no ModelQuery mapping');
+    }
+    if (inner.kind === 'symbol' && inner.symbols.length > 1) {
+      return notSupported(`PATTERN/${ast.capture}`, 'a symbol set inside a capture has no ModelQuery mapping');
+    }
+    if (inner.kind === 'symbol' && inner.of !== undefined) {
+      return notSupported(`PATTERN/${ast.capture}`, 'a nested record inside a capture has no ModelQuery mapping');
+    }
+    const meta = resolveField(ctx, fieldSym);
+    if (meta === undefined) return invalid(`PATTERN/${fieldSym}`, `no such field`);
+    const p = provOut(inner.prov, ctx, false);
+    if (!p.ok) return p;
+    if (p.value.authorCapture !== undefined) {
+      return notSupported('PATTERN/by', 'field-level `by:<capture>` has no ModelQuery mapping');
+    }
+    const cp = plan([meta], {
+      authorFilter: p.value.author,
+      ...(inner.kind === 'value' ? { valuesFilter: { values: inner.values, negated: inner.negated } } : {}),
+    });
+    // a bare capture requires the field: {prop: {some:{}, author?}}
+    const ops: WhereOps = { some: {} };
+    if (p.value.author !== undefined) ops.author = p.value.author;
+    if (inner.kind === 'value') {
+      const single = inner.values.length === 1 ? inner.values[0] : inner.values;
+      if (inner.negated) ops.not = single;
+      else if (inner.values.length === 1) ops.eq = single;
+      else {
+        return ok({
+          capture: cp,
+          where: { OR: inner.values.map(v => ({ [meta.name]: { eq: v, ...(ops.author !== undefined ? { author: ops.author } : {}) } })) },
+        });
+      }
+    }
+    return ok({ capture: cp, where: { [meta.name]: ops } });
+  }
+
+  // <c:(A|B)> — a capture over a union of fields
+  if (inner.kind === 'or' && inner.branches.every(b => b.kind === 'symbol' && !b.negated && b.symbols.length === 1 && b.of === undefined)) {
+    const metas: FieldMeta[] = [];
+    for (const b of inner.branches) {
+      const s = (b as Extract<PatternAst, { kind: 'symbol' }>).symbols[0];
+      const m = resolveField(ctx, s);
+      if (m === undefined) return invalid(`PATTERN/${s}`, `no such field`);
+      metas.push(m);
+    }
+    return ok({
+      capture: plan(metas),
+      where: { OR: metas.map(m => ({ [m.name]: { some: {} } })) },
+    });
+  }
+
+  return notSupported(`PATTERN/${ast.capture}`, 'this capture form has no ModelQuery mapping');
+}
+
+// ---- where assembly ----
+
+/** Merge item output into a clause: OR/AND append, repeated keys fold to AND. */
+function mergeWhere(dst: WhereClause, src: WhereClause): void {
+  for (const [k, v] of Object.entries(src)) {
+    if (v === undefined) continue;
+    if (k === 'OR' || k === 'AND') {
+      const list = (dst[k] ??= [] as WhereClause[]) as WhereClause[];
+      (v as WhereClause[]).forEach(b => list.push(b));
+      continue;
+    }
+    if (k === 'NOT') {
+      if (dst.NOT === undefined) dst.NOT = v as WhereClause;
+      else {
+        (dst.AND ??= []).push({ NOT: dst.NOT } as WhereClause, { NOT: v } as WhereClause);
+        delete dst.NOT;
+      }
+      continue;
+    }
+    if (dst[k] === undefined) dst[k] = v as FieldCondition;
+    else {
+      const prev = dst[k];
+      delete dst[k];
+      (dst.AND ??= []).push({ [k]: prev } as WhereClause, { [k]: v } as WhereClause);
+    }
+  }
+}
+
+/** A child element (or the whole `of:` subtree) → one where-clause.
+ *  Captures found here are collected into `captures` (top level only). */
+function itemsWhere(
+  ast: PatternAst, ctx: Ctx, captures?: CapturePlan[],
+): Res<WhereClause> {
+  const where: WhereClause = {};
+  const items = ast.kind === 'sequence' ? ast.items : [ast];
+  for (const item of items) {
+    const r = itemOut(item, ctx);
+    if (!r.ok) return r;
+    const o = r.value;
+    if (o === undefined) continue;
+    if (o.capture) captures?.push(o.capture);
+    if (o.captures) captures?.push(...o.captures);
+    if (o.where) mergeWhere(where, o.where);
+  }
+  return ok(where);
+}
+
+/** childrenWhere for nested (relation) inner patterns — captures refused inside. */
+function childrenWhere(ast: PatternAst, ctx: Ctx): Res<WhereClause> {
+  return itemsWhere(ast, ctx);
+}
+
+// ---- the root ----
+
+function rootSymbol(ast: PatternAst): PatternAst[] | null {
+  // top level: symbol | descend | or — descend wraps a level deeper
+  if (ast.kind === 'descend') return rootSymbol(ast.of);
+  if (ast.kind === 'or') {
+    const parts: PatternAst[] = [];
+    for (const b of ast.branches) {
+      const r = rootSymbol(b);
+      if (r === null) return null;
+      parts.push(...r);
+    }
+    return parts;
+  }
+  if (ast.kind === 'symbol' && !ast.negated) return [ast];
+  return null;
+}
+
+// ---- the envelope ----
+
+interface ParsedEnv {
+  orderProp?: string;
+  descending: boolean;
+  limit?: number;
+  offset?: number;
+  count: boolean;
+}
+
+function parseEnv(env: Tree | undefined, capNames: string[], plans: CapturePlan[]): Res<ParsedEnv> {
+  const out: ParsedEnv = { descending: false, count: false };
+  if (env === undefined) return ok(out);
+  let orderSeen = false;
+  for (const c of env.children ?? []) {
+    switch (c.symbol) {
+      case S.ORDER: {
+        if (orderSeen) {
+          return notSupported('ENVELOPE/ORDER', 'only one ORDER key is run here');
+        }
+        orderSeen = true;
+        const key = get(c, S.KEY);
+        if (typeof key !== 'string') return invalid('ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
+        const dir = get(c, S.DIRECTION);
+        if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
+          return invalid('ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
+        }
+        if (key === 'created') out.orderProp = 'createdAt';
+        else if (key === 'updated') out.orderProp = 'updatedAt';
+        else if (capNames.includes(key)) {
+          const plan = plans.find(p => p.name === key);
+          if (plan === undefined || plan.kind !== 'fields' || plan.props.length !== 1) {
+            return invalid('ENVELOPE/ORDER/KEY', `no single field behind capture '${key}'`);
+          }
+          out.orderProp = plan.props[0];
+        } else {
+          return invalid('ENVELOPE/ORDER/KEY', `no such capture or key '${key}'`);
+        }
+        out.descending = dir === 'descending';
+        break;
+      }
+      case S.LIMIT:
+        if (typeof c.value !== 'number' || c.value < 0) {
+          return invalid('ENVELOPE/LIMIT', 'LIMIT needs a non-negative number');
+        }
+        out.limit = c.value;
+        break;
+      case S.OFFSET:
+        if (typeof c.value !== 'number' || c.value < 0) {
+          return invalid('ENVELOPE/OFFSET', 'OFFSET needs a non-negative number');
+        }
+        out.offset = c.value;
+        break;
+      case S.COUNT:
+        out.count = true;
+        break;
+      case S.FOR:
+        return notSupported('ENVELOPE/FOR');
+      default:
+        return notSupported(`ENVELOPE/${c.symbol}`);
+    }
+  }
+  return ok(out);
+}
+
+// ---- entry ----
+
+export function patternToModelQuery(
+  sem: SemTable,
+  catalog: ModelCatalog,
+  pattern: string,
+  env: Tree | undefined,
+  opts: { agent: string },
+): Res<TranslatedQuery> {
+  const unsup = scanUnsupported(pattern);
+  if (unsup !== null) {
+    return notSupported(`PATTERN/${unsup}`, `pattern feature '${unsup}' not run here`);
+  }
+
+  let ast: PatternAst;
+  try {
+    ast = patternToAst(sem, parsePattern(sem, pattern));
+  } catch (e) {
+    return invalid('PATTERN', (e as Error).message);
+  }
+
+  // root: the record symbol(s) — one class or a `A|B` union
+  const roots = rootSymbol(ast);
+  if (roots === null || roots.length === 0) {
+    return invalid('PATTERN', 'a record pattern must start at a model symbol');
+  }
+  const models: ModelEntry[] = [];
+  for (const r of roots) {
+    const entry = catalog.get(r.kind === 'symbol' ? r.symbols[0] : '');
+    if (entry === undefined) {
+      return invalid('PATTERN', `unknown model '${r.kind === 'symbol' ? r.symbols[0] : ''}'`);
+    }
+    models.push(entry);
+  }
+
+  // union: every branch must be a bare symbol — a per-class condition or
+  // provenance cannot go into one shared where
+  if (roots.length > 1) {
+    for (const r of roots) {
+      const sym = r as Extract<PatternAst, { kind: 'symbol' }>;
+      if (sym.symbols.length > 1 || sym.of !== undefined || sym.prov.length > 0) {
+        return notSupported('PATTERN/OR', 'a `|` branch with conditions has no ModelQuery mapping');
+      }
+    }
+  }
+
+  const captures: CapturePlan[] = [];
+  const ctx: Ctx = { agent: opts.agent, catalog, models, depth: 0 };
+  const where: WhereClause = {};
+
+  // root provenance (record rule): by: -> where.author / author capture,
+  // at<"T"> -> where.createdAt comparison (root only)
+  for (const r of roots) {
+    const sym = r as Extract<PatternAst, { kind: 'symbol' }>;
+    const p = provOut(sym.prov, ctx, true);
+    if (!p.ok) return p;
+    if (p.value.author !== undefined) where.author = p.value.author;
+    if (p.value.authorCapture !== undefined) {
+      captures.push({
+        name: p.value.authorCapture, kind: 'author', props: [], symbols: [],
+      });
+    }
+    const tc = p.value.timeCmp;
+    if (tc !== undefined) {
+      where.createdAt = { [tc.op]: tc.time };
+    }
+  }
+
+  // root children → where + capture plan (union roots are bare, so at most
+  // one branch carries children — resolve its fields on its own model)
+  for (let i = 0; i < roots.length; i++) {
+    const sym = roots[i] as Extract<PatternAst, { kind: 'symbol' }>;
+    if (sym.of !== undefined) {
+      const w = itemsWhere(sym.of, { ...ctx, models: [models[i]] }, captures);
+      if (!w.ok) return w;
+      mergeWhere(where, w.value);
+    }
+  }
+
+  const envRes = parseEnv(env, captureNames(pattern), captures);
+  if (!envRes.ok) return envRes;
+
+  const query: ModelQueryJson = {};
+  if (Object.keys(where).length > 0) query.where = where;
+  if (envRes.value.orderProp !== undefined) {
+    query.order = [[envRes.value.orderProp, envRes.value.descending ? 'DESC' : 'ASC']];
+  }
+  if (envRes.value.limit !== undefined) query.limit = envRes.value.limit;
+  if (envRes.value.offset !== undefined) query.offset = envRes.value.offset;
+  if (envRes.value.count) query.count = true;
+  const linkProps = [...new Set(captures.flatMap(c => c.props))];
+  if (linkProps.length > 0) query.links = linkProps;
+
+  return ok({
+    classNames: models.map(m => m.name),
+    query,
+    captures,
+  });
+}
