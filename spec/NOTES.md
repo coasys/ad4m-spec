@@ -275,31 +275,48 @@ not need a count).
   `EXECUTED_ACTIONS` marks a scope that actually runs ACTIONS —
   claimed by memory-scope only.
 
-### Open: fold semantics vs fired edges
+### Open: the order rule of the fold, and actions under re-derivation
 
-Memory-scope **re-derives** run state on every read (the fold above);
-AD4M instead **records fired edges** — `flowFired` marks a transition
-as having happened and the state list is derived from fired history
-(execution/engine, `flow_evaluator`), not re-derived from scratch.
-Two observable divergences, both by design of the current reference:
+*Corrected 12 Dec. An earlier version of this note said AD4M records
+fired edges and does not re-derive. That was wrong.*
 
-1. **A guard that stops holding moves the state back.** REQUIRES is
-   re-evaluated at derive time — edit the instance so it no longer
-   matches the current state's guard and the next read folds the run
-   to an earlier state. AD4M's fired edge stays fired.
-2. **A late accept on a stale proposal moves the state and runs a
-   second transition's actions.** A proposal records its FROM_STATE;
-   after the run moved past that edge, a new vote can still complete
-   its consensus — the fold then fires the edge *again* (and, on
-   memory-scope, runs the transition's ACTIONS once more, keyed to a
-   different firing than before). AD4M would have recorded the edge
-   already and would not fire it twice.
+AD4M **re-derives** run state too. Read on `origin/dev`,
+`rust-executor/src/perspectives/flow_instance/mod.rs` and `fold/mod.rs`:
+the state "is computed, every time, from the signed links that exist on
+the graph right now". The recorded state is a cache the fold never
+reads. Fired marks (`flowFired`) are a per-replica index for UIs and are
+never an input to the fold (`pass.rs`). Retracting a vote that settled
+an edge moves the flow back; `accept.rs` states this as the semantics.
 
-Both are reproducible with the existing vectors' grammar (propose →
-partial accepts → move the run → mutate the instance or accept the
-stale proposal → ASK /RUN), but the spec owner must decide which
-semantics the spec text wants — pinning either as a required vector
-before that decision would over-specify. Noted here instead.
+So memory-scope and AD4M agree on re-derivation. They differ in the
+**order rule**:
+
+- **AD4M:** walk from the first state; out of each state take the
+  declared edge that reached quorum *earliest* (the n-th distinct
+  eligible voter's own timestamp, floored at the walk's arrival in that
+  state). Quorum belongs to an edge, not to a proposal. Where the
+  earliest edge would foreclose another equally settled one, the walk
+  stops and reports the state as contested.
+- **memory-scope today:** folds proposals in creation order.
+
+Observable consequence, reproducible with the vectors' grammar: n=2 on
+`b` and `c`; Alice proposes b, then c; Bob accepts c (state `c`); Bob
+then accepts the older b proposal. memory-scope moves to `b`. Under
+AD4M's rule the edge to `c` settled first and stays taken.
+
+**To do:** change memory-scope to AD4M's earliest-settled-edge rule and
+pin it with vectors.
+
+Still open:
+
+1. **Actions under re-derivation.** memory-scope runs a transition's
+   ACTIONS once per firing (`firedActions`). If a vote is retracted and
+   the state moves back, what an action already wrote stays. AD4M does
+   not run actions yet, so nothing answers this today.
+2. **Guards.** In memory-scope, REQUIRES is re-evaluated at derive
+   time, so an instance edited after the transition can move the state
+   back. How AD4M's fold treats a guard that stops holding was not
+   read.
 
 ### SIGNAL + RESOLVE (memory-scope)
 
