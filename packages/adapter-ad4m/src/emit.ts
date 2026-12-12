@@ -115,24 +115,32 @@ export async function emitToOps(
   const plan: EmitPlan = { installs: [], ops: [], flowOps: [], receipt: [] };
   // shapes defined by this EMIT itself (registered before the mutate lands)
   const installed = new Map<string, ShapeEntry>();
-  const shapeOf = (name: string): ShapeEntry | undefined =>
-    installed.get(symbolName(name)) ?? catalog.get(symbolName(name));
+  const shapeOf = (name: string): ShapeEntry | undefined => {
+    const n = symbolName(name);
+    return installed.get(n) ?? [...installed.values()].find(e => e.wireName === name)
+      ?? catalog.resolve(name);
+  };
+  // instances this EMIT creates (explicit IDs only) — UPDATE/DELETE ops later
+  // in the same EMIT resolve them here; the store itself only sees them once
+  // the mutate lands
+  const minted = new Map<string, string>();
+  const resolve: ResolveClass = async (uri) => minted.get(uri) ?? resolveClass(uri);
 
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
       case S.CREATE: {
-        const r = await createOp(op, shapeOf, plan, installed, catalog, namespace, resolveClass);
+        const r = await createOp(op, shapeOf, plan, installed, catalog, namespace, resolveClass, minted);
         if (!r.ok) return r;
         break;
       }
       case S.UPDATE: {
-        const r = await updateOp(op, shapeOf, resolveClass);
+        const r = await updateOp(op, shapeOf, resolve);
         if (!r.ok) return r;
         plan.ops.push(r.value);
         break;
       }
       case S.DELETE: {
-        const r = await deleteOp(op, resolveClass);
+        const r = await deleteOp(op, resolve, shapeOf);
         if (!r.ok) return r;
         plan.ops.push(r.value);
         break;
@@ -176,6 +184,7 @@ async function createOp(
   catalog: ShapeCatalog,
   namespace: string,
   resolveClass: ResolveClass,
+  minted: Map<string, string>,
 ): Promise<Res<void>> {
   const first = op.children?.[0];
   if (first === undefined) return invalid('CREATE', 'CREATE needs a SHAPE child');
@@ -212,7 +221,7 @@ async function createOp(
     installed.set(e.symbol, e);
     return ok(undefined);
   }
-  return createInstance(op, first, shapeOf, plan, resolveClass);
+  return createInstance(op, first, shapeOf, plan, resolveClass, minted);
 }
 
 async function createInstance(
@@ -221,6 +230,7 @@ async function createInstance(
   shapeOf: (n: string) => ShapeEntry | undefined,
   plan: EmitPlan,
   resolveClass: ResolveClass,
+  minted: Map<string, string>,
 ): Promise<Res<void>> {
   if (typeof shapeNode.value !== 'string') {
     return invalid('CREATE/SHAPE', 'SHAPE needs a name value');
@@ -259,11 +269,12 @@ async function createInstance(
       return invalid(`CREATE/${req}`, `missing required field ${req}`);
     }
   }
-  if (id !== undefined && (await resolveClass(id)) !== undefined) {
+  if (id !== undefined && (minted.has(id) || (await resolveClass(id)) !== undefined)) {
     return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
   }
   plan.receipt.push({ src: 'mut', i: plan.ops.length });
   plan.ops.push({ op: 'create', class: shape.wireName, ...(id !== undefined ? { id } : {}), values });
+  if (id !== undefined) minted.set(id, shape.name);
   return ok(undefined);
 }
 
@@ -364,6 +375,7 @@ async function updateOp(
 async function deleteOp(
   op: Tree,
   resolveClass: ResolveClass,
+  shapeOf: (n: string) => ShapeEntry | undefined,
 ): Promise<Res<MutateOp>> {
   const instNode = op.children?.[0];
   if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
@@ -373,5 +385,11 @@ async function deleteOp(
   if (className === undefined) {
     return kind('not-found')('DELETE/INSTANCE', `no instance ${instNode.value}`);
   }
-  return ok({ op: 'delete', class: className, id: instNode.value });
+  // a batch-minted instance reports its SPEC name — map to the wire class
+  // name like updateOp does
+  const shape = shapeOf(className);
+  if (shape === undefined) {
+    return invalid('DELETE/INSTANCE', `instance of unknown shape '${className}'`);
+  }
+  return ok({ op: 'delete', class: shape.wireName, id: instNode.value });
 }

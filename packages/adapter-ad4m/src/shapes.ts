@@ -225,6 +225,11 @@ export interface ShapeEntry {
  */
 export class ShapeCatalog {
   readonly shapes = new Map<string, ShapeEntry>();
+  /** Entries by the class name the store reports for their instances
+   *  (`wireName`): `resolveClass` hands back `localName(class IRI)`
+   *  (`we://collection_block` → `collection_block`), which is not the
+   *  spec symbol (`COLLECTIONBLOCK`) — look it up here. */
+  private byWire = new Map<string, ShapeEntry>();
 
   /** Validate a SHAPE definition tree and register it.
    *  Returns a REFUSAL tree (symbol REFUSAL) on bad input. */
@@ -235,7 +240,9 @@ export class ShapeCatalog {
     }
     const entry = entryFromDef(def);
     if (entry.symbol === 'REFUSAL') return entry;
-    this.shapes.set((entry as ShapeEntry).symbol, entry as ShapeEntry);
+    const e = entry as ShapeEntry;
+    this.shapes.set(e.symbol, e);
+    this.byWire.set(e.wireName, e);
     return undefined;
   }
 
@@ -262,19 +269,27 @@ export class ShapeCatalog {
       });
       if (req) required.add(sym);
     }
-    this.shapes.set(symbol, { name, wireName: name, symbol, fields, required });
+    const entry = { name, wireName: name, symbol, fields, required };
+    this.shapes.set(symbol, entry);
+    this.byWire.set(name, entry);
   }
 
   get(symbol: string): ShapeEntry | undefined {
     return this.shapes.get(symbol);
   }
 
+  /** An entry by spec symbol OR by the wire class name its instances
+   *  report (`collection_block` finds the `CollectionBlock` entry). */
+  resolve(classish: string): ShapeEntry | undefined {
+    return this.shapes.get(symbolName(localName(classish)))
+      ?? this.byWire.get(localName(classish));
+  }
+
   /** The spec NAME behind a wire class name or a class IRI —
    *  `localName`'d first, so `we://space`, `space` and `spec://Task`
-   *  all resolve through the catalog's symbol keys. */
+   *  all resolve through the catalog's keys. */
   specNameOf(classish: string): string {
-    const e = this.shapes.get(symbolName(localName(classish)));
-    return e?.name ?? localName(classish);
+    return this.resolve(classish)?.name ?? localName(classish);
   }
 
   /** Field meta for a symbol on a shape. */

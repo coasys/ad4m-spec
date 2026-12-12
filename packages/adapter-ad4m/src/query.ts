@@ -283,11 +283,21 @@ function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
 
     case 'repeat': {
       if (ast.op === '*' && ast.of.kind === 'any') return ok(undefined);
-      // the `*<c:X>` idiom normalizes to `(<c:X>|.)*` (+ more groups allowed)
+      // the `*<c:X>` idiom normalizes to `(<c:X>|.)*` (+ more groups allowed).
+      // ceptr nests a multi-branch alternation left-deep — `a|b|c` parses as
+      // `or{or{a,b},c}` — so the idiom's branches are flattened first: every
+      // leaf of the `or` tree must be a capture group or `.`.
       if (ast.op === '*' && ast.of.kind === 'or') {
+        const leaves: PatternAst[] = [];
+        const stack: PatternAst[] = [ast.of];
+        while (stack.length) {
+          const node = stack.pop()!;
+          if (node.kind === 'or') stack.push(...node.branches);
+          else leaves.push(node);
+        }
         const plans: CapturePlan[] = [];
         const wheres: WhereClause = {};
-        for (const b of ast.of.branches) {
+        for (const b of leaves) {
           if (b.kind === 'any') continue;
           if (b.kind !== 'group') return notSupported('PATTERN/*', 'a `*` other than the `*<c:X>` idiom has no ModelQuery mapping');
           const r = groupOut(b, ctx);
