@@ -1,0 +1,105 @@
+{
+  "name": "match-instance-provenance",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  { "symbol": "NAME", "value": "Task" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "title" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "SHAPE", "value": "Task" },
+              { "symbol": "TITLE", "value": "Write spec" }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT", "children": [{ "symbol": "ID", "value": "$task1" }] }
+    },
+    {
+      "send": { "symbol": "ASK", "children": [{ "symbol": "PATTERN", "value": "/TASK" }] },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task1",
+                "provenance": { "author": "did:test:alice", "time": "*" }
+              },
+              { "symbol": "SHAPE", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "by": "did:test:bob",
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "SHAPE", "value": "Task" },
+              { "symbol": "TITLE", "value": "By Bob" }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT", "children": [{ "symbol": "ID", "value": "$task2" }] }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [{ "symbol": "PATTERN", "value": "/TASK{by:$self}" }]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task1",
+                "provenance": { "author": "did:test:alice", "time": "*" }
+              },
+              { "symbol": "SHAPE", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

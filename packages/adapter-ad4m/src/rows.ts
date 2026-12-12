@@ -37,6 +37,11 @@ export function rowsToMatches(
     inst.id ?? inst.baseExpression,
     inst.__subjectClass !== undefined ? nameOf(inst.__subjectClass) : defaultShape,
     captures.map(c => captureNode(inst, c)),
+    // The create's provenance on the INSTANCE child — the executor's
+    // "instance author/time" is its earliest link's (see the author rule).
+    inst.author !== undefined
+      ? { author: inst.author, time: inst.createdAt ?? inst.timestamp ?? '' }
+      : undefined,
   ));
 }
 

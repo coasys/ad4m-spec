@@ -987,7 +987,8 @@ ASK
 1. The scope MUST run the whole ASK or answer with a REFUSAL. It MUST NOT drop a part silently.
 2. `ORDER KEY` is a capture name, or `created` / `updated` from the instance rule. With no order, the reference scope answers in order of insertion.
 3. `SHAPE` says which branch matched when the pattern is `A | B`.
-4. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
+4. `INSTANCE` carries the instance root's provenance — the author and time of the create that made it (Section 5.1: the root holds the create's provenance). It is how a reader learns who made an instance and when, without a capture for it.
+5. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
 
 ### 8.11 ASK: the additions
 

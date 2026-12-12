@@ -141,7 +141,13 @@ function canonical(tree: Tree): string {
   if (tree.provenance) {
     const p = tree.provenance;
     const proof = p.proof ? [p.proof.key, p.proof.signature, p.proof.anchor ?? null] : null;
-    s += `@${JSON.stringify(p.author)},${JSON.stringify(p.time)},${JSON.stringify(p.via ?? null)},${JSON.stringify(proof)}`;
+    // `time` is deliberately out: an EXPECT hash pins the *content* an
+    // answer holds — symbols, values, who said them — not the wall clock
+    // it was said at. A rewrite that leaves the same statements by the
+    // same authors is the same answer to that check, and a fixed vector
+    // hash would otherwise be impossible to write for any
+    // provenance-carrying node.
+    s += `@${JSON.stringify(p.author)},${JSON.stringify(p.via ?? null)},${JSON.stringify(proof)}`;
   }
   return s;
 }

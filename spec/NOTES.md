@@ -210,6 +210,14 @@ backend) that needs real vocabulary URIs, not `spec://` minted ones:
   and maps them to `where.id` (addresses are unique across classes, so
   a union of value roots is one `in:` set); a mixed symbol/value union
   and a negated value root inside a union are refused `not-supported`.
+- **A `MATCH`'s `INSTANCE` child now carries the root's provenance**
+  (spec 8.10 rule 4): author + time of the create. The signals had no
+  other way to read who made an instance or when — a `by:<a>` capture
+  returns the author but never the time — and We's record contract
+  requires both (`author`, `createdAt`). The adapter stamps it from the
+  executor's instance metadata (earliest link's author/time; the
+  `createdAt`/`updatedAt` order keys already read it that way).
+  Vector `65-match-instance-provenance` covers both implementations.
 
 ### ceptr-js limits hit (branch `agent-centric`, not fixed — reported)
 

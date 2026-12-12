@@ -386,7 +386,7 @@ export class MemoryScope implements Scope {
     const kids: Tree[] = [];
     if (parsedEnv.count) kids.push(t(S.TOTAL, total));
     for (const m of list) {
-      kids.push(matchNode(m.rec.address, this.shapeNameOf(m.rec), m.captures));
+      kids.push(matchNode(m.rec.address, this.shapeNameOf(m.rec), m.captures, m.rec.tree.provenance));
     }
     return t(S.MATCHES, undefined, ...kids);
   }

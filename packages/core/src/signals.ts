@@ -6,7 +6,7 @@
  * A pattern is carried as a string in a PATTERN node.
  */
 
-import { type Tree, type TreeValue, t, child, children, get } from './tree.js';
+import { type Provenance, type Tree, type TreeValue, t, child, children, get } from './tree.js';
 
 // ---- Symbols used by the signals (upper-case, per spec) ----
 
@@ -220,8 +220,18 @@ export function matches(kids: Tree[]): Tree {
   return t(S.MATCHES, undefined, ...kids);
 }
 
-export function matchNode(instanceAddr: string, shapeName: string, captures: Tree[]): Tree {
-  return t(S.MATCH, undefined, t(S.INSTANCE, instanceAddr), t(S.SHAPE, shapeName), ...captures);
+export function matchNode(
+  instanceAddr: string,
+  shapeName: string,
+  captures: Tree[],
+  provenance?: Provenance,
+): Tree {
+  const inst = t(S.INSTANCE, instanceAddr);
+  // The INSTANCE child carries the instance root's provenance — the author
+  // and time of the create that made it (spec 5.1: the root holds the
+  // create's provenance, and a match is how the root is read).
+  if (provenance !== undefined) inst.provenance = { ...provenance };
+  return t(S.MATCH, undefined, inst, t(S.SHAPE, shapeName), ...captures);
 }
 
 // ---- Answer readers ----

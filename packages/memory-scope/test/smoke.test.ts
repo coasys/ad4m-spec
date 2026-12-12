@@ -30,7 +30,9 @@ test('install shape, create, ask', async () => {
   const ans = await s.send(ask({ pattern: '/TASK(<title:TITLE>)' }));
   expect(ans.symbol).toBe('MATCHES');
   const m = ans.children![0];
-  expect(m.children![0]).toEqual({ symbol: 'INSTANCE', value: addr });
+  expect(m.children![0]).toMatchObject({ symbol: 'INSTANCE', value: addr });
+  // the create's provenance rides on the INSTANCE child (spec 8.10 rule 4)
+  expect(m.children![0].provenance).toMatchObject({ author: AGENT });
   expect(m.children![1]).toEqual({ symbol: 'SHAPE', value: 'Task' });
   const title = m.children![2];
   expect(title.symbol).toBe('title');

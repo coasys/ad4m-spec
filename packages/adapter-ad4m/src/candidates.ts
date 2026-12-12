@@ -238,7 +238,7 @@ export function askCandidates(
   const kids: Tree[] = [];
   if (parsedEnv.count) kids.push(t(S.TOTAL, total));
   for (const m of list) {
-    kids.push(matchNode(m.rec.address, m.rec.tree.symbol, m.captures));
+    kids.push(matchNode(m.rec.address, m.rec.tree.symbol, m.captures, m.rec.tree.provenance));
   }
   return ok(kids);
 }
