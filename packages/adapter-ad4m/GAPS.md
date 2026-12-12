@@ -1,0 +1,144 @@
+# GAPS — spec ↔ AD4M client, what fits and what does not
+
+Read against ad4m `origin/dev` @ `942b05b88c02dd48354da4369a1607c9ef3155b4`
+(core/src/perspectives/PerspectiveProxy.ts, PerspectiveClient.ts,
+rust-executor/src/perspectives/{instances,model_query}).
+
+Verdicts: **fits** — maps 1:1, honest conformance. **awkward** — works,
+with a semantic or atomicity caveat a user should know. **missing** —
+refused `not-supported`/`not-allowed`; something must change on one side.
+
+## The map
+
+| spec feature | AD4M today | verdict | what would have to change |
+|---|---|---|---|
+| ASK `/MODEL` | `modelQuery(className, queryJson)` | fits | — |
+| `A|B` union at root (bare) | `className: string[]` → `class_names` wire | fits | — |
+| `F=v` / `F={a,b}` / `F!=v` | `where.F` eq / array (IN) / `{not}` | fits | — |
+| bare `F` (child present) | `where.F = {some:{}}` (EXISTS any link) | fits | — |
+| `~(.*,F)` (child absent) | `NOT` clause / `none` | fits | — |
+| `F | G` at field level | `where.OR` | fits | — |
+| `F/(<inner>)` on a relation | `{some: <inner where>}` — inner keys resolve on the **target** class | fits | executor resolves inner names against the linked instance's shape; adapter needs the target model registered or it cannot check field names (it refuses only when it can see the field is wrong — GAPS note below) |
+| `F{by:$self}` / `F{by:"did"}` | per-link `author` inside the field's ops | fits | — |
+| `/MODEL{by:did}` | `where.author` (record author = earliest link) | fits | — |
+| `/MODEL{at<"T"}` | `where.createdAt` `{lt/lte/gt/gte}` | fits | — |
+| `<c:F>` capture | `query.links=[f]` → `__links.f[]` rows → capture children w/ per-link author+timestamp+proof | fits | — |
+| `<c:(A\|B)>` union capture | `links` per prop + `where.OR` | fits | — |
+| `*<c:X>` star-capture | `links` + no where (capture only) | awkward | the idiom is normalized `(<c:X>\|.)*` then special-cased; general repetition is missing |
+| ORDER/LIMIT/OFFSET/COUNT | `order:[[key,dir]]`, `limit`, `offset`, `count` | fits | `created`/`updated` keys map to `createdAt`/`updatedAt`; capture names map through the capture plan |
+| LIVE ask | `client.subscribe` → `Subscribed{result}` + `onQueryUpdate` | fits w/ caveat | updates arrive as `{ids,upsert,totalCount}` diffs OR a full `result`; adapter re-runs the query on diffs (round trip) — see below |
+| CANCEL | `disposeQuerySubscription`; `resyncSubscription` after `lagged` | fits | — |
+| EMIT CREATE record | `mutate {op:create, class, id?, values}` | fits | `values` keyed by field name, raw scalars (executor encodes `literal:`) |
+| EMIT UPDATE SET/ADD/REMOVE | `{op:update, set/add/remove}`, order set→remove→add | fits | spec order is set→add→remove per UPDATE — AD4M's canonical order differs; fields are independent so the observable result agrees |
+| EMIT DELETE | `{op:delete}` + `subjectClassesOf` to resolve the class | fits | — |
+| EMIT BATCH | one `mutate` call — validated then committed atomically | fits | batch semantics match exactly |
+| EMIT CREATE MODEL | `registerShapes([shape])` | awkward | not inside the mutate batch — see below |
+| EXPECT (PATTERN/HANDLE+HASH) | nothing: pre-check + separate mutate | awkward | see EXPECT below |
+| RECEIPT ids | `mutate.ids` — one id per op, in order | fits | — |
+| `SET F` (clear) | `set.F=null` | fits | — |
+| `REMOVE F=v` on a **scalar** | `set.F=null` unconditional | awkward | `remove` items exist for collections only; "delete F if F==v" cannot be said — the write clears v-or-not |
+| `REMOVE F` (whole field) | `set.F=null` / `[]` | fits | — |
+| scalar `ADD F=v` | `set.F=v` (no add slot on a non-collection) | fits | — |
+| `!F` symbol negation | no "predicate ≠ p" condition | missing | spec could drop `!`, or the executor gains a `notSome` op |
+| `#` count tests | no count-aggregation in `where` | missing | projections (`$count`) exist on the query but not inside `where`; spec could allow a projection-backed form |
+| `~"glob"` value patterns | no glob/regex op | missing | `contains` is substring-only |
+| `F<"v"`, `F>"v"` value comparisons | `lt/lte/gt/gte/between/contains` exist in `WhereOps` | missing *by choice* | the vectors pin `PATTERN/<`/`>` refusals for the in-memory scope; AD4M could run them — a spec decision, not an executor limit |
+| `*`/`+`/`?` repetition (general) | nothing | missing | — |
+| `%` walks | nothing in ModelQuery (SPARQL path could) | missing | `subscribe` accepts `{sparql}` — an adapter could ship SPARQL for walks at the cost of leaving the model layer |
+| `//` descend-at-depth inside patterns | nothing | missing | — |
+| provenance `level`, per-statement `at`, `by:role`, `by:<cap>` on fields | per-link `author` only; `level`/`at`-per-link nothing | missing | `__links` rows carry timestamps — a post-filter could do `at` per link, it just isn't pushed into the where |
+| ENVELOPE `FOR` (time travel) | nothing on the client surface | missing | needs a perspective snapshot/history read — a real executor feature request |
+| 2nd+ ORDER key | `order` is a `Vec<(String,dir)>` — multi-key **works** executor-side | missing *by choice* | adapter refuses to keep parity with memory-scope (vectors pin `ENVELOPE/ORDER` refusal); spec could declare `ORDER_KEYS: n` |
+| EMIT CREATE FLOW | `addFlow(name, SHACLFlow)` exists | missing (refused `EMIT/CREATE/FLOW`) | FLOW def tree → SHACLFlow mapping is mechanical; not needed by the vectors |
+| EMIT PROPOSE/ACCEPT/REJECT | `proposeFlowTransition`/`accept`/`rejectFlowProposal` | missing (refused) | spec RECEIPT would want the `proposalUri`/`outcomes`; mapping exists, semantics of votes/minting needs a pass |
+| SIGNAL | `NeighbourhoodProxy.sendSignal`/`sendBroadcast(U)` | missing (refused) | only reachable where the perspective is a neighbourhood; adapter would take a `neighbourhood` port |
+| RESOLVE | `expression.create`/`expression.get` (languages) | missing (refused) | scope.RESOLVE(URI) → `expression.get(uri)`; RESOLVE of a value → `expression.create` — needs a language handle, not just the perspective |
+| DESCRIBE MODELS from existing SDNA | `shapes()` → shapeToModel | awkward | lossy: getters, `in` lists, transforms, conformance conditions, polymorphism have no spec spelling — dropped, not invented |
+| DESCRIBE FLOWS | `sdnaFlows()` names | fits | flow definitions aren't read back — DESCRIBE lists names only |
+| AUTHOR ≠ scope agent | `not-allowed` client-side | fits | executor signs only as its own agent anyway |
+| SCOPE check | `perspective.uuid` → `perspective://<uuid>` | awkward | spec scope addresses vs perspective uuids vs neighbourhood URLs: one `checkScope` string today; a real deployment needs a naming rule |
+
+## The four you asked about, in prose
+
+### EXPECT
+
+The spec wants `EMIT(BATCH(EXPECT(PATTERN p, HASH h), …ops))` to commit iff
+the answer to `p` still hashes to `h`. `mutate` is all-or-nothing over its
+own ops but takes **no precondition**: the adapter queries `p`, hashes the
+MATCHES, compares, then sends `mutate` — a second call that commits after
+the check. Between them, another writer can land the very change EXPECT
+was pinning. `ConcurrentWrite` exists on the executor but guards the
+batch's own window, not the check→write window.
+
+Fixes, either side:
+- executor: a precondition op in `mutate` (`{op:'expect', query, hash}`)
+  evaluated inside the commit, or
+- spec: downgrade EXPECT to advisory for adapters that can only
+  pre-check (truthfully declared as `EXPECT(ADVISORY)` in CAPABILITIES).
+
+The adapter currently **does** run the pre-check (conformance vectors
+pass), but that is exactly the fake being friendly: on a real executor
+the guarantee is weaker than the spec's.
+
+### Per-field provenance in query results
+
+`modelQuery`'s `links: [..]` option (model_query/links.rs) returns
+`__links[prop] = DecoratedLinkExpression[]` — author, timestamp, data,
+proof (with the stored signature verdict), status — per link. That is
+precisely what spec capture provenance wants, and `rows.ts` maps it 1:1.
+
+Two caveats:
+- `__links` is a **second read**, not the same snapshot as the hydrated
+  row (links.rs header note). A link can be in the collection but not in
+  `__links`, or the reverse. Capture provenance is therefore
+  "approximately atomic" — fine for display, wrong for role-gating.
+- The record-level `author`/`timestamp`/`createdAt`/`updatedAt` on a row
+  are computed across *all* links (earliest = author/createdAt, latest =
+  updatedAt) — the spec's record rule happens to be the same rule.
+
+### Receipts and ids
+
+`mutate` returns `{ids}` — one per op, in op order, the created id for a
+create and the named id else (`returns:{kind:'rows'}` can also hand back
+hydrated rows, unused here). Spec `RECEIPT(ID …)` wants ids of created
+records — a clean fit.
+
+### Live answers (full vs delta)
+
+`perspective.subscribe` replies with the first result embedded; updates
+then arrive through `onQueryUpdate` as either a whole `result` or a diff
+`{ids, upsert, totalCount, added?, removed?}`. The adapter pushes a full
+re-answer on `result`, and on a diff **re-runs the query** (one round
+trip per update — simple and correct). `LiveQuery.applyUpdate` /
+`resyncSubscription` exist client-side for a smarter integration: keep a
+materialized view and merge diffs. `QueryLagged` → resync is wired.
+
+Also: live answers re-answer *by handle* only when content changes
+(contentHash), like memory-scope — AD4M delivers an update per revision
+even when the hydrated result is unchanged, so the hash check is what
+satisfies `23-live-no-reanswer`.
+
+### The record rule
+
+`instance.author`/`timestamp`/`createdAt` = earliest link's author/time,
+`updatedAt` = latest — hydration.rs folds them across every link the
+instance query read. Spec: record provenance = the record's statements'
+provenance folded the same way. Equivalent for instances created by one
+agent in one burst — which the vectors exercise. If a record collects
+links from several authors over time (a neighbourhood), "record author"
+is "author of its earliest link" — the same rule the spec states, with
+the same edge cases.
+
+## What the fake hides
+
+`test/fake-perspective.ts` mimics the *surface* faithfully: per-class
+store, the `where` subset (scalars, IN, `not`, comparisons, `author`,
+`some`/`none`, `OR`/`AND`/`NOT`, record keys), `order`/`limit`/`offset`/
+`count`, `links` → `__links`, atomic `mutate`, subscribe + updates.
+It does NOT mimic: SPARQL compilation subtleties, real signatures,
+neighbourhood sync, permissioning, `literal:` edge cases beyond the
+encodings the adapter emits, timing (updates are synchronous microtasks),
+InstanceError coverage (the fake throws the kinds the adapter maps but
+not every variant the executor can raise), or `mutate`'s `batch`/cursor
+options. Passing the conformance suite here proves the translation layer
+and nothing more.

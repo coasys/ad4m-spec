@@ -29,9 +29,8 @@
 import {
   type Tree, type TreeValue, child, get, refusal, S,
 } from '@ad4m-spec/core';
-import { type SemTable } from 'ceptr-js';
 import {
-  parsePattern, patternToAst, captureNames,
+  parsePattern, patternToAst, captureNames, type SemTable,
   scanUnsupported, type PatternAst, type ProvTest,
 } from '@ad4m-spec/ceptr-binding';
 import { type ModelCatalog, type ModelEntry, type FieldMeta } from './shapes.js';
@@ -191,8 +190,19 @@ function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
         if (meta.kind !== 'relation') {
           return invalid('PATTERN', `field '${meta.name}' is not a relation`);
         }
-        const target = meta.target !== undefined ? ctx.catalog.get(meta.target.toUpperCase()) : undefined;
-        const inner = childrenWhere(ast.of, { ...ctx, models: target ? [target] : ctx.models, depth: ctx.depth + 1 });
+        let innerModels = ctx.models;
+        if (meta.target !== undefined) {
+          const target = ctx.catalog.get(meta.target.toUpperCase());
+          if (target === undefined) {
+            // the executor would resolve inner names against the linked
+            // instance's shape; without that model in the catalog the
+            // adapter cannot check them — refuse rather than guess
+            return invalid(`PATTERN/${meta.name}`,
+              `relation target model '${meta.target}' is not registered`);
+          }
+          innerModels = [target];
+        }
+        const inner = childrenWhere(ast.of, { ...ctx, models: innerModels, depth: ctx.depth + 1 });
         if (!inner.ok) return inner;
         const ops: WhereOps = { some: inner.value };
         if (p.value.author !== undefined) ops.author = p.value.author;
