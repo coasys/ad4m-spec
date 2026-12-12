@@ -14,3 +14,7 @@ export {
   scanUnsupported, normalizePattern, captureNames, parsePattern, matchTree,
   type MatchCapture,
 } from './pattern.js';
+
+export { patternToAst, type PatternAst, type ProvTest } from './pattern-ast.js';
+
+export type { SemTable } from 'ceptr-js';
