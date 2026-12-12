@@ -18,12 +18,16 @@
  *   /TASK{at<"T">}              -> where.createdAt : {lt:"T"}   (root only)
  *   <c:FIELD>                   -> FIELD required + capture plan
  *   *<c:FIELD>  ((<c:F>|.)*)    -> capture plan only (FIELD optional)
- *   ORDER/LIMIT/OFFSET/COUNT    -> order/limit/offset/count
+ *   FIELD~"s"                  -> where.FIELD : {contains: "s"}  (case-insensitive)
+ *   FIELD<|<=|>|>= v           -> where.FIELD : {lt|lte|gt|gte: v}
+ *   ORDER (several)            -> order : [[prop,'ASC'|'DESC'],...]
+ *   LIMIT/OFFSET/COUNT         -> limit/offset/count
+ *   FOR <cap> (ORDER,LIMIT,..) -> per-capture clip on the capture's link rows
  *
- * Everything else — `#` counts, `~"<"">"` value tests, `level`/`at` field
- * provenance, `!` symbol negation, `%` walks, `|/`/`?`/`+` outside the
- * star-capture idiom, captures under OR/NOT/nesting, ENVELOPE/FOR — is a
- * `REFUSAL not-supported` with a precise WHAT. Nothing is dropped silently.
+ * Everything else — `#` counts, `level`/`at` field provenance, `!`
+ * symbol negation, `%` walks, `|/`/`?`/`+` outside the star-capture
+ * idiom, captures under OR/NOT/nesting — is a `REFUSAL not-supported`
+ * with a precise WHAT. Nothing is dropped silently.
  */
 
 import {
@@ -31,7 +35,7 @@ import {
 } from '@ad4m-spec/core';
 import {
   parsePattern, patternToAst, captureNames, type SemTable,
-  scanUnsupported, type PatternAst, type ProvTest,
+  scanUnsupported, splitValueTests, type PatternAst, type ProvTest,
 } from '@ad4m-spec/ceptr-binding';
 import { type ModelCatalog, type ModelEntry, type FieldMeta } from './shapes.js';
 
@@ -84,6 +88,13 @@ export interface CapturePlan {
   authorFilter?: string;
   /** Restrict captured links to these decoded values (`<c:F=v>`). */
   valuesFilter?: { values: TreeValue[]; negated: boolean };
+  /** `FOR <name> (ORDER…, LIMIT, OFFSET)` — clips this capture's rows. */
+  clip?: {
+    orderKey?: 'created' | 'updated';
+    descending: boolean;
+    limit?: number;
+    offset?: number;
+  };
 }
 
 export interface TranslatedQuery {
@@ -440,42 +451,50 @@ function rootSymbol(ast: PatternAst): PatternAst[] | null {
 // ---- the envelope ----
 
 interface ParsedEnv {
-  orderProp?: string;
-  descending: boolean;
+  orders: [string, 'ASC' | 'DESC'][];
   limit?: number;
   offset?: number;
   count: boolean;
 }
 
+function parseOrderKey(c: Tree): Res<string> {
+  const key = get(c, S.KEY);
+  if (typeof key !== 'string') return invalid('ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
+  return ok(key);
+}
+
+function parseOrderDir(c: Tree): Res<'ASC' | 'DESC'> {
+  const dir = get(c, S.DIRECTION);
+  if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
+    return invalid('ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
+  }
+  return ok(dir === 'descending' ? 'DESC' : 'ASC');
+}
+
 function parseEnv(env: Tree | undefined, capNames: string[], plans: CapturePlan[]): Res<ParsedEnv> {
-  const out: ParsedEnv = { descending: false, count: false };
+  const out: ParsedEnv = { orders: [], count: false };
   if (env === undefined) return ok(out);
-  let orderSeen = false;
   for (const c of env.children ?? []) {
     switch (c.symbol) {
       case S.ORDER: {
-        if (orderSeen) {
-          return notSupported('ENVELOPE/ORDER', 'only one ORDER key is run here');
-        }
-        orderSeen = true;
-        const key = get(c, S.KEY);
-        if (typeof key !== 'string') return invalid('ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
-        const dir = get(c, S.DIRECTION);
-        if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
-          return invalid('ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
-        }
-        if (key === 'created') out.orderProp = 'createdAt';
-        else if (key === 'updated') out.orderProp = 'updatedAt';
+        const keyR = parseOrderKey(c);
+        if (!keyR.ok) return keyR;
+        const dirR = parseOrderDir(c);
+        if (!dirR.ok) return dirR;
+        const key = keyR.value;
+        let prop: string;
+        if (key === 'created') prop = 'createdAt';
+        else if (key === 'updated') prop = 'updatedAt';
         else if (capNames.includes(key)) {
           const plan = plans.find(p => p.name === key);
           if (plan === undefined || plan.kind !== 'fields' || plan.props.length !== 1) {
             return invalid('ENVELOPE/ORDER/KEY', `no single field behind capture '${key}'`);
           }
-          out.orderProp = plan.props[0];
+          prop = plan.props[0];
         } else {
           return invalid('ENVELOPE/ORDER/KEY', `no such capture or key '${key}'`);
         }
-        out.descending = dir === 'descending';
+        out.orders.push([prop, dirR.value]);
         break;
       }
       case S.LIMIT:
@@ -493,8 +512,41 @@ function parseEnv(env: Tree | undefined, capNames: string[], plans: CapturePlan[
       case S.COUNT:
         out.count = true;
         break;
-      case S.FOR:
-        return notSupported('ENVELOPE/FOR');
+      case S.FOR: {
+        if (typeof c.value !== 'string' || !capNames.includes(c.value)) {
+          return invalid('ENVELOPE/FOR', `no such capture '${String(c.value)}'`);
+        }
+        const clip: NonNullable<CapturePlan['clip']> = { descending: false };
+        for (const f of c.children ?? []) {
+          if (f.symbol === S.ORDER) {
+            const keyR = parseOrderKey(f);
+            if (!keyR.ok) return keyR;
+            if (keyR.value !== 'created' && keyR.value !== 'updated') {
+              return invalid('ENVELOPE/FOR/ORDER/KEY',
+                `FOR orders capture statements by created/updated, not '${keyR.value}'`);
+            }
+            const dirR = parseOrderDir(f);
+            if (!dirR.ok) return dirR;
+            clip.orderKey = keyR.value;
+            clip.descending = dirR.value === 'DESC';
+          } else if (f.symbol === S.LIMIT) {
+            if (typeof f.value !== 'number' || f.value < 0) {
+              return invalid('ENVELOPE/FOR/LIMIT', 'LIMIT needs a non-negative number');
+            }
+            clip.limit = f.value;
+          } else if (f.symbol === S.OFFSET) {
+            if (typeof f.value !== 'number' || f.value < 0) {
+              return invalid('ENVELOPE/FOR/OFFSET', 'OFFSET needs a non-negative number');
+            }
+            clip.offset = f.value;
+          } else {
+            return notSupported(`ENVELOPE/FOR/${f.symbol}`);
+          }
+        }
+        const plan = plans.find(p => p.name === c.value);
+        if (plan !== undefined) plan.clip = clip;
+        break;
+      }
       default:
         return notSupported(`ENVELOPE/${c.symbol}`);
     }
@@ -511,14 +563,19 @@ export function patternToModelQuery(
   env: Tree | undefined,
   opts: { agent: string },
 ): Res<TranslatedQuery> {
-  const unsup = scanUnsupported(pattern);
+  // `F~"s"`, `F<v` etc. are split off the top-level children group —
+  // ceptr-js cannot parse them — and land in the where as contains /
+  // range ops. Nested occurrences stay in the text and are refused
+  // by the unsupported scan.
+  const { pattern: stripped, tests } = splitValueTests(pattern);
+  const unsup = scanUnsupported(stripped);
   if (unsup !== null) {
     return notSupported(`PATTERN/${unsup}`, `pattern feature '${unsup}' not run here`);
   }
 
   let ast: PatternAst;
   try {
-    ast = patternToAst(sem, parsePattern(sem, pattern));
+    ast = patternToAst(sem, parsePattern(sem, stripped));
   } catch (e) {
     return invalid('PATTERN', (e as Error).message);
   }
@@ -581,14 +638,22 @@ export function patternToModelQuery(
     }
   }
 
-  const envRes = parseEnv(env, captureNames(pattern), captures);
+  // extracted value tests → where ops (~ = contains, </<=/>/>= = ranges)
+  const TEST_OP: Record<string, 'contains' | 'lt' | 'lte' | 'gt' | 'gte'> = {
+    '~': 'contains', '<': 'lt', '<=': 'lte', '>': 'gt', '>=': 'gte',
+  };
+  for (const test of tests) {
+    const meta = resolveField(ctx, test.field);
+    if (meta === undefined) return invalid(`PATTERN/${test.field}`, 'no such field');
+    mergeWhere(where, { [meta.name]: { [TEST_OP[test.op]]: test.value } });
+  }
+
+  const envRes = parseEnv(env, captureNames(stripped), captures);
   if (!envRes.ok) return envRes;
 
   const query: ModelQueryJson = {};
   if (Object.keys(where).length > 0) query.where = where;
-  if (envRes.value.orderProp !== undefined) {
-    query.order = [[envRes.value.orderProp, envRes.value.descending ? 'DESC' : 'ASC']];
-  }
+  if (envRes.value.orders.length > 0) query.order = envRes.value.orders;
   if (envRes.value.limit !== undefined) query.limit = envRes.value.limit;
   if (envRes.value.offset !== undefined) query.offset = envRes.value.offset;
   if (envRes.value.count) query.count = true;

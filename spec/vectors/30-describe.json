@@ -297,6 +297,12 @@
                   },
                   {
                     "symbol": "PROVENANCE"
+                  },
+                  {
+                    "symbol": "CONTAINS"
+                  },
+                  {
+                    "symbol": "RANGES"
                   }
                 ]
               },
@@ -316,8 +322,10 @@
                     "symbol": "COUNT"
                   },
                   {
-                    "symbol": "ORDER_KEYS",
-                    "value": 1
+                    "symbol": "MULTI_ORDER"
+                  },
+                  {
+                    "symbol": "PER_CAPTURE"
                   }
                 ]
               },

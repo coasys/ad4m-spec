@@ -86,21 +86,28 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     RELATION installs a model; `CREATE` with `MODEL "Name"` in `value`
     position creates a record. MODEL definitions are also validated
     (need a NAME; PROPERTY needs NAME+TYPE, RELATION needs NAME+MODEL).
-    Re-installing an already-installed model name → `invalid
+    Re-installing an already-installed model name → `already-exists
     CREATE/MODEL` rather than silently replacing a schema under live
     records.
 
 14. **REFUSAL shape.** `REFUSAL(KIND k, WHAT "path", MESSAGE "…")`.
     `WHAT` uses `/`-joined symbol paths (`EMIT/PROPOSE`,
     `ENVELOPE/FOR`, `PATTERN/~`, `CREATE/BADFIELD`). MESSAGE is free
-    text for humans; vectors match on KIND/WHAT only.
+    text for humans; vectors match on KIND/WHAT only. KIND is one of
+    `not-supported` (spec names it, this scope does not run it),
+    `not-allowed` (policy), `invalid` (malformed), `not-found` (the
+    thing addressed is absent — UPDATE/DELETE of a missing record),
+    `already-exists` (idempotent create that would overwrite — model
+    re-install, duplicate `ID`), `unavailable`/`timeout` (the backing
+    service could not be reached / did not answer — transport-level
+    kinds; the in-process scope never produces them itself).
 
 15. **`not-supported` set** for this scope: whole signals `SIGNAL`,
     `RESOLVE`; `EMIT` ops `PROPOSE`, `FLOW`, `GRANT`, `REVOKE`,
-    `RETRACT`; `ENVELOPE/FOR` and a second `ORDER` key; pattern
-    features `~` (contains), `<`, `>`, `#` (count captures). Anything
-    else unknown under a known signal → `invalid` (it is malformed,
-    not unimplemented).
+    `RETRACT`; pattern `#` count captures and value tests *inside
+    nested groups* (`COMMENTS/(BODY~"x")` — the test would apply to
+    the linked record, not this one). Anything else unknown under a
+    known signal → `invalid` (it is malformed, not unimplemented).
 
 16. **Addresses.** `mem://<n>` sequential. `CREATE` may carry
     `ID <addr>` to pin the address.
@@ -119,6 +126,39 @@ The spec's notation is loose (`/TASK(...)`, `*<c:COMMENT>`,
 - `*<name:X>` → `(<name:X>|.)*` — "capture every X child into `name`"
 - `{…}` after a node is a provenance clause — passed through; a bare
   `={a,b}` / `!{a,b}` is a semtrex value/symbol set — passed through.
+
+### Value tests (`F~"s"`, `F<v`, `F<=v`, `F>v`, `F>=v`)
+
+ceptr-js has no value-test operators, so the binding splits them out
+of the pattern's TOP-LEVEL children group before parsing and hands
+them to the scope as `{field, op, value}` (`splitValueTests`); each
+stripped element becomes `.*` in the semtrex. A record matches when
+the stripped semtrex matches AND every test holds on one of its
+children (`valueTest`):
+
+- `F~"s"` is a substring test, **case-insensitive** — chosen to match
+  the AD4M executor's `contains` (`filtering.rs` lowercases both
+  sides). Strings only.
+- `F<v` `F<=v` `F>v` `F>=v` compare numbers numerically, strings
+  lexicographically; any other pairing does not match.
+
+A test inside a *nested* group (`COMMENTS/(BODY~"x")`) is a different
+question — it predicates the linked record — and stays
+`not-supported PATTERN/~|>|<`. The AD4M adapter maps the same tests to
+`where.F = {contains|lt|lte|gt|gte}`.
+
+### Envelope: several ORDER keys and `FOR`
+
+ORDER may repeat; keys apply in order, earlier key breaking later
+ties (SQL-style). `FOR <capture> (ORDER…, LIMIT n, OFFSET m)` is the
+per-capture envelope: it orders/limits the *statement children* of one
+named capture — `created`/`updated` order them by statement
+provenance time, equal times keep insertion order (descending
+reverses it, matching the record-rule ORDER). It is **not** time
+travel. FOR on a name the pattern does not capture → `invalid
+ENVELOPE/FOR`. Capabilities advertise `MULTI_ORDER` and
+`PER_CAPTURE` (the earlier `ORDER_KEYS 1` marker is gone — a cap does
+not need a count).
 
 ### ceptr-js limits hit (branch `agent-centric`, not fixed — reported)
 
@@ -144,8 +184,7 @@ The spec's notation is loose (`/TASK(...)`, `*<c:COMMENT>`,
 ## Deferred to later steps
 
 - `SIGNAL`, `RESOLVE` entirely (pub/sub bus + CAS resolve).
-- `ENVELOPE/FOR` per-capture envelopes; pattern value tests `~`, `<`,
-  `>`, `#`.
+- Pattern `#` count captures; value tests inside nested groups.
 - FLOW / VIEW / INTERPRETATION_HINT semantics (types exist in core).
 - Provenance `level>=`, `@ROLE`, `at<T>` enforcement (parser accepts
   them; the scope always reports level UNSIGNED and has no roles —

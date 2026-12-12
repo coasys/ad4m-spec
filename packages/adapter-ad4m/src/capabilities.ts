@@ -18,9 +18,11 @@ export function capabilitiesTree(): Tree {
   return t(S.CAPABILITIES, undefined,
     t(S.PATTERN, undefined,
       ...['SEQUENCE', 'ALTERNATION', 'NEGATION', 'ANY',
-          'VALUE_SET', 'CAPTURES', 'PROVENANCE', 'STAR_CAPTURE'].map(s => t(s))),
+          'VALUE_SET', 'CAPTURES', 'PROVENANCE', 'STAR_CAPTURE',
+          'CONTAINS', 'RANGES'].map(s => t(s))),
     t(S.ENVELOPE, undefined,
-      t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT), t('ORDER_KEYS', 1)),
+      t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT),
+      t('MULTI_ORDER'), t('PER_CAPTURE')),
     t(S.LIVE), t(S.EXPECT),
     t('LEVELS', undefined, t('SIGNED')),
     t('ENFORCEMENT', 'server'));

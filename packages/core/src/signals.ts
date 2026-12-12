@@ -28,34 +28,62 @@ export const S = {
   SYMBOL_TABLE: 'SYMBOL_TABLE', SYMBOL: 'SYMBOL',
 } as const;
 
-export type RefusalKind = 'not-supported' | 'not-allowed' | 'invalid';
+export type RefusalKind =
+  'not-supported' | 'not-allowed' | 'invalid'
+  | 'not-found' | 'already-exists' | 'unavailable' | 'timeout';
 
 // ---- Envelope ----
 
 export interface OrderSpec {
-  /** A capture name, or `created` / `updated` (record rule, spec section 4). */
+  /** A capture name, or `created` / `updated` (record rule, spec section 4).
+   *  Inside a FOR clip, `created` / `updated` order the capture's
+   *  statement children by their provenance time. */
   key: string;
   direction?: 'ascending' | 'descending';
 }
 
-export interface EnvelopeSpec {
+/** Per-capture envelope: order/limit/offset applied to one captured
+ *  relation's children — `FOR c (ORDER…, LIMIT n)` in the wire form. */
+export interface ForSpec {
+  /** The capture name the clip applies to (FOR's value). */
+  capture: string;
   order?: OrderSpec;
+  limit?: number;
+  offset?: number;
+}
+
+export interface EnvelopeSpec {
+  order?: OrderSpec | OrderSpec[];
   limit?: number;
   offset?: number;
   /** Also return the total as TOTAL in the answer. */
   count?: boolean;
+  for?: ForSpec[];
 }
 
 export function envelope(spec: EnvelopeSpec): Tree {
   const kids: Tree[] = [];
-  if (spec.order) {
+  const orders = spec.order === undefined ? []
+    : Array.isArray(spec.order) ? spec.order : [spec.order];
+  for (const o of orders) {
     kids.push(t(S.ORDER, undefined,
-      t(S.KEY, spec.order.key),
-      t(S.DIRECTION, spec.order.direction ?? 'ascending')));
+      t(S.KEY, o.key),
+      t(S.DIRECTION, o.direction ?? 'ascending')));
   }
   if (spec.limit !== undefined) kids.push(t(S.LIMIT, spec.limit));
   if (spec.offset !== undefined) kids.push(t(S.OFFSET, spec.offset));
   if (spec.count) kids.push(t(S.COUNT));
+  for (const f of spec.for ?? []) {
+    const fkids: Tree[] = [];
+    if (f.order !== undefined) {
+      fkids.push(t(S.ORDER, undefined,
+        t(S.KEY, f.order.key),
+        t(S.DIRECTION, f.order.direction ?? 'ascending')));
+    }
+    if (f.limit !== undefined) fkids.push(t(S.LIMIT, f.limit));
+    if (f.offset !== undefined) fkids.push(t(S.OFFSET, f.offset));
+    kids.push(t(S.FOR, f.capture, ...fkids));
+  }
   return t(S.ENVELOPE, undefined, ...kids);
 }
 

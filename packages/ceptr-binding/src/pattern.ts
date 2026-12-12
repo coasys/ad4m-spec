@@ -15,9 +15,152 @@ import {
   type SemNode, type SemTable, type ProvenanceContext, type MatchResult,
   parseSemtrex, matchr, getMatchedNodes,
 } from 'ceptr-js';
-import { type Tree } from '@ad4m-spec/core';
+import { type Tree, type TreeValue } from '@ad4m-spec/core';
 import { ensureSymbol } from './semtable.js';
 import { fromSem } from './convert.js';
+
+// ---- Value tests: `FIELD~"s"`, `FIELD<v`, `FIELD<=v`, `FIELD>v`, `FIELD>=v` ----
+
+export interface ValueTest {
+  /** Upper-cased field symbol the test applies to. */
+  field: string;
+  op: '~' | '<' | '<=' | '>' | '>=';
+  value: TreeValue;
+}
+
+/**
+ * Split the spec's value tests out of a pattern string.
+ *
+ * ceptr-js has no value-test operators, so a `TITLE~"spec"` or
+ * `PRIORITY<5` element cannot reach the semtrex parser. This pulls every
+ * element of that form out of the pattern's TOP-LEVEL children group
+ * (the `(...)` that descends from the root label) and returns the tests
+ * for the caller to evaluate itself; the stripped elements are replaced
+ * with `.*` so the remaining pattern still parses.
+ *
+ * Tests inside nested groups (`COMMENTS/(BODY~"x")`), captures or
+ * provenance clauses stay in the text — `scanUnsupported` then still
+ * reports them `not-supported`, which is honest: a nested test means
+ * "the linked record's field", a different question than a field test
+ * on the record itself.
+ */
+export function splitValueTests(pattern: string): { pattern: string; tests: ValueTest[] } {
+  const tests: ValueTest[] = [];
+  const items = topLevelItems(pattern);
+  if (items === null) return { pattern, tests };
+  let out = '';
+  let cursor = 0;
+  for (const it of items) {
+    const test = parseValueTest(pattern.slice(it.start, it.end));
+    if (test === undefined) continue;
+    tests.push(test);
+    out += pattern.slice(cursor, it.start) + '.*';
+    cursor = it.end;
+  }
+  if (tests.length === 0) return { pattern, tests };
+  out += pattern.slice(cursor);
+  return { pattern: out, tests };
+}
+
+interface Span { start: number; end: number }
+
+/** Spans of the comma-separated items inside the pattern's first
+ *  top-level `(...)` group, or null when there is none. Depth is tracked
+ *  over `()`, `<>`, `{}` (and string/char literals) so commas and tests
+ *  nested at any deeper level are not seen. */
+function topLevelItems(pattern: string): Span[] | null {
+  let par = 0, ang = 0, bra = 0;
+  let inStr = false, inChar = false, esc = false;
+  let itemStart = -1;
+  const items: Span[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (inStr || inChar) {
+      const quote = inStr ? '"' : "'";
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === quote) { inStr = false; inChar = false; }
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "'") { inChar = true; continue; }
+    if (c === '{') { bra++; continue; }
+    if (c === '}') { bra = Math.max(0, bra - 1); continue; }
+    if (bra > 0) continue;
+    // `<` opens an angle group only for a capture name `<n:...>`/`<n>`;
+    // `X<5` is a value test and must not swallow the comma after it.
+    if (c === '<' && (ang > 0 || (par > 0 && /[A-Za-z_][A-Za-z0-9_-]*[:>]/.test(pattern.slice(i + 1))))) {
+      ang++;
+      continue;
+    }
+    if (c === '>' && ang > 0) { ang--; continue; }
+    if (c === '(') {
+      par++;
+      if (par === 1 && ang === 0) itemStart = i + 1;
+      continue;
+    }
+    if (c === ')') {
+      if (par === 1 && ang === 0 && itemStart >= 0) {
+        if (pattern.slice(itemStart, i).trim() !== '') items.push({ start: itemStart, end: i });
+      }
+      par = Math.max(0, par - 1);
+      continue;
+    }
+    if (c === ',' && par === 1 && ang === 0 && itemStart >= 0) {
+      if (pattern.slice(itemStart, i).trim() !== '') items.push({ start: itemStart, end: i });
+      itemStart = i + 1;
+    }
+  }
+  return items.length === 0 ? null : items;
+}
+
+const VALUE_TEST_RE =
+  /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(<=|>=|~|<|>)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?|true|false|null)\s*$/;
+
+function parseValueTest(text: string): ValueTest | undefined {
+  const m = VALUE_TEST_RE.exec(text);
+  if (m === null) return undefined;
+  const lit = m[3];
+  let value: TreeValue;
+  if (lit.startsWith('"') || lit.startsWith("'")) {
+    value = lit.startsWith('"')
+      ? JSON.parse(lit) as string
+      : lit.slice(1, -1).replace(/\\(.)/g, '$1');
+  } else if (lit === 'true' || lit === 'false') {
+    value = lit === 'true';
+  } else if (lit === 'null') {
+    value = null;
+  } else {
+    value = parseFloat(lit);
+  }
+  return { field: m[1].toUpperCase(), op: m[2] as ValueTest['op'], value };
+}
+
+/** Evaluate a value test against one field statement's value:
+ *  `~` is a case-insensitive substring test (strings); `<` `<=` `>` `>=`
+ *  compare numbers numerically and strings lexicographically — every
+ *  other type pairing does not match. */
+export function valueTest(v: TreeValue | undefined, test: ValueTest): boolean {
+  if (v === undefined || v === null) return false;
+  if (test.op === '~') {
+    return typeof v === 'string' && typeof test.value === 'string'
+      && v.toLowerCase().includes(test.value.toLowerCase());
+  }
+  const c = compareValues(v, test.value);
+  if (c === undefined) return false;
+  switch (test.op) {
+    case '<': return c < 0;
+    case '<=': return c <= 0;
+    case '>': return c > 0;
+    case '>=': return c >= 0;
+  }
+}
+
+function compareValues(a: TreeValue, b: TreeValue): number | undefined {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
+  return undefined;
+}
 
 // ---- Unsupported-feature scan ----
 

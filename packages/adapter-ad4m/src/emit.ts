@@ -47,6 +47,8 @@ const notSupported = (what: string, msg?: string): Res<never> =>
   bad(refusal('not-supported', what, msg));
 const invalid = (what: string, msg?: string): Res<never> =>
   bad(refusal('invalid', what, msg));
+const kind = (k: 'not-found' | 'already-exists') =>
+  (what: string, msg?: string): Res<never> => bad(refusal(k, what, msg));
 
 const KNOWN_UNIMPLEMENTED_OPS = new Set([
   'PROPOSE', 'ACCEPT', 'REJECT', 'JOIN', 'LEAVE', 'PUBLISH',
@@ -101,7 +103,7 @@ export async function emitToOps(
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
       case S.CREATE: {
-        const r = createOp(op, modelOf, plan, installed, catalog, namespace);
+        const r = await createOp(op, modelOf, plan, installed, catalog, namespace, resolveClass);
         if (!r.ok) return r;
         break;
       }
@@ -129,14 +131,15 @@ export async function emitToOps(
 
 // ---- CREATE ----
 
-function createOp(
+async function createOp(
   op: Tree,
   modelOf: (n: string) => ModelEntry | undefined,
   plan: EmitPlan,
   installed: Map<string, ModelEntry>,
   catalog: ModelCatalog,
   namespace: string,
-): Res<void> {
+  resolveClass: ResolveClass,
+): Promise<Res<void>> {
   const first = op.children?.[0];
   if (first === undefined) return invalid('CREATE', 'CREATE needs a MODEL child');
   if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.MODEL) {
@@ -151,22 +154,23 @@ function createOp(
     if (entry.symbol === 'REFUSAL') return bad(entry);
     const e = entry as ModelEntry;
     if (catalog.get(e.symbol) !== undefined || installed.has(e.symbol)) {
-      return invalid('CREATE/MODEL', `model '${e.name}' already installed`);
+      return kind('already-exists')('CREATE/MODEL', `model '${e.name}' already installed`);
     }
     const shape = modelToShape(first, namespace);
     plan.installs.push({ def: first, shape });
     installed.set(e.symbol, e);
     return ok(undefined);
   }
-  return createRecord(op, first, modelOf, plan);
+  return createRecord(op, first, modelOf, plan, resolveClass);
 }
 
-function createRecord(
+async function createRecord(
   op: Tree,
   modelNode: Tree,
   modelOf: (n: string) => ModelEntry | undefined,
   plan: EmitPlan,
-): Res<void> {
+  resolveClass: ResolveClass,
+): Promise<Res<void>> {
   if (typeof modelNode.value !== 'string') {
     return invalid('CREATE/MODEL', 'MODEL needs a name value');
   }
@@ -204,6 +208,9 @@ function createRecord(
       return invalid(`CREATE/${req}`, `missing required field ${req}`);
     }
   }
+  if (id !== undefined && (await resolveClass(id)) !== undefined) {
+    return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
+  }
   plan.ops.push({ op: 'create', class: model.name, ...(id !== undefined ? { id } : {}), values });
   return ok(undefined);
 }
@@ -222,7 +229,7 @@ async function updateOp(
   const addr = recNode.value;
   const className = await resolveClass(addr);
   if (className === undefined) {
-    return invalid('UPDATE/RECORD', `no record ${addr}`);
+    return kind('not-found')('UPDATE/RECORD', `no record ${addr}`);
   }
   const model = modelOf(className);
   if (model === undefined) {
@@ -292,7 +299,7 @@ async function deleteOp(
   }
   const className = await resolveClass(recNode.value);
   if (className === undefined) {
-    return invalid('DELETE/RECORD', `no record ${recNode.value}`);
+    return kind('not-found')('DELETE/RECORD', `no record ${recNode.value}`);
   }
   return ok({ op: 'delete', class: className, id: recNode.value });
 }

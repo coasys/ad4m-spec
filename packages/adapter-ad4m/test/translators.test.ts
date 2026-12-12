@@ -228,18 +228,35 @@ describe('patternToModelQuery', () => {
     expect(r.query.order).toEqual([['title', 'ASC']]);
   });
 
+  test('value tests -> contains / range where ops', () => {
+    expect(okq('/TASK(TITLE~"spec")').query.where).toEqual({ title: { contains: 'spec' } });
+    expect(okq('/TASK(PRIORITY<5)').query.where).toEqual({ priority: { lt: 5 } });
+    expect(okq('/TASK(PRIORITY>=2)').query.where).toEqual({ priority: { gte: 2 } });
+    expect(refuse('/TASK(COMMENTS/(BODY~"x"))')).toBe('PATTERN/~'); // nested test unmapped
+  });
+
+  test('several ORDER keys -> order entries in envelope order', () => {
+    const env = t(S.ENVELOPE, undefined,
+      t(S.ORDER, undefined, t(S.KEY, 'created')),
+      t(S.ORDER, undefined, t(S.KEY, 't')));
+    const r = okq('/TASK(<t:TITLE>)', env);
+    expect(r.query.order).toEqual([['createdAt', 'ASC'], ['title', 'ASC']]);
+  });
+
+  test('FOR clips the named capture plan', () => {
+    const env = t(S.ENVELOPE, undefined,
+      t(S.FOR, 'c', t(S.ORDER, undefined, t(S.KEY, 'created'), t(S.DIRECTION, 'descending')),
+        t(S.LIMIT, 2)));
+    const r = okq('/TASK(*<c:TAGS>)', env);
+    expect(r.captures[0].clip).toEqual({ orderKey: 'created', descending: true, limit: 2 });
+  });
+
   test('refusals keep precise WHATs', () => {
     expect(refuse('/TASK(TITLE#2)')).toBe('PATTERN/#');
-    expect(refuse('/TASK(TITLE~"a*")')).toBe('PATTERN/~');
-    expect(refuse('/TASK(TITLE<"x")')).toBe('PATTERN/<');
     expect(refuse('/TASK(%TITLE)')).toBe('PATTERN/%');
     expect(refuse('/TASK(TITLE|<c:PRIORITY>)')).toBe('PATTERN/CAPTURE'); // capture under `|`
     const envFor = t(S.ENVELOPE, undefined, t(S.FOR, 'x'));
-    expect(refuse('/TASK', envFor)).toBe('ENVELOPE/FOR');
-    const env2 = t(S.ENVELOPE, undefined,
-      t(S.ORDER, undefined, t(S.KEY, 'created')),
-      t(S.ORDER, undefined, t(S.KEY, 'updated')));
-    expect(refuse('/TASK', env2)).toBe('ENVELOPE/ORDER');
+    expect(refuse('/TASK', envFor)).toBe('ENVELOPE/FOR'); // 'x' is not a capture
   });
 
   test('unknown model / field -> invalid', () => {

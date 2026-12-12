@@ -41,14 +41,14 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | scalar `ADD F=v` | `set.F=v` (no add slot on a non-collection) | fits | — |
 | `!F` symbol negation | no "predicate ≠ p" condition | missing | spec could drop `!`, or the executor gains a `notSome` op |
 | `#` count tests | no count-aggregation in `where` | missing | projections (`$count`) exist on the query but not inside `where`; spec could allow a projection-backed form |
-| `~"glob"` value patterns | no glob/regex op | missing | `contains` is substring-only |
-| `F<"v"`, `F>"v"` value comparisons | `lt/lte/gt/gte/between/contains` exist in `WhereOps` | missing *by choice* | the vectors pin `PATTERN/<`/`>` refusals for the in-memory scope; AD4M could run them — a spec decision, not an executor limit |
+| `F~"s"` (contains, ignoring case) | `where.F = {contains:"s"}` — executor compares `to_lowercase` on both sides | fits | spec's `~` is a plain substring test, not a glob — the executor's `contains` is exactly it |
+| `F<"v"`, `F>"v"`, `F<=`, `F>=` value comparisons | `where.F = {lt/lte/gt/gte}` | fits | numbers numerically, strings lexicographically (executor + memory-scope agree) |
 | `*`/`+`/`?` repetition (general) | nothing | missing | — |
 | `%` walks | nothing in ModelQuery (SPARQL path could) | missing | `subscribe` accepts `{sparql}` — an adapter could ship SPARQL for walks at the cost of leaving the model layer |
 | `//` descend-at-depth inside patterns | nothing | missing | — |
 | provenance `level`, per-statement `at`, `by:role`, `by:<cap>` on fields | per-link `author` only; `level`/`at`-per-link nothing | missing | `__links` rows carry timestamps — a post-filter could do `at` per link, it just isn't pushed into the where |
-| ENVELOPE `FOR` (time travel) | nothing on the client surface | missing | needs a perspective snapshot/history read — a real executor feature request |
-| 2nd+ ORDER key | `order` is a `Vec<(String,dir)>` — multi-key **works** executor-side | missing *by choice* | adapter refuses to keep parity with memory-scope (vectors pin `ENVELOPE/ORDER` refusal); spec could declare `ORDER_KEYS: n` |
+| ENVELOPE `FOR <cap> (ORDER…, LIMIT, OFFSET)` (per-capture envelope) | `__links` rows are clipped adapter-side: `created`/`updated` order by link `timestamp` | fits | was wrongly described here as time travel — it is the per-capture envelope, and it lands on the rows the capture plan already asks for |
+| 2nd+ ORDER key | `order` is a `Vec<(String,dir)>` — multi-key works executor-side | fits | maps to `query.order` entries in envelope order |
 | EMIT CREATE FLOW | `addFlow(name, SHACLFlow)` exists | missing (refused `EMIT/CREATE/FLOW`) | FLOW def tree → SHACLFlow mapping is mechanical; not needed by the vectors |
 | EMIT PROPOSE/ACCEPT/REJECT | `proposeFlowTransition`/`accept`/`rejectFlowProposal` | missing (refused) | spec RECEIPT would want the `proposalUri`/`outcomes`; mapping exists, semantics of votes/minting needs a pass |
 | SIGNAL | `NeighbourhoodProxy.sendSignal`/`sendBroadcast(U)` | missing (refused) | only reachable where the perspective is a neighbourhood; adapter would take a `neighbourhood` port |

@@ -1,0 +1,210 @@
+{
+  "name": "order-multi",
+  "agent": "did:test:alice",
+  "requires": ["MULTI_ORDER"],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  { "symbol": "NAME", "value": "Task" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "title" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "priority" },
+                      { "symbol": "TYPE", "value": "integer" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "beta" },
+              { "symbol": "PRIORITY", "value": 2 }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$b" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "alpha" },
+              { "symbol": "PRIORITY", "value": 2 }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$a" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "gamma" },
+              { "symbol": "PRIORITY", "value": 1 }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$g" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(<t:TITLE>,<p:PRIORITY>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "ORDER",
+                "children": [
+                  { "symbol": "KEY", "value": "p" },
+                  { "symbol": "DIRECTION", "value": "ascending" }
+                ]
+              },
+              {
+                "symbol": "ORDER",
+                "children": [
+                  { "symbol": "KEY", "value": "t" },
+                  { "symbol": "DIRECTION", "value": "ascending" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$g" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$a" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$b" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(<t:TITLE>,<p:PRIORITY>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "ORDER",
+                "children": [
+                  { "symbol": "KEY", "value": "p" },
+                  { "symbol": "DIRECTION", "value": "ascending" }
+                ]
+              },
+              {
+                "symbol": "ORDER",
+                "children": [
+                  { "symbol": "KEY", "value": "t" },
+                  { "symbol": "DIRECTION", "value": "descending" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$g" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$b" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$a" },
+              { "symbol": "MODEL", "value": "Task" },
+              "..."
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

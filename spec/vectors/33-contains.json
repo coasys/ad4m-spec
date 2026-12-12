@@ -1,0 +1,148 @@
+{
+  "name": "contains",
+  "agent": "did:test:alice",
+  "requires": ["CONTAINS"],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  { "symbol": "NAME", "value": "Task" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "title" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "status" },
+                      { "symbol": "TYPE", "value": "string" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "Write the SPEC" },
+              { "symbol": "STATUS", "value": "todo" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$t1" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "other task" },
+              { "symbol": "STATUS", "value": "todo" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$t2" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(TITLE~\"spec\")" }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$t1" },
+              { "symbol": "MODEL", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(TITLE~\"SPEC\")" }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$t1" },
+              { "symbol": "MODEL", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(TITLE~\"task\")" }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$t2" },
+              { "symbol": "MODEL", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(TITLE~\"xyz\")" }
+        ]
+      },
+      "expect": { "symbol": "MATCHES", "children": [] }
+    }
+  ]
+}

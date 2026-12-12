@@ -1,10 +1,11 @@
 /**
  * MemoryScope — a reference Scope kept in memory, for one agent id.
  *
- * Runs ASK (pattern via ceptr-js, envelope order/limit/offset/count, LIVE
- * re-answers), EMIT (model installs, CREATE/UPDATE/DELETE records, BATCH
- * all-or-nothing, EXPECT), DESCRIBE and CANCEL. Everything else the spec
- * names — ENVELOPE/FOR, `~` `<` `>` `#` in patterns, flows, SIGNAL,
+ * Runs ASK (pattern via ceptr-js + top-level `~` `<` `>` value tests as
+ * post-filters, envelope order/limit/offset/count, per-capture FOR,
+ * LIVE re-answers), EMIT (model installs, CREATE/UPDATE/DELETE records,
+ * BATCH all-or-nothing, EXPECT), DESCRIBE and CANCEL. Everything else
+ * the spec names — `#` counts, nested value tests, flows, SIGNAL,
  * RESOLVE — is refused `not-supported` with WHAT, never dropped silently.
  *
  * Single-agent rule: a signal whose provenance names an author other than
@@ -21,6 +22,7 @@ import {
 import {
   createBindingTable, installModelSymbols, toSem,
   scanUnsupported, captureNames, parsePattern, matchTree,
+  splitValueTests, valueTest, type ValueTest,
 } from '@ad4m-spec/ceptr-binding';
 
 export interface MemoryScopeOptions {
@@ -65,12 +67,27 @@ interface LiveAsk {
   lastHash: string;
 }
 
-interface ParsedEnvelope {
-  orderKey?: string;
+interface OrderClause {
+  key: string;
+  descending: boolean;
+}
+
+/** Per-capture clip from `FOR <capture> (ORDER…, LIMIT, OFFSET)` —
+ *  `created` / `updated` order a capture's statement children by their
+ *  provenance time. */
+interface ForClip {
+  orderKey?: 'created' | 'updated';
   descending: boolean;
   limit?: number;
   offset?: number;
+}
+
+interface ParsedEnvelope {
+  orders: OrderClause[];
+  limit?: number;
+  offset?: number;
   count: boolean;
+  forClips: Map<string, ForClip>;
 }
 
 const KNOWN_UNIMPLEMENTED_OPS = new Set([
@@ -184,21 +201,28 @@ class MemoryScope implements Scope {
   /**
    * Pattern + envelope -> MATCHES (without HANDLE) or REFUSAL.
    * Shared by ASK, live re-answers and EXPECT.
+   *
+   * `~`/`<`/`<=`/`>`/`>=` value tests are split off the top-level
+   * children group first (ceptr-js cannot parse them); a record then
+   * matches when the stripped semtrex matches AND every extracted test
+   * holds on one of its children. Nested value tests stay in the text —
+   * `scanUnsupported` refuses them honestly.
    */
   private runQuery(pattern: string, env: Tree | undefined): Tree {
-    const unsup = scanUnsupported(pattern);
+    const { pattern: stripped, tests } = splitValueTests(pattern);
+    const unsup = scanUnsupported(stripped);
     if (unsup !== null) {
       return refusal('not-supported', `PATTERN/${unsup}`, `pattern feature '${unsup}' not run here`);
     }
 
     let stx;
     try {
-      stx = parsePattern(this.sem, pattern);
+      stx = parsePattern(this.sem, stripped);
     } catch (e) {
       return refusal('invalid', 'PATTERN', (e as Error).message);
     }
 
-    const parsedEnv = this.parseEnvelope(env, captureNames(pattern));
+    const parsedEnv = this.parseEnvelope(env, captureNames(stripped));
     if ('symbol' in parsedEnv) return parsedEnv; // REFUSAL
 
     const ctx = { self: this.agent, hasRole: this.hasRole };
@@ -206,6 +230,7 @@ class MemoryScope implements Scope {
     for (const rec of this.records.values()) {
       const caps = matchTree(this.sem, stx, toSem(rec.tree, this.sem), ctx);
       if (caps === null) continue;
+      if (tests.length > 0 && !this.testsHold(rec, tests)) continue;
       const capTrees: Tree[] = [];
       const capByName = new Map<string, Tree>();
       for (const cap of caps) {
@@ -218,10 +243,32 @@ class MemoryScope implements Scope {
       matched.push({ rec, captures: capTrees, capByName });
     }
 
-    if (parsedEnv.orderKey !== undefined) {
-      const key = parsedEnv.orderKey;
-      const dir = parsedEnv.descending ? -1 : 1;
-      const keyOf = (m: typeof matched[number]): TreeValue | undefined => {
+    // FOR: order/limit/offset one capture's statement children
+    for (const [capName, clip] of parsedEnv.forClips) {
+      for (const m of matched) {
+        const cap = m.capByName.get(capName);
+        if (cap === undefined || cap.children === undefined) continue;
+        let kids = cap.children;
+        if (clip.orderKey !== undefined) {
+          const dir = clip.descending ? -1 : 1;
+          kids = kids.map((node, i) => ({ node, i }))
+            .sort((a, b) => {
+              const ta = a.node.provenance?.time ?? '';
+              const tb = b.node.provenance?.time ?? '';
+              const cmp = ta === tb ? a.i - b.i : ta < tb ? -1 : 1;
+              return cmp * dir;
+            })
+            .map(x => x.node);
+        }
+        if (clip.offset) kids = kids.slice(clip.offset);
+        if (clip.limit !== undefined) kids = kids.slice(0, clip.limit);
+        cap.children = kids;
+      }
+    }
+
+    if (parsedEnv.orders.length > 0) {
+      const orders = parsedEnv.orders;
+      const keyOf = (m: typeof matched[number], key: string): TreeValue | undefined => {
         if (key === 'created') return this.createdAt(m.rec);
         if (key === 'updated') return this.updatedAt(m.rec);
         const cap = m.capByName.get(key);
@@ -230,15 +277,19 @@ class MemoryScope implements Scope {
         return cap.children?.[0]?.value;
       };
       matched.sort((a, b) => {
-        const ka = keyOf(a), kb = keyOf(b);
-        if (ka === undefined && kb === undefined) return (a.rec.seq - b.rec.seq);
-        if (ka === undefined) return 1;  // missing key sorts last either way
-        if (kb === undefined) return -1;
-        let cmp: number;
-        if (typeof ka === 'number' && typeof kb === 'number') cmp = ka - kb;
-        else cmp = String(ka) < String(kb) ? -1 : String(ka) > String(kb) ? 1 : 0;
-        if (cmp === 0) cmp = a.rec.seq - b.rec.seq;
-        return cmp * dir;
+        for (const o of orders) {
+          const ka = keyOf(a, o.key), kb = keyOf(b, o.key);
+          if (ka === undefined && kb === undefined) continue;
+          if (ka === undefined) return 1;  // missing key sorts last either way
+          if (kb === undefined) return -1;
+          let cmp: number;
+          if (typeof ka === 'number' && typeof kb === 'number') cmp = ka - kb;
+          else cmp = String(ka) < String(kb) ? -1 : String(ka) > String(kb) ? 1 : 0;
+          if (cmp !== 0) return cmp * (o.descending ? -1 : 1);
+        }
+        // all keys tied: the last key's direction decides insertion order
+        const lastDir = orders[orders.length - 1].descending ? -1 : 1;
+        return (a.rec.seq - b.rec.seq) * lastDir;
       });
     }
 
@@ -255,28 +306,24 @@ class MemoryScope implements Scope {
     return t(S.MATCHES, undefined, ...kids);
   }
 
+  /** Every extracted `F<op>v` test holds when some child of the record
+   *  has that symbol and a value passing the test. */
+  private testsHold(rec: StoredRecord, tests: ValueTest[]): boolean {
+    return tests.every(test =>
+      (rec.tree.children ?? []).some(c => c.symbol === test.field && valueTest(c.value, test)));
+  }
+
   private parseEnvelope(env: Tree | undefined, caps: string[]): ParsedEnvelope | Tree {
-    const out: ParsedEnvelope = { descending: false, count: false };
+    const out: ParsedEnvelope = { orders: [], count: false, forClips: new Map() };
     if (env === undefined) return out;
-    let orderSeen = false;
     for (const c of env.children ?? []) {
       switch (c.symbol) {
         case S.ORDER: {
-          if (orderSeen) return refusal('not-supported', 'ENVELOPE/ORDER', 'only one ORDER key is run here');
-          orderSeen = true;
-          const key = get(c, S.KEY);
-          if (typeof key !== 'string') {
-            return refusal('invalid', 'ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
-          }
-          if (key !== 'created' && key !== 'updated' && !caps.includes(key)) {
-            return refusal('invalid', 'ENVELOPE/ORDER/KEY', `no such capture or key '${key}'`);
-          }
-          const dir = get(c, S.DIRECTION);
-          if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
-            return refusal('invalid', 'ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
-          }
-          out.orderKey = key;
-          out.descending = dir === 'descending';
+          const clause = this.parseOrderClause(c, key =>
+            key === 'created' || key === 'updated' || caps.includes(key)
+              ? undefined : `no such capture or key '${key}'`);
+          if ('symbol' in clause) return clause;
+          out.orders.push(clause);
           break;
         }
         case S.LIMIT:
@@ -294,13 +341,61 @@ class MemoryScope implements Scope {
         case S.COUNT:
           out.count = true;
           break;
-        case S.FOR:
-          return refusal('not-supported', 'ENVELOPE/FOR');
+        case S.FOR: {
+          if (typeof c.value !== 'string' || !caps.includes(c.value)) {
+            return refusal('invalid', 'ENVELOPE/FOR', `no such capture '${String(c.value)}'`);
+          }
+          const clip: ForClip = { descending: false };
+          for (const f of c.children ?? []) {
+            if (f.symbol === S.ORDER) {
+              const clause = this.parseOrderClause(f, key =>
+                key === 'created' || key === 'updated' ? undefined
+                  : `FOR orders capture statements by created/updated, not '${key}'`);
+              if ('symbol' in clause) return clause;
+              clip.orderKey = clause.key as 'created' | 'updated';
+              clip.descending = clause.descending;
+            } else if (f.symbol === S.LIMIT) {
+              if (typeof f.value !== 'number' || f.value < 0) {
+                return refusal('invalid', 'ENVELOPE/FOR/LIMIT', 'LIMIT needs a non-negative number');
+              }
+              clip.limit = f.value;
+            } else if (f.symbol === S.OFFSET) {
+              if (typeof f.value !== 'number' || f.value < 0) {
+                return refusal('invalid', 'ENVELOPE/FOR/OFFSET', 'OFFSET needs a non-negative number');
+              }
+              clip.offset = f.value;
+            } else {
+              return refusal('not-supported', `ENVELOPE/FOR/${f.symbol}`);
+            }
+          }
+          out.forClips.set(c.value, clip);
+          break;
+        }
         default:
           return refusal('not-supported', `ENVELOPE/${c.symbol}`);
       }
     }
     return out;
+  }
+
+  /** One ORDER node → {key, descending}, or a REFUSAL when KEY/DIRECTION
+   *  fail `keyCheck` (returns a message string, or undefined when ok). */
+  private parseOrderClause(
+    c: Tree, keyCheck: (key: string) => string | undefined,
+  ): OrderClause | Tree {
+    const key = get(c, S.KEY);
+    if (typeof key !== 'string') {
+      return refusal('invalid', 'ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
+    }
+    const badKey = keyCheck(key);
+    if (badKey !== undefined) {
+      return refusal('invalid', 'ENVELOPE/ORDER/KEY', badKey);
+    }
+    const dir = get(c, S.DIRECTION);
+    if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
+      return refusal('invalid', 'ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
+    }
+    return { key, descending: dir === 'descending' };
   }
 
   private modelNameOf(rec: StoredRecord): string {
@@ -451,7 +546,7 @@ class MemoryScope implements Scope {
       return refusal('invalid', 'MODEL/NAME', 'MODEL definition needs a NAME');
     }
     if (models.has(symbolName(name))) {
-      return refusal('invalid', 'CREATE/MODEL', `model '${name}' already installed`);
+      return refusal('already-exists', 'CREATE/MODEL', `model '${name}' already installed`);
     }
     const fields = new Map<string, FieldMeta>();
     const required = new Set<string>();
@@ -539,7 +634,7 @@ class MemoryScope implements Scope {
     }
     addr ??= nextAddr();
     if (records.has(addr)) {
-      return refusal('invalid', 'CREATE/ID', `duplicate address ${addr}`);
+      return refusal('already-exists', 'CREATE/ID', `duplicate address ${addr}`);
     }
     const record: Tree = { symbol: model.symbol, children: fields, provenance: prov };
     records.set(addr, { address: addr, tree: record, seq: ++this.seqCounter });
@@ -579,7 +674,7 @@ class MemoryScope implements Scope {
     }
     const stored = records.get(recNode.value);
     if (stored === undefined) {
-      return refusal('invalid', 'UPDATE/RECORD', `no record ${recNode.value}`);
+      return refusal('not-found', 'UPDATE/RECORD', `no record ${recNode.value}`);
     }
     const model = models.get(stored.tree.symbol);
     if (model === undefined) {
@@ -640,7 +735,7 @@ class MemoryScope implements Scope {
       return refusal('invalid', 'DELETE/RECORD', 'DELETE needs a RECORD <address> child');
     }
     if (!records.delete(recNode.value)) {
-      return refusal('invalid', 'DELETE/RECORD', `no record ${recNode.value}`);
+      return refusal('not-found', 'DELETE/RECORD', `no record ${recNode.value}`);
     }
     return undefined;
   }
@@ -694,9 +789,10 @@ class MemoryScope implements Scope {
     const caps = t(S.CAPABILITIES, undefined,
       t(S.PATTERN, undefined,
         ...['SEQUENCE', 'ALTERNATION', 'REPETITION', 'NEGATION', 'ANY', 'WALK',
-            'VALUE_SET', 'CAPTURES', 'PROVENANCE'].map(s => t(s))),
+            'VALUE_SET', 'CAPTURES', 'PROVENANCE', 'CONTAINS', 'RANGES'].map(s => t(s))),
       t(S.ENVELOPE, undefined,
-        t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT), t('ORDER_KEYS', 1)),
+        t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT),
+        t('MULTI_ORDER'), t('PER_CAPTURE')),
       t(S.LIVE), t(S.EXPECT),
       t('LEVELS', undefined, t('UNSIGNED')),
       t('ENFORCEMENT', 'none'));

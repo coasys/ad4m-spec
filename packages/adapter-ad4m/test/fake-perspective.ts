@@ -150,16 +150,18 @@ export class FakePerspective implements Ad4mPerspectivePort, Ad4mPerspectiveClie
       list = list.filter(i => this.matchesWhere(i, query.where!));
     }
     if (query.order !== undefined && query.order.length > 0) {
-      const [key, dir] = query.order[0];
-      const d = dir === 'DESC' ? -1 : 1;
+      const orders = query.order;
       list = [...list].sort((a, b) => {
-        const ka = this.orderKey(a, key), kb = this.orderKey(b, key);
-        if (ka === undefined && kb === undefined) return 0;
-        if (ka === undefined) return 1;
-        if (kb === undefined) return -1;
-        const cmp = typeof ka === 'number' && typeof kb === 'number'
-          ? ka - kb : String(ka) < String(kb) ? -1 : String(ka) > String(kb) ? 1 : 0;
-        return cmp * d;
+        for (const [key, dir] of orders) {
+          const ka = this.orderKey(a, key), kb = this.orderKey(b, key);
+          if (ka === undefined && kb === undefined) continue;
+          if (ka === undefined) return 1;
+          if (kb === undefined) return -1;
+          const cmp = typeof ka === 'number' && typeof kb === 'number'
+            ? ka - kb : String(ka) < String(kb) ? -1 : String(ka) > String(kb) ? 1 : 0;
+          if (cmp !== 0) return cmp * (dir === 'DESC' ? -1 : 1);
+        }
+        return 0;
       });
     }
     const total = list.length;
@@ -315,7 +317,9 @@ export class FakePerspective implements Ad4mPerspectivePort, Ad4mPerspectiveClie
     if (ops.gt != null && !(v > ops.gt)) return false;
     if (ops.gte != null && !(v >= ops.gte)) return false;
     if (ops.contains !== undefined) {
-      if (!(typeof v === 'string' && typeof ops.contains === 'string' && v.includes(ops.contains))) return false;
+      // executor semantics: string contains, ignoring case
+      if (!(typeof v === 'string' && typeof ops.contains === 'string'
+        && v.toLowerCase().includes(ops.contains.toLowerCase()))) return false;
     }
     if (ops.some !== undefined && Object.keys(ops.some).length > 0) {
       // handled in linkSatisfies

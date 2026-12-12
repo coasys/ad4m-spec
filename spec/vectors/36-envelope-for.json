@@ -1,0 +1,274 @@
+{
+  "name": "envelope-for",
+  "agent": "did:test:alice",
+  "requires": ["PER_CAPTURE"],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  { "symbol": "NAME", "value": "Task" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "title" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      { "symbol": "NAME", "value": "comments" },
+                      { "symbol": "MODEL", "value": "Comment" },
+                      { "symbol": "MANY" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  { "symbol": "NAME", "value": "Comment" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "body" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "BODY", "value": "one" }
+            ]
+          },
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "BODY", "value": "two" }
+            ]
+          },
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "BODY", "value": "three" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          { "symbol": "ID", "value": "$c1" },
+          { "symbol": "ID", "value": "$c2" },
+          { "symbol": "ID", "value": "$c3" }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "x" },
+              { "symbol": "COMMENTS", "value": "$c1" },
+              { "symbol": "COMMENTS", "value": "$c2" },
+              { "symbol": "COMMENTS", "value": "$c3" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$task" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(*<c:COMMENTS>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "FOR",
+                "value": "c",
+                "children": [{ "symbol": "LIMIT", "value": 2 }]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$task" },
+              { "symbol": "MODEL", "value": "Task" },
+              {
+                "symbol": "c",
+                "children": [
+                  { "symbol": "COMMENTS", "value": "$c1" },
+                  { "symbol": "COMMENTS", "value": "$c2" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(*<c:COMMENTS>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "FOR",
+                "value": "c",
+                "children": [
+                  {
+                    "symbol": "ORDER",
+                    "children": [
+                      { "symbol": "KEY", "value": "created" },
+                      { "symbol": "DIRECTION", "value": "descending" }
+                    ]
+                  },
+                  { "symbol": "LIMIT", "value": 2 }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$task" },
+              { "symbol": "MODEL", "value": "Task" },
+              {
+                "symbol": "c",
+                "children": [
+                  { "symbol": "COMMENTS", "value": "$c3" },
+                  { "symbol": "COMMENTS", "value": "$c2" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(*<c:COMMENTS>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "FOR",
+                "value": "c",
+                "children": [
+                  { "symbol": "OFFSET", "value": 1 },
+                  { "symbol": "LIMIT", "value": 1 }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$task" },
+              { "symbol": "MODEL", "value": "Task" },
+              {
+                "symbol": "c",
+                "children": [
+                  { "symbol": "COMMENTS", "value": "$c2" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          { "symbol": "PATTERN", "value": "/TASK(*<c:COMMENTS>)" },
+          {
+            "symbol": "ENVELOPE",
+            "children": [
+              {
+                "symbol": "FOR",
+                "value": "nosuch",
+                "children": [{ "symbol": "LIMIT", "value": 1 }]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          { "symbol": "KIND", "value": "invalid" },
+          { "symbol": "WHAT", "value": "ENVELOPE/FOR" },
+          "..."
+        ]
+      }
+    }
+  ]
+}

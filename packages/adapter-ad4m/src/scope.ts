@@ -402,9 +402,27 @@ class Ad4mScope implements Scope {
 
   // ---- errors ----
 
-  /** An executor error → a REFUSAL, its `kind` kept in the message. */
+  /** An executor error → a REFUSAL; a known `data.kind` maps to the
+   *  matching REFUSAL kind and is kept in the message either way. */
   private portError(what: string, e: unknown): Tree {
-    return refusal('invalid', what, errorMessage(e));
+    return refusal(errorKind(e), what, errorMessage(e));
+  }
+}
+
+/** Executor `data.kind` → REFUSAL kind; anything unknown is `invalid`
+ *  with the executor's own kind left in the message. */
+function errorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
+  const k = (e as { data?: { kind?: string } })?.data?.kind;
+  switch (k) {
+    case 'notFound': case 'no-instance': case 'no-proposal': case 'not-found':
+      return 'not-found';
+    case 'alreadyExists': case 'already-exists':
+      return 'already-exists';
+    case 'timeout': return 'timeout';
+    case 'unavailable': case 'offline': return 'unavailable';
+    case 'notAllowed': case 'unauthorized': case 'forbidden': return 'not-allowed';
+    case 'notSupported': return 'not-supported';
+    default: return 'invalid';
   }
 }
 

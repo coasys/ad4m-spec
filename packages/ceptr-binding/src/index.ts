@@ -12,6 +12,7 @@ export { toSem, fromSem } from './convert.js';
 
 export {
   scanUnsupported, normalizePattern, captureNames, parsePattern, matchTree,
+  splitValueTests, valueTest, type ValueTest,
   type MatchCapture,
 } from './pattern.js';
 

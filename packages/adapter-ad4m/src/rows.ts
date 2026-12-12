@@ -37,6 +37,7 @@ export function rowsToMatches(instances: any[], captures: CapturePlan[], default
 function captureNode(inst: any, plan: CapturePlan): Tree {
   if (plan.kind === 'author') return t(plan.name, inst.author);
   const kids: Tree[] = [];
+  const times: string[] = [];
   for (let i = 0; i < plan.props.length; i++) {
     const prop = plan.props[i];
     const sym = plan.symbols[i];
@@ -50,6 +51,7 @@ function captureNode(inst: any, plan: CapturePlan): Tree {
           if (plan.valuesFilter.negated ? inSet : !inSet) continue;
         }
         kids.push(fieldNode(sym, value, row));
+        times.push(row.timestamp ?? '');
       }
     } else {
       // no __links: fall back to hydrated values, no provenance (GAPS.md)
@@ -59,8 +61,25 @@ function captureNode(inst: any, plan: CapturePlan): Tree {
           if (plan.valuesFilter.negated ? inSet : !inSet) continue;
         }
         kids.push(t(sym, v as TreeValue));
+        times.push('');
       }
     }
+  }
+  // FOR clip: order the capture's rows by link timestamp (created /
+  // updated both map to it — a link carries one time), then offset/limit.
+  const clip = plan.clip;
+  if (clip !== undefined) {
+    let idx = kids.map((_, i) => i);
+    if (clip.orderKey !== undefined) {
+      const dir = clip.descending ? -1 : 1;
+      idx = idx.sort((a, b) => {
+        const ta = times[a], tb = times[b];
+        return (ta === tb ? a - b : ta < tb ? -1 : 1) * dir;
+      });
+    }
+    if (clip.offset) idx = idx.slice(clip.offset);
+    if (clip.limit !== undefined) idx = idx.slice(0, clip.limit);
+    return t(plan.name, undefined, ...idx.map(i => kids[i]));
   }
   return t(plan.name, undefined, ...kids);
 }
