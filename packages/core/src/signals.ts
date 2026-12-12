@@ -1,0 +1,249 @@
+/**
+ * Signals and answers — the five signal trees and their answer trees,
+ * exactly as in spec section 5.
+ *
+ * Builders produce plain Trees; readers destructure answer Trees.
+ * A pattern is carried as a string in a PATTERN node.
+ */
+
+import { type Tree, type TreeValue, t, child, children, get } from './tree.js';
+
+// ---- Symbols used by the signals (upper-case, per spec) ----
+
+export const S = {
+  // signals
+  ASK: 'ASK', EMIT: 'EMIT', DESCRIBE: 'DESCRIBE', SIGNAL: 'SIGNAL', RESOLVE: 'RESOLVE',
+  CANCEL: 'CANCEL',
+  // signal parts
+  SCOPE: 'SCOPE', PATTERN: 'PATTERN', ENVELOPE: 'ENVELOPE', LIVE: 'LIVE',
+  ORDER: 'ORDER', KEY: 'KEY', DIRECTION: 'DIRECTION', LIMIT: 'LIMIT', OFFSET: 'OFFSET',
+  COUNT: 'COUNT', FOR: 'FOR',
+  BATCH: 'BATCH', EXPECT: 'EXPECT', HASH: 'HASH',
+  CREATE: 'CREATE', UPDATE: 'UPDATE', DELETE: 'DELETE', SET: 'SET', ADD: 'ADD', REMOVE: 'REMOVE',
+  // answers
+  MATCHES: 'MATCHES', MATCH: 'MATCH', RECORD: 'RECORD', MODEL: 'MODEL',
+  HANDLE: 'HANDLE', TOTAL: 'TOTAL', RECEIPT: 'RECEIPT', ID: 'ID',
+  REFUSAL: 'REFUSAL', KIND: 'KIND', WHAT: 'WHAT', MESSAGE: 'MESSAGE',
+  DESCRIPTION: 'DESCRIPTION', SOCIAL_DNA: 'SOCIAL_DNA', CAPABILITIES: 'CAPABILITIES',
+  SYMBOL_TABLE: 'SYMBOL_TABLE', SYMBOL: 'SYMBOL',
+} as const;
+
+export type RefusalKind = 'not-supported' | 'not-allowed' | 'invalid';
+
+// ---- Envelope ----
+
+export interface OrderSpec {
+  /** A capture name, or `created` / `updated` (record rule, spec section 4). */
+  key: string;
+  direction?: 'ascending' | 'descending';
+}
+
+export interface EnvelopeSpec {
+  order?: OrderSpec;
+  limit?: number;
+  offset?: number;
+  /** Also return the total as TOTAL in the answer. */
+  count?: boolean;
+}
+
+export function envelope(spec: EnvelopeSpec): Tree {
+  const kids: Tree[] = [];
+  if (spec.order) {
+    kids.push(t(S.ORDER, undefined,
+      t(S.KEY, spec.order.key),
+      t(S.DIRECTION, spec.order.direction ?? 'ascending')));
+  }
+  if (spec.limit !== undefined) kids.push(t(S.LIMIT, spec.limit));
+  if (spec.offset !== undefined) kids.push(t(S.OFFSET, spec.offset));
+  if (spec.count) kids.push(t(S.COUNT));
+  return t(S.ENVELOPE, undefined, ...kids);
+}
+
+// ---- Signal builders ----
+
+export function ask(opts: {
+  scope?: string;
+  pattern: string;
+  envelope?: EnvelopeSpec | Tree;
+  live?: boolean;
+}): Tree {
+  const kids: Tree[] = [];
+  if (opts.scope !== undefined) kids.push(t(S.SCOPE, opts.scope));
+  kids.push(t(S.PATTERN, opts.pattern));
+  if (opts.envelope) {
+    kids.push(typeof (opts.envelope as Tree).symbol === 'string'
+      ? opts.envelope as Tree
+      : envelope(opts.envelope as EnvelopeSpec));
+  }
+  if (opts.live) kids.push(t(S.LIVE));
+  return t(S.ASK, undefined, ...kids);
+}
+
+export function cancel(handle: string): Tree {
+  return t(S.CANCEL, undefined, t(S.HANDLE, handle));
+}
+
+export function describe(scope?: string): Tree {
+  return t(S.DESCRIBE, undefined, ...(scope === undefined ? [] : [t(S.SCOPE, scope)]));
+}
+
+export interface ExpectSpec {
+  /** Re-run this pattern and compare the answer hash… */
+  pattern?: string;
+  /** …or compare the hash of the last answer sent for this live handle. */
+  handle?: string;
+  hash: string;
+}
+
+export function expect(spec: ExpectSpec): Tree {
+  const kids: Tree[] = [];
+  if (spec.pattern !== undefined) kids.push(t(S.PATTERN, spec.pattern));
+  if (spec.handle !== undefined) kids.push(t(S.HANDLE, spec.handle));
+  kids.push(t(S.HASH, spec.hash));
+  return t(S.EXPECT, undefined, ...kids);
+}
+
+/**
+ * CREATE of a record (`create({model: 'Task', fields: {...}})`)
+ * or of a definition (`create({model: modelDefTree})` — installing social
+ * DNA is an EMIT, spec section 5).
+ */
+export function create(opts: {
+  model: string | Tree;
+  id?: string;
+  fields?: Record<string, TreeValue> | Tree[];
+}): Tree {
+  const kids: Tree[] = [];
+  if (typeof opts.model === 'string') kids.push(t(S.MODEL, opts.model));
+  else kids.push(opts.model);
+  if (opts.id !== undefined) kids.push(t(S.ID, opts.id));
+  if (opts.fields) {
+    if (Array.isArray(opts.fields)) kids.push(...opts.fields);
+    else for (const [k, v] of Object.entries(opts.fields)) kids.push(t(k, v));
+  }
+  return t(S.CREATE, undefined, ...kids);
+}
+
+export interface Field {
+  symbol: string;
+  value?: TreeValue;
+  children?: Tree[];
+}
+
+function field(f: Field): Tree {
+  return t(f.symbol, f.value, ...(f.children ?? []));
+}
+
+export function update(addr: string, ops: { set?: Field[]; add?: Field[]; remove?: Field[] }): Tree {
+  const kids: Tree[] = [t(S.RECORD, addr)];
+  if (ops.set) kids.push(t(S.SET, undefined, ...ops.set.map(field)));
+  if (ops.add) kids.push(t(S.ADD, undefined, ...ops.add.map(field)));
+  if (ops.remove) kids.push(t(S.REMOVE, undefined, ...ops.remove.map(field)));
+  return t(S.UPDATE, undefined, ...kids);
+}
+
+export function del(addr: string): Tree {
+  return t(S.DELETE, undefined, t(S.RECORD, addr));
+}
+
+/**
+ * EMIT wrapping ops in a BATCH (all-or-nothing, spec section 5).
+ * Ops are CREATE/UPDATE/DELETE trees; pass `expect` to pin an earlier answer.
+ */
+export function emitBatch(opts: {
+  scope?: string;
+  ops: Tree[];
+  expect?: ExpectSpec;
+}): Tree {
+  const kids: Tree[] = [];
+  if (opts.scope !== undefined) kids.push(t(S.SCOPE, opts.scope));
+  const batchKids: Tree[] = [];
+  if (opts.expect) batchKids.push(expect(opts.expect));
+  batchKids.push(...opts.ops);
+  kids.push(t(S.BATCH, undefined, ...batchKids));
+  return t(S.EMIT, undefined, ...kids);
+}
+
+/** EMIT without a BATCH wrapper — a single op is a one-op batch. */
+export function emit(opts: { scope?: string; ops: Tree[] }): Tree {
+  const kids: Tree[] = [];
+  if (opts.scope !== undefined) kids.push(t(S.SCOPE, opts.scope));
+  kids.push(...opts.ops);
+  return t(S.EMIT, undefined, ...kids);
+}
+
+// ---- Answer builders (also used by scope implementations) ----
+
+export function refusal(kind: RefusalKind, what: string, message?: string): Tree {
+  const kids = [t(S.KIND, kind), t(S.WHAT, what)];
+  if (message !== undefined) kids.push(t(S.MESSAGE, message));
+  return t(S.REFUSAL, undefined, ...kids);
+}
+
+export function receipt(...ids: (string | Tree)[]): Tree {
+  return t(S.RECEIPT, undefined,
+    ...ids.map(id => typeof id === 'string' ? t(S.ID, id) : id));
+}
+
+export function matches(kids: Tree[]): Tree {
+  return t(S.MATCHES, undefined, ...kids);
+}
+
+export function matchNode(recordAddr: string, modelName: string, captures: Tree[]): Tree {
+  return t(S.MATCH, undefined, t(S.RECORD, recordAddr), t(S.MODEL, modelName), ...captures);
+}
+
+// ---- Answer readers ----
+
+export function isRefusal(tree: Tree): boolean {
+  return tree.symbol === S.REFUSAL;
+}
+
+export function refusalKind(tree: Tree): RefusalKind | undefined {
+  return get(tree, S.KIND) as RefusalKind | undefined;
+}
+
+export function refusalWhat(tree: Tree): string | undefined {
+  return get(tree, S.WHAT) as string | undefined;
+}
+
+export function refusalMessage(tree: Tree): string | undefined {
+  return get(tree, S.MESSAGE) as string | undefined;
+}
+
+export function isMatches(tree: Tree): boolean {
+  return tree.symbol === S.MATCHES;
+}
+
+export function matchList(answer: Tree): Tree[] {
+  return children(answer, S.MATCH);
+}
+
+export function matchAddress(match: Tree): string | undefined {
+  return get(match, S.RECORD) as string | undefined;
+}
+
+export function matchModel(match: Tree): string | undefined {
+  return get(match, S.MODEL) as string | undefined;
+}
+
+/** A capture child of a MATCH by capture name (keeps pattern case). */
+export function matchCapture(match: Tree, name: string): Tree | undefined {
+  return child(match, name);
+}
+
+export function capturesOf(match: Tree): Tree[] {
+  return (match.children ?? []).filter(c => c.symbol !== S.RECORD && c.symbol !== S.MODEL);
+}
+
+export function handleOf(answer: Tree): string | undefined {
+  return get(answer, S.HANDLE) as string | undefined;
+}
+
+export function totalOf(answer: Tree): number | undefined {
+  return get(answer, S.TOTAL) as number | undefined;
+}
+
+export function receiptIds(answer: Tree): string[] {
+  return children(answer, S.ID).map(c => c.value as string);
+}
