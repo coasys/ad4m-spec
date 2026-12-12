@@ -471,7 +471,10 @@ class Ad4mScope implements Scope {
     const r = result as { instances?: any[]; totalCount?: number };
     const kids: Tree[] = [];
     if (r?.totalCount !== undefined) kids.push(t(S.TOTAL, r.totalCount));
-    kids.push(...rowsToMatches(r?.instances ?? [], captures, classNames[0]));
+    kids.push(...rowsToMatches(
+      r?.instances ?? [], captures, this.catalog.specNameOf(classNames[0]),
+      s => this.catalog.specNameOf(s),
+    ));
     return kids;
   }
 

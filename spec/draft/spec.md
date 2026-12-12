@@ -468,14 +468,20 @@ Social DNA is the set of rules that a group runs in a scope. It is itself made o
 ```
 SHAPE
   NAME "Place"
+  CLASS "place://Place"
   PROPERTY ( NAME "name",    TYPE string, REQUIRED,
-             READ creator,   WRITABLE_BY {by:^} )
+             READ creator,   WRITABLE_BY {by:^},
+             PREDICATE "place://name" )
   PROPERTY ( NAME "rating",  TYPE integer,
              READ all,       WRITABLE_BY {by:@MEMBER} )
   PROPERTY ( NAME "picture", TYPE address, RESOLVE_VIA <language> )
   RELATION ( NAME "comments", SHAPE "Comment", MANY )
   INTERPRETATION_HINT "A place that members of the group know."
 ```
+
+**IRI bindings.** A scope mints a class IRI and a predicate IRI for every name when the def says nothing (a `spec://` URI from the name is the reference rule). Two optional children bind them instead: `CLASS <iri>` on the SHAPE sets the instance's class IRI; `PREDICATE <iri>` on a PROPERTY or RELATION sets the statement's predicate. DESCRIBE returns whatever the scope holds, so a def round-trips with its bindings — an adapter that maps shapes onto an existing vocabulary (AD4M's SHACL classes, an app's own URIs) needs exactly this.
+
+A RELATION without `SHAPE` is untyped: its members may be instances of any shape.
 
 An **instance** of this shape is a tree. Its root symbol is the shape's symbol (`PLACE`). Its root value is the instance's address. Its children are the field statements. A scope checks every EMIT against the shape. An unknown shape, an unknown field or a missing required field is a `REFUSAL invalid`.
 

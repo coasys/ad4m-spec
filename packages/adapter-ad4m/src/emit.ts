@@ -263,7 +263,7 @@ async function createInstance(
     return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
   }
   plan.receipt.push({ src: 'mut', i: plan.ops.length });
-  plan.ops.push({ op: 'create', class: shape.name, ...(id !== undefined ? { id } : {}), values });
+  plan.ops.push({ op: 'create', class: shape.wireName, ...(id !== undefined ? { id } : {}), values });
   return ok(undefined);
 }
 
@@ -352,7 +352,7 @@ async function updateOp(
       return invalid(`UPDATE/${req}`, `missing required field ${req}`);
     }
   }
-  const uop: MutateOp = { op: 'update', class: shape.name, id: addr };
+  const uop: MutateOp = { op: 'update', class: shape.wireName, id: addr };
   if (Object.keys(set).length > 0) uop.set = set;
   if (Object.keys(add).length > 0) uop.add = add;
   if (Object.keys(remove).length > 0) uop.remove = remove;

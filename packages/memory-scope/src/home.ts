@@ -76,6 +76,7 @@ class HomeScope extends MemoryScope {
     // The /ME instance exists from the start: who this home's agent is.
     const tree: Tree = {
       symbol: 'ME',
+      value: 'me://self',
       children: [t('AGENT', this.agent)],
       provenance: { author: this.agent, time: this.clock() },
     };
@@ -182,7 +183,7 @@ class HomeScope extends MemoryScope {
     const kids: Tree[] = [t('ADDRESS', address)];
     if (name !== undefined) kids.push(t(SD.NAME, name));
     const tree: Tree = {
-      symbol: 'SCOPE', children: kids,
+      symbol: 'SCOPE', value: this.scopeInstanceAddr(address), children: kids,
       provenance: { author: emitter, time: now },
     };
     shadow.instances.set(this.scopeInstanceAddr(address), {

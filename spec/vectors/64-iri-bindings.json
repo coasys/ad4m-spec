@@ -1,0 +1,173 @@
+{
+  "name": "iri-bindings",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  { "symbol": "NAME", "value": "Space" },
+                  { "symbol": "CLASS", "value": "we://space" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "name" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "PREDICATE", "value": "we://name" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "avatar" },
+                      { "symbol": "TYPE", "value": "address" },
+                      { "symbol": "PREDICATE", "value": "we://image" }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      { "symbol": "NAME", "value": "members" },
+                      { "symbol": "MANY" },
+                      { "symbol": "PREDICATE", "value": "we://member" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "SHAPE", "value": "Space" },
+              { "symbol": "ID", "value": "we://record/s1" },
+              { "symbol": "NAME", "value": "Cafe" },
+              { "symbol": "AVATAR", "value": "mem://pic/1" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "we://record/s1" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [{ "symbol": "PATTERN", "value": "/SPACE=\"we://record/s1\"" }]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "INSTANCE", "value": "we://record/s1" },
+              { "symbol": "SHAPE", "value": "Space" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [{ "symbol": "PATTERN", "value": "/SPACE(*<n:NAME>, *<a:AVATAR>)" }]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "INSTANCE", "value": "we://record/s1" },
+              { "symbol": "SHAPE", "value": "Space" },
+              {
+                "symbol": "n",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Cafe",
+                    "provenance": { "author": "did:test:alice", "time": "*" }
+                  }
+                ]
+              },
+              "..."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": { "symbol": "DESCRIBE" },
+      "expect": {
+        "symbol": "DESCRIPTION",
+        "children": [
+          {
+            "symbol": "SOCIAL_DNA",
+            "children": [
+              {
+                "symbol": "SYMBOL_TABLE",
+                "children": [
+                  { "symbol": "SYMBOL", "value": "SPACE" },
+                  { "symbol": "SYMBOL", "value": "NAME" },
+                  { "symbol": "SYMBOL", "value": "AVATAR" },
+                  { "symbol": "SYMBOL", "value": "MEMBERS" },
+                  "..."
+                ]
+              },
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  { "symbol": "NAME", "value": "Space" },
+                  { "symbol": "CLASS", "value": "we://space" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "name" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "PREDICATE", "value": "we://name" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "avatar" },
+                      { "symbol": "TYPE", "value": "address" },
+                      { "symbol": "PREDICATE", "value": "we://image" }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      { "symbol": "NAME", "value": "members" },
+                      { "symbol": "MANY" },
+                      { "symbol": "PREDICATE", "value": "we://member" }
+                    ]
+                  }
+                ]
+              },
+              "..."
+            ]
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

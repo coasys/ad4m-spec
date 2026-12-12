@@ -90,7 +90,7 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
   for (const p of children(def, SD.PROPERTY)) {
     const n = get(p, SD.NAME) as string;
     const ty = get(p, SD.TYPE) as string;
-    const path = `${namespace}${n}`;
+    const path = (get(p, SD.PREDICATE) as string | undefined) ?? `${namespace}${n}`;
     const prop: PropertyShapeJson = {
       name: n,
       path,
@@ -112,17 +112,18 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
 
   for (const r of children(def, SD.RELATION)) {
     const n = get(r, SD.NAME) as string;
-    const m = get(r, SD.SHAPE) as string;
+    const m = get(r, SD.SHAPE) as string | undefined;
     const many = child(r, SD.MANY) !== undefined;
-    const path = `${namespace}${n}`;
+    const path = (get(r, SD.PREDICATE) as string | undefined) ?? `${namespace}${n}`;
     const prop: PropertyShapeJson = {
       name: n,
       path,
       node_kind: 'IRI',
       relation_kind: many ? 'hasMany' : 'hasOne',
       collection: many || undefined,
-      target_class_name: m,
-      class: `${namespace}${m}Shape`,
+      ...(m !== undefined
+        ? { target_class_name: m, class: `${namespace}${m}Shape` }
+        : {}),
       writable: true,
     };
     if (many) {
@@ -137,7 +138,7 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
 
   const shape: ShapeJson = {
     node_shape_uri: `${namespace}${name}Shape`,
-    target_class: `${namespace}${name}`,
+    target_class: (get(def, SD.CLASS) as string | undefined) ?? `${namespace}${name}`,
     properties,
     constructor_actions: [],
     destructor_actions: [],
@@ -156,23 +157,33 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
  * dropped — see GAPS.md.
  */
 export function shapeJsonToShapeDef(shape: ShapeJson): Tree {
-  const kids: Tree[] = [t(SD.NAME, localName(shape.target_class))];
+  // The spec NAME survives a bound CLASS best through node_shape_uri
+  // (`spec://SpaceShape` → `Space`); the target class only carries its
+  // local name (`we://space` → `space`).
+  const uriName = typeof shape.node_shape_uri === 'string'
+    ? localName(shape.node_shape_uri).replace(/Shape$/, '') : '';
+  const name = uriName !== '' && uriName !== shape.node_shape_uri
+    ? uriName : localName(shape.target_class);
+  const kids: Tree[] = [t(SD.NAME, name)];
+  if (typeof shape.target_class === 'string') kids.push(t(SD.CLASS, shape.target_class));
   for (const p of shape.properties ?? []) {
     if (p.name === undefined) continue;
     if (p.relation_kind !== undefined || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined))) {
       const kids2: Tree[] = [t(SD.NAME, p.name)];
       const shape = p.target_class_name
         ?? (p.class !== undefined ? localName(p.class).replace(/Shape$/, '') : undefined);
-      kids2.push(t(SD.SHAPE, shape ?? ''));
+      if (shape !== undefined) kids2.push(t(SD.SHAPE, shape));
       if (p.collection === true || p.relation_kind === 'hasMany' || p.relation_kind === 'belongsToMany') {
         kids2.push(t(SD.MANY));
       }
+      if (typeof p.path === 'string') kids2.push(t(SD.PREDICATE, p.path));
       kids.push(t(SD.RELATION, undefined, ...kids2));
     } else {
       const kids2: Tree[] = [t(SD.NAME, p.name)];
       kids2.push(t(SD.TYPE, p.node_kind === 'IRI' ? 'address' : (DATATYPE_TYPE[p.datatype ?? ''] ?? p.datatype ?? 'string')));
       if ((p.min_count ?? 0) >= 1) kids2.push(t(SD.REQUIRED));
       if (typeof p.resolve_language === 'string') kids2.push(t(SD.RESOLVE_VIA, p.resolve_language));
+      if (typeof p.path === 'string') kids2.push(t(SD.PREDICATE, p.path));
       kids.push(t(SD.PROPERTY, undefined, ...kids2));
     }
   }
@@ -196,7 +207,11 @@ export interface FieldMeta {
 }
 
 export interface ShapeEntry {
+  /** The spec NAME (`SHAPE ( NAME "Space" )`). */
   name: string;
+  /** The class name the executor answers to — `localName` of the bound
+   *  `CLASS` IRI, or `name` when unbound (`we://space` → `space`). */
+  wireName: string;
   symbol: string;
   fields: Map<string, FieldMeta>;
   required: Set<string>;
@@ -247,11 +262,19 @@ export class ShapeCatalog {
       });
       if (req) required.add(sym);
     }
-    this.shapes.set(symbol, { name, symbol, fields, required });
+    this.shapes.set(symbol, { name, wireName: name, symbol, fields, required });
   }
 
   get(symbol: string): ShapeEntry | undefined {
     return this.shapes.get(symbol);
+  }
+
+  /** The spec NAME behind a wire class name or a class IRI —
+   *  `localName`'d first, so `we://space`, `space` and `spec://Task`
+   *  all resolve through the catalog's symbol keys. */
+  specNameOf(classish: string): string {
+    const e = this.shapes.get(symbolName(localName(classish)));
+    return e?.name ?? localName(classish);
   }
 
   /** Field meta for a symbol on a shape. */
@@ -273,10 +296,18 @@ export function entryFromDef(def: Tree): ShapeEntry | Tree {
     return refusal('invalid', 'SHAPE/NAME', 'SHAPE definition needs a NAME');
   }
   const symbol = symbolName(name);
+  const classIri = get(def, SD.CLASS);
+  const wireName = typeof classIri === 'string' ? localName(classIri) : name;
   const fields = new Map<string, FieldMeta>();
   const required = new Set<string>();
   for (const c of def.children ?? []) {
     if (c.symbol === SD.NAME || c.symbol === SD.INTERPRETATION_HINT) continue;
+    if (c.symbol === SD.CLASS) {
+      if (typeof c.value !== 'string') {
+        return refusal('invalid', 'SHAPE/CLASS', 'CLASS needs an IRI value');
+      }
+      continue;
+    }
     if (c.symbol === SD.PROPERTY) {
       const n = get(c, SD.NAME);
       const ty = get(c, SD.TYPE);
@@ -316,17 +347,18 @@ export function entryFromDef(def: Tree): ShapeEntry | Tree {
     if (c.symbol === SD.RELATION) {
       const n = get(c, SD.NAME);
       const m = get(c, SD.SHAPE);
-      if (typeof n !== 'string' || typeof m !== 'string') {
-        return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME and SHAPE');
+      if (typeof n !== 'string' || (m !== undefined && typeof m !== 'string')) {
+        return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME (SHAPE is optional)');
       }
       const sym = symbolName(n);
       fields.set(sym, {
         symbol: sym, name: n, kind: 'relation', type: 'address', required: false,
-        many: child(c, SD.MANY) !== undefined, target: m,
+        many: child(c, SD.MANY) !== undefined,
+        ...(typeof m === 'string' ? { target: m } : {}),
       });
       continue;
     }
     return refusal('invalid', `SHAPE/${c.symbol}`, 'unknown SHAPE child');
   }
-  return { name, symbol, fields, required, def };
+  return { name, wireName, symbol, fields, required, def };
 }

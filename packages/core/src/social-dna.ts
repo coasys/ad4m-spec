@@ -16,6 +16,10 @@ export const SD = {
   RESOLVE_VIA: 'RESOLVE_VIA', RELATION: 'RELATION', MANY: 'MANY',
   INTERPRETATION_HINT: 'INTERPRETATION_HINT',
   READ: 'READ', WRITABLE_BY: 'WRITABLE_BY',
+  /** Optional IRI bindings (spec 5.1): `CLASS <iri>` on a SHAPE binds the
+   *  instance's class IRI; `PREDICATE <iri>` on a PROPERTY or RELATION
+   *  binds the statement predicate. Absent, a scope mints them itself. */
+  CLASS: 'CLASS', PREDICATE: 'PREDICATE',
   // flow definition vocabulary (spec: AD4M's own names in upper case)
   INPUT_TYPES: 'INPUT_TYPES', STATE: 'STATE', TRANSITION: 'TRANSITION',
   ACTION_NAME: 'ACTION_NAME', FROM_STATE: 'FROM_STATE', TO_STATE: 'TO_STATE',
@@ -62,11 +66,13 @@ export function property(
     resolveVia?: string;
     read?: ReadRule | ReadRuleDef;
     writableBy?: string;
+    predicate?: string;
   },
 ): Tree {
   const kids = [t(SD.NAME, name), t(SD.TYPE, type)];
   if (opts?.required) kids.push(t(SD.REQUIRED));
   if (opts?.resolveVia !== undefined) kids.push(t(SD.RESOLVE_VIA, opts.resolveVia));
+  if (opts?.predicate !== undefined) kids.push(t(SD.PREDICATE, opts.predicate));
   if (opts?.read !== undefined) {
     const r = opts.read;
     const rule: ReadRuleDef = typeof r === 'string' ? { rule: r } : r;
@@ -79,17 +85,27 @@ export function property(
   return t(SD.PROPERTY, undefined, ...kids);
 }
 
-export function relation(name: string, shape: string, opts?: { many?: boolean }): Tree {
-  const kids = [t(SD.NAME, name), t(SD.SHAPE, shape)];
+/** A RELATION with no `SHAPE` child is untyped — its members may be
+ *  instances of any shape (spec 5.1: SHAPE names the member's shape
+ *  *when declared*). */
+export function relation(
+  name: string,
+  shape?: string,
+  opts?: { many?: boolean; predicate?: string },
+): Tree {
+  const kids = [t(SD.NAME, name)];
+  if (shape !== undefined) kids.push(t(SD.SHAPE, shape));
   if (opts?.many) kids.push(t(SD.MANY));
+  if (opts?.predicate !== undefined) kids.push(t(SD.PREDICATE, opts.predicate));
   return t(SD.RELATION, undefined, ...kids);
 }
 
 export function shape(
   name: string,
-  def: { properties?: Tree[]; relations?: Tree[]; hint?: string },
+  def: { properties?: Tree[]; relations?: Tree[]; hint?: string; classIri?: string },
 ): Tree {
   const kids = [t(SD.NAME, name)];
+  if (def.classIri !== undefined) kids.push(t(SD.CLASS, def.classIri));
   kids.push(...(def.properties ?? []), ...(def.relations ?? []));
   if (def.hint !== undefined) kids.push(t(SD.INTERPRETATION_HINT, def.hint));
   return t(SD.SHAPE, undefined, ...kids);
@@ -105,11 +121,18 @@ export function shapeHint(def: Tree): string | undefined {
   return get(def, SD.INTERPRETATION_HINT) as string | undefined;
 }
 
+/** The bound class IRI (`CLASS` child), when the def carries one. */
+export function classIriOf(def: Tree): string | undefined {
+  return get(def, SD.CLASS) as string | undefined;
+}
+
 export interface PropertyDef {
   name: string;
   type: string;
   required: boolean;
   resolveVia?: string;
+  /** The bound statement predicate (`PREDICATE` child), when declared. */
+  predicate?: string;
   /** The declared reading rule, when the PROPERTY carries a READ child. */
   read?: ReadRuleDef;
   /** The declared provenance clause (`{by:…}`), verbatim. */
@@ -119,8 +142,11 @@ export interface PropertyDef {
 
 export interface RelationDef {
   name: string;
-  shape: string;
+  /** The member shape's name — absent on an untyped relation. */
+  shape?: string;
   many: boolean;
+  /** The bound statement predicate (`PREDICATE` child), when declared. */
+  predicate?: string;
   node: Tree;
 }
 
@@ -138,6 +164,8 @@ export function propertiesOf(def: Tree): PropertyDef[] {
       type: get(p, SD.TYPE) as string,
       required: child(p, SD.REQUIRED) !== undefined,
       resolveVia: get(p, SD.RESOLVE_VIA) as string | undefined,
+      ...(get(p, SD.PREDICATE) !== undefined
+        ? { predicate: get(p, SD.PREDICATE) as string } : {}),
       ...(read !== undefined ? { read } : {}),
       ...(get(p, SD.WRITABLE_BY) !== undefined
         ? { writableBy: get(p, SD.WRITABLE_BY) as string } : {}),
@@ -149,8 +177,10 @@ export function propertiesOf(def: Tree): PropertyDef[] {
 export function relationsOf(def: Tree): RelationDef[] {
   return children(def, SD.RELATION).map(r => ({
     name: get(r, SD.NAME) as string,
-    shape: get(r, SD.SHAPE) as string,
+    ...(get(r, SD.SHAPE) !== undefined ? { shape: get(r, SD.SHAPE) as string } : {}),
     many: child(r, SD.MANY) !== undefined,
+    ...(get(r, SD.PREDICATE) !== undefined
+      ? { predicate: get(r, SD.PREDICATE) as string } : {}),
     node: r,
   }));
 }

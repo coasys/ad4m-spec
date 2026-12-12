@@ -432,20 +432,18 @@ function childrenWhere(ast: PatternAst, ctx: Ctx): Res<WhereClause> {
 
 // ---- the root ----
 
-function rootSymbol(ast: PatternAst): PatternAst[] | null {
-  // top level: symbol | descend | or — descend wraps a level deeper
-  if (ast.kind === 'descend') return rootSymbol(ast.of);
+/** The root branches a pattern starts with: one per `|` alternative, or the
+ *  single root itself. A leading descend unwraps to its inner node —
+ *  `/A` and `//A` start at the same symbol. */
+function rootBranches(ast: PatternAst): PatternAst[] {
+  // top level: symbol | value | descend | or — descend wraps a level deeper
+  if (ast.kind === 'descend') return rootBranches(ast.of);
   if (ast.kind === 'or') {
     const parts: PatternAst[] = [];
-    for (const b of ast.branches) {
-      const r = rootSymbol(b);
-      if (r === null) return null;
-      parts.push(...r);
-    }
+    for (const b of ast.branches) parts.push(...rootBranches(b));
     return parts;
   }
-  if (ast.kind === 'symbol' && !ast.negated) return [ast];
-  return null;
+  return [ast];
 }
 
 // ---- the envelope ----
@@ -580,25 +578,41 @@ export function patternToModelQuery(
     return invalid('PATTERN', (e as Error).message);
   }
 
-  // root: the instance symbol(s) — one class or a `A|B` union
-  const roots = rootSymbol(ast);
-  if (roots === null || roots.length === 0) {
-    return invalid('PATTERN', 'an instance pattern must start at a shape symbol');
-  }
-  const shapes: ShapeEntry[] = [];
-  for (const r of roots) {
-    const entry = catalog.get(r.kind === 'symbol' ? r.symbols[0] : '');
-    if (entry === undefined) {
-      return invalid('PATTERN', `unknown shape '${r.kind === 'symbol' ? r.symbols[0] : ''}'`);
+  // root: the instance symbol(s) — one class or a `A|B` union; a `value`
+  // root (`/S="addr"`, `/S={"a","b"}`, or a union of them) tests the
+  // instance's own address and lands in `where.id`.
+  const branches = rootBranches(ast);
+  const roots: Extract<PatternAst, { kind: 'symbol' }>[] = [];
+  const idClauses: { values: TreeValue[]; negated: boolean }[] = [];
+  const rootEntries: ShapeEntry[] = [];
+  for (const b of branches) {
+    if (b.kind === 'symbol' && !b.negated) {
+      roots.push(b);
+      const entry = catalog.get(b.symbols[0]);
+      if (entry === undefined) return invalid('PATTERN', `unknown shape '${b.symbols[0]}'`);
+      rootEntries.push(entry);
+    } else if (b.kind === 'value') {
+      const entry = catalog.get(b.field);
+      if (entry === undefined) return invalid('PATTERN', `unknown shape '${b.field}'`);
+      rootEntries.push(entry);
+      idClauses.push({ values: b.values, negated: b.negated });
+    } else {
+      return invalid('PATTERN', 'an instance pattern must start at a shape symbol');
     }
-    shapes.push(entry);
+  }
+  if (roots.length > 0 && idClauses.length > 0) {
+    return notSupported('PATTERN/OR',
+      'mixing value roots and symbol branches in a union has no ModelQuery mapping');
+  }
+  const shapes = rootEntries;
+  if (idClauses.length > 0 && idClauses.some(c => c.negated) && idClauses.length > 1) {
+    return notSupported('PATTERN/OR', 'a negated value root inside a union has no ModelQuery mapping');
   }
 
-  // union: every branch must be a bare symbol — a per-class condition or
+  // union: every symbol branch must be bare — a per-class condition or
   // provenance cannot go into one shared where
   if (roots.length > 1) {
-    for (const r of roots) {
-      const sym = r as Extract<PatternAst, { kind: 'symbol' }>;
+    for (const sym of roots) {
       if (sym.symbols.length > 1 || sym.of !== undefined || sym.prov.length > 0) {
         return notSupported('PATTERN/OR', 'a `|` branch with conditions has no ModelQuery mapping');
       }
@@ -648,6 +662,18 @@ export function patternToModelQuery(
     mergeWhere(where, { [meta.name]: { [TEST_OP[test.op]]: test.value } });
   }
 
+  // root value tests → where.id (instance addresses are unique across
+  // classes, so a union of value roots is one `in:` set)
+  if (idClauses.length > 0) {
+    const c = idClauses[0];
+    if (c.negated) {
+      mergeWhere(where, { id: { not: c.values.length === 1 ? c.values[0] : c.values } });
+    } else {
+      const values = idClauses.flatMap(x => x.values);
+      mergeWhere(where, { id: values.length === 1 ? values[0] : { in: values } });
+    }
+  }
+
   const envRes = parseEnv(env, captureNames(stripped), captures);
   if (!envRes.ok) return envRes;
 
@@ -661,7 +687,7 @@ export function patternToModelQuery(
   if (linkProps.length > 0) query.links = linkProps;
 
   return ok({
-    classNames: shapes.map(m => m.name),
+    classNames: shapes.map(m => m.wireName),
     query,
     captures,
   });

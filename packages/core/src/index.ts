@@ -29,7 +29,7 @@ export {
   SD, type FieldType, FIELD_TYPES, symbolName,
   type ReadRule, READ_RULES, type ReadRuleDef,
   property, relation, shape,
-  shapeName, shapeHint, propertiesOf, relationsOf, fieldSymbols, requiredFields,
+  shapeName, shapeHint, classIriOf, propertiesOf, relationsOf, fieldSymbols, requiredFields,
   type PropertyDef, type RelationDef,
   type FlowTree, type ViewTree,
   type FlowDef, type FlowStateDef, type FlowTransitionDef, type FlowDefError,

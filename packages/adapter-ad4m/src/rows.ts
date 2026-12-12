@@ -26,10 +26,16 @@ interface LinkRow {
   status?: string | null;
 }
 
-export function rowsToMatches(instances: any[], captures: CapturePlan[], defaultShape: string): Tree[] {
+export function rowsToMatches(
+  instances: any[],
+  captures: CapturePlan[],
+  defaultShape: string,
+  specName?: (classish: string) => string,
+): Tree[] {
+  const nameOf = specName ?? localName;
   return instances.map(inst => matchNode(
     inst.id ?? inst.baseExpression,
-    inst.__subjectClass !== undefined ? localName(inst.__subjectClass) : defaultShape,
+    inst.__subjectClass !== undefined ? nameOf(inst.__subjectClass) : defaultShape,
     captures.map(c => captureNode(inst, c)),
   ));
 }

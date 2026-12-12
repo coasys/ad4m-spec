@@ -184,6 +184,33 @@ ENVELOPE/FOR`. Capabilities advertise `MULTI_ORDER` and
 `PER_CAPTURE` (the earlier `ORDER_KEYS 1` marker is gone — a cap does
 not need a count).
 
+### IRI bindings and the instance root value
+
+Two small additions landed while wiring a second consumer (the We
+backend) that needs real vocabulary URIs, not `spec://` minted ones:
+
+- **`CLASS` / `PREDICATE` children** (spec 5.1): `SHAPE(…, CLASS <iri>)`
+  binds the instance's class IRI; `PREDICATE <iri>` on a PROPERTY or
+  RELATION binds the statement predicate. Both optional — absent, the
+  minting rule applies. DESCRIBE returns them, so foreign defs keep
+  their bindings when read back. Vector `64-iri-bindings` exercises
+  install + readback on both implementations; the adapter maps them to
+  `target_class` / `path` in `ShapeJson` (and emits them on
+  `shapeJsonToShapeDef` so discovered shapes describe honestly).
+- **`RELATION` without `SHAPE`** is now legal — an untyped relation
+  (members may be instances of any shape). Needed because We declares
+  relations with no target type.
+- **The instance root `value` is now set** (spec 5.1 already said it):
+  memory-scope stores the address as the instance tree's root value on
+  CREATE (and preserves it on UPDATE), including `/ME` and `/SCOPE`
+  instances on the home scope. This is what makes `/SHAPE="addr"` an
+  id lookup, and it is the precondition open point 9 names for safe
+  edge parent-binding. The adapter's `patternToModelQuery` accepts the
+  same root value forms — `/S="a"`, `/S={"a","b"}`, a union of them —
+  and maps them to `where.id` (addresses are unique across classes, so
+  a union of value roots is one `in:` set); a mixed symbol/value union
+  and a negated value root inside a union are refused `not-supported`.
+
 ### ceptr-js limits hit (branch `agent-centric`, not fixed — reported)
 
 - **Bug: repetition inside a capture group drops the capture.**

@@ -1029,6 +1029,12 @@ export class MemoryScope implements Scope {
     const required = new Set<string>();
     for (const c of def.children ?? []) {
       if (c.symbol === SD.NAME || c.symbol === SD.INTERPRETATION_HINT) continue;
+      if (c.symbol === SD.CLASS) {
+        if (typeof c.value !== 'string') {
+          return refusal('invalid', 'SHAPE/CLASS', 'CLASS needs an IRI value');
+        }
+        continue;
+      }
       if (c.symbol === SD.PROPERTY) {
         const n = get(c, SD.NAME);
         const ty = get(c, SD.TYPE);
@@ -1056,8 +1062,8 @@ export class MemoryScope implements Scope {
       if (c.symbol === SD.RELATION) {
         const n = get(c, SD.NAME);
         const m = get(c, SD.SHAPE);
-        if (typeof n !== 'string' || typeof m !== 'string') {
-          return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME and SHAPE');
+        if (typeof n !== 'string' || (m !== undefined && typeof m !== 'string')) {
+          return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME (SHAPE is optional)');
         }
         const sym = symbolName(n);
         fields.set(sym, {
@@ -1120,7 +1126,7 @@ export class MemoryScope implements Scope {
     if (shadow.instances.has(addr)) {
       return refusal('already-exists', 'CREATE/ID', `duplicate address ${addr}`);
     }
-    const instance: Tree = { symbol: shape.symbol, children: fields, provenance: prov };
+    const instance: Tree = { symbol: shape.symbol, value: addr, children: fields, provenance: prov };
     shadow.instances.set(addr, { address: addr, tree: instance, seq: ++this.store.seqCounter });
     ids.push(addr);
     return undefined;
@@ -1201,7 +1207,7 @@ export class MemoryScope implements Scope {
         return refusal('invalid', `UPDATE/${req}`, `missing required field ${req}`);
       }
     }
-    const tree: Tree = { symbol: stored.tree.symbol, children: fields, provenance: stored.tree.provenance };
+    const tree: Tree = { symbol: stored.tree.symbol, value: stored.tree.value, children: fields, provenance: stored.tree.provenance };
     shadow.instances.set(instNode.value, { ...stored, tree });
     return undefined;
   }
