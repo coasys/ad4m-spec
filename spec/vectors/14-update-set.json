@@ -10,7 +10,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -66,7 +66,7 @@
                         "value": "comments"
                       },
                       {
-                        "symbol": "MODEL",
+                        "symbol": "SHAPE",
                         "value": "Comment"
                       },
                       {
@@ -92,7 +92,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -125,7 +125,7 @@
             "symbol": "UPDATE",
             "children": [
               {
-                "symbol": "RECORD",
+                "symbol": "INSTANCE",
                 "value": "$t1"
               },
               {
@@ -162,11 +162,11 @@
             "symbol": "MATCH",
             "children": [
               {
-                "symbol": "RECORD",
+                "symbol": "INSTANCE",
                 "value": "$t1"
               },
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {

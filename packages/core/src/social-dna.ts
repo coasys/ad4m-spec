@@ -1,20 +1,21 @@
 /**
- * Social DNA — builders and readers for MODEL definition trees
+ * Social DNA — builders and readers for SHAPE definition trees
  * (spec section 4). FLOW and VIEW are types only in this step —
  * no behaviour.
  *
- * Symbol names derived from a model are upper-cased: model "Task" ->
- * record root symbol TASK, property "title" -> field symbol TITLE.
+ * Symbol names derived from a shape are upper-cased: shape "Task" ->
+ * instance root symbol TASK, property "title" -> field symbol TITLE.
  */
 
 import { type Tree, t, child, children, get, cloneTree } from './tree.js';
 
 export const SD = {
   SOCIAL_DNA: 'SOCIAL_DNA', SYMBOL_TABLE: 'SYMBOL_TABLE',
-  MODEL: 'MODEL', FLOW: 'FLOW', VIEW: 'VIEW',
+  SHAPE: 'SHAPE', FLOW: 'FLOW', VIEW: 'VIEW',
   NAME: 'NAME', PROPERTY: 'PROPERTY', TYPE: 'TYPE', REQUIRED: 'REQUIRED',
   RESOLVE_VIA: 'RESOLVE_VIA', RELATION: 'RELATION', MANY: 'MANY',
   INTERPRETATION_HINT: 'INTERPRETATION_HINT',
+  READ: 'READ', WRITABLE_BY: 'WRITABLE_BY',
   // flow definition vocabulary (spec: AD4M's own names in upper case)
   INPUT_TYPES: 'INPUT_TYPES', STATE: 'STATE', TRANSITION: 'TRANSITION',
   ACTION_NAME: 'ACTION_NAME', FROM_STATE: 'FROM_STATE', TO_STATE: 'TO_STATE',
@@ -29,7 +30,22 @@ export type FieldType = 'string' | 'integer' | 'float' | 'boolean' | 'address';
 
 export const FIELD_TYPES: readonly string[] = ['string', 'integer', 'float', 'boolean', 'address'];
 
-/** Symbol a model or field name maps to (spec: upper-cased). */
+/** Reading rules a PROPERTY may declare (spec section 8.17). The draft
+ *  defines their semantics; the reference scope stores and describes
+ *  them but does not apply them. */
+export type ReadRule = 'latest' | 'creator' | 'mine' | 'all' | 'agreement';
+
+export const READ_RULES: readonly string[] = ['latest', 'creator', 'mine', 'all', 'agreement'];
+
+/** The `READ` child of a PROPERTY: `READ <rule>` plus, for `agreement`,
+ *  `N` and `FROM_ROLE` (a pattern, as on CONSENSUS_RULE). */
+export interface ReadRuleDef {
+  rule: string;
+  n?: number;
+  fromRole?: string;
+}
+
+/** Symbol a shape or field name maps to (spec: upper-cased). */
 export function symbolName(name: string): string {
   return name.toUpperCase();
 }
@@ -39,37 +55,51 @@ export function symbolName(name: string): string {
 export function property(
   name: string,
   type: FieldType,
-  opts?: { required?: boolean; resolveVia?: string },
+  opts?: {
+    required?: boolean;
+    resolveVia?: string;
+    read?: ReadRule | ReadRuleDef;
+    writableBy?: string;
+  },
 ): Tree {
   const kids = [t(SD.NAME, name), t(SD.TYPE, type)];
   if (opts?.required) kids.push(t(SD.REQUIRED));
   if (opts?.resolveVia !== undefined) kids.push(t(SD.RESOLVE_VIA, opts.resolveVia));
+  if (opts?.read !== undefined) {
+    const r = opts.read;
+    const rule: ReadRuleDef = typeof r === 'string' ? { rule: r } : r;
+    const rk: Tree[] = [];
+    if (rule.n !== undefined) rk.push(t(SD.N, rule.n));
+    if (rule.fromRole !== undefined) rk.push(t(SD.FROM_ROLE, rule.fromRole));
+    kids.push(t(SD.READ, rule.rule, ...rk));
+  }
+  if (opts?.writableBy !== undefined) kids.push(t(SD.WRITABLE_BY, opts.writableBy));
   return t(SD.PROPERTY, undefined, ...kids);
 }
 
-export function relation(name: string, model: string, opts?: { many?: boolean }): Tree {
-  const kids = [t(SD.NAME, name), t(SD.MODEL, model)];
+export function relation(name: string, shape: string, opts?: { many?: boolean }): Tree {
+  const kids = [t(SD.NAME, name), t(SD.SHAPE, shape)];
   if (opts?.many) kids.push(t(SD.MANY));
   return t(SD.RELATION, undefined, ...kids);
 }
 
-export function model(
+export function shape(
   name: string,
   def: { properties?: Tree[]; relations?: Tree[]; hint?: string },
 ): Tree {
   const kids = [t(SD.NAME, name)];
   kids.push(...(def.properties ?? []), ...(def.relations ?? []));
   if (def.hint !== undefined) kids.push(t(SD.INTERPRETATION_HINT, def.hint));
-  return t(SD.MODEL, undefined, ...kids);
+  return t(SD.SHAPE, undefined, ...kids);
 }
 
 // ---- Readers ----
 
-export function modelName(def: Tree): string | undefined {
+export function shapeName(def: Tree): string | undefined {
   return get(def, SD.NAME) as string | undefined;
 }
 
-export function modelHint(def: Tree): string | undefined {
+export function shapeHint(def: Tree): string | undefined {
   return get(def, SD.INTERPRETATION_HINT) as string | undefined;
 }
 
@@ -78,36 +108,52 @@ export interface PropertyDef {
   type: string;
   required: boolean;
   resolveVia?: string;
+  /** The declared reading rule, when the PROPERTY carries a READ child. */
+  read?: ReadRuleDef;
+  /** The declared provenance clause (`{by:…}`), verbatim. */
+  writableBy?: string;
   node: Tree;
 }
 
 export interface RelationDef {
   name: string;
-  model: string;
+  shape: string;
   many: boolean;
   node: Tree;
 }
 
 export function propertiesOf(def: Tree): PropertyDef[] {
-  return children(def, SD.PROPERTY).map(p => ({
-    name: get(p, SD.NAME) as string,
-    type: get(p, SD.TYPE) as string,
-    required: child(p, SD.REQUIRED) !== undefined,
-    resolveVia: get(p, SD.RESOLVE_VIA) as string | undefined,
-    node: p,
-  }));
+  return children(def, SD.PROPERTY).map(p => {
+    const readNode = child(p, SD.READ);
+    const read: ReadRuleDef | undefined = readNode === undefined ? undefined : {
+      rule: readNode.value as string,
+      ...(get(readNode, SD.N) !== undefined ? { n: get(readNode, SD.N) as number } : {}),
+      ...(get(readNode, SD.FROM_ROLE) !== undefined
+        ? { fromRole: get(readNode, SD.FROM_ROLE) as string } : {}),
+    };
+    return {
+      name: get(p, SD.NAME) as string,
+      type: get(p, SD.TYPE) as string,
+      required: child(p, SD.REQUIRED) !== undefined,
+      resolveVia: get(p, SD.RESOLVE_VIA) as string | undefined,
+      ...(read !== undefined ? { read } : {}),
+      ...(get(p, SD.WRITABLE_BY) !== undefined
+        ? { writableBy: get(p, SD.WRITABLE_BY) as string } : {}),
+      node: p,
+    };
+  });
 }
 
 export function relationsOf(def: Tree): RelationDef[] {
   return children(def, SD.RELATION).map(r => ({
     name: get(r, SD.NAME) as string,
-    model: get(r, SD.MODEL) as string,
+    shape: get(r, SD.SHAPE) as string,
     many: child(r, SD.MANY) !== undefined,
     node: r,
   }));
 }
 
-/** Field symbols this model declares (properties + relations, upper-cased). */
+/** Field symbols this shape declares (properties + relations, upper-cased). */
 export function fieldSymbols(def: Tree): string[] {
   return [
     ...propertiesOf(def).map(p => symbolName(p.name)),
@@ -129,7 +175,7 @@ export interface FlowStateDef {
   name: string;
   value: number;
   /** Guard: a pattern string; the state can be entered only when it
-   *  matches the run's record. */
+   *  matches the run's instance. */
   requires?: string;
   /** How many DISTINCT authors (proposer + accepters) the move needs,
    *  and which role pattern they must be members of, if any. */

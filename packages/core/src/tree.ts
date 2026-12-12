@@ -32,7 +32,7 @@ export interface Tree {
   provenance?: Provenance;
 }
 
-/** Build a node: `t('TITLE', 'Write spec')`, `t('MATCH', undefined, rec, model)`. */
+/** Build a node: `t('TITLE', 'Write spec')`, `t('MATCH', undefined, rec, shape)`. */
 export function t(symbol: string, value?: TreeValue, ...children: Tree[]): Tree {
   const node: Tree = { symbol };
   if (value !== undefined) node.value = value;

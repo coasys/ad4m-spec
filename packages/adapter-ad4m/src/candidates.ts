@@ -1,6 +1,6 @@
 /**
  * candidates.ts — evaluate a PATTERN + ENVELOPE over trees the adapter
- * built itself (derived RUN trees, the home scope's ME/SCOPE records),
+ * built itself (derived RUN trees, the home scope's ME/SCOPE instances),
  * where no `modelQuery` can go: the answer is folded from several port
  * calls, so matching happens client-side with the same rules the
  * memory scope applies — `matchTree` for the semtrex, then the
@@ -20,7 +20,7 @@ import {
 } from '@ad4m-spec/ceptr-binding';
 
 export interface Candidate {
-  /** The MATCH's RECORD — the run/perspective/me address. */
+  /** The MATCH's INSTANCE — the run/perspective/me address. */
   address: string;
   tree: Tree;
   /** Insertion order — the stable tiebreak after the sort keys. */

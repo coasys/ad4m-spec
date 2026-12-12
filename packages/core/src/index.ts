@@ -21,14 +21,15 @@ export {
   type ExpectSpec, type Field,
   refusal, receipt, matches, matchNode,
   isRefusal, refusalKind, refusalWhat, refusalMessage,
-  isMatches, matchList, matchAddress, matchModel, matchCapture, capturesOf,
+  isMatches, matchList, matchAddress, matchShape, matchCapture, capturesOf,
   handleOf, totalOf, receiptIds,
 } from './signals.js';
 
 export {
   SD, type FieldType, FIELD_TYPES, symbolName,
-  property, relation, model,
-  modelName, modelHint, propertiesOf, relationsOf, fieldSymbols, requiredFields,
+  type ReadRule, READ_RULES, type ReadRuleDef,
+  property, relation, shape,
+  shapeName, shapeHint, propertiesOf, relationsOf, fieldSymbols, requiredFields,
   type PropertyDef, type RelationDef,
   type FlowTree, type ViewTree,
   type FlowDef, type FlowStateDef, type FlowTransitionDef, type FlowDefError,

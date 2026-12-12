@@ -107,7 +107,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -160,7 +160,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -200,7 +200,7 @@
                     "value": "Nope"
                   },
                   {
-                    "symbol": "RECORD",
+                    "symbol": "INSTANCE",
                     "value": "$task"
                   }
                 ]
@@ -319,7 +319,7 @@
                     "value": "Review"
                   },
                   {
-                    "symbol": "RECORD",
+                    "symbol": "INSTANCE",
                     "value": "mem://nope"
                   }
                 ]
@@ -337,7 +337,7 @@
           },
           {
             "symbol": "WHAT",
-            "value": "CREATE/RUN/RECORD"
+            "value": "CREATE/RUN/INSTANCE"
           },
           "..."
         ]
@@ -351,7 +351,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -388,7 +388,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Comment"
               },
               {
@@ -424,7 +424,7 @@
                     "value": "Review"
                   },
                   {
-                    "symbol": "RECORD",
+                    "symbol": "INSTANCE",
                     "value": "$comment"
                   }
                 ]

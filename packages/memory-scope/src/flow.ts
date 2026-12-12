@@ -1,16 +1,16 @@
 /**
  * flow.ts — flow runs and derived state for the memory scope.
  *
- * A RUN is a record's ride through a FLOW: the definition is installed
+ * A RUN is an instance's ride through a FLOW: the definition is installed
  * social DNA (EMIT CREATE(FLOW …)), the run is started with
- * EMIT CREATE(RUN(FLOW "n", RECORD <addr>)) and moved by PROPOSE /
+ * EMIT CREATE(RUN(FLOW "n", INSTANCE <addr>)) and moved by PROPOSE /
  * ACCEPT / REJECT statements. The current state is NEVER stored — it
  * is derived by folding the run's proposals (spec: "the state of a
  * flow run is computed, not stored").
  *
  * The fold: proposals in creation order; a proposal fires when its
  * recorded FROM_STATE is the current state, the target state's
- * REQUIRES pattern still matches the record, and the target's
+ * REQUIRES pattern still matches the instance, and the target's
  * CONSENSUS_RULE counts enough distinct authors — proposer plus
  * ACCEPT authors, filtered through the FROM_ROLE pattern when the
  * rule names one. After a fire the scan continues from the next
@@ -48,7 +48,7 @@ export interface StoredProposal {
 export interface StoredRun {
   address: string;
   flowSymbol: string;
-  record: string;
+  instance: string;
   starter: string;
   time: string;
   seq: number;
@@ -103,13 +103,13 @@ export function deriveRunState(
 }
 
 /** The derived RUN tree an ASK `/RUN(…)` matches:
- *  `RUN {prov} ( FLOW, STATE, RECORD, *PROPOSAL( TO_STATE, PROPOSER,
+ *  `RUN {prov} ( FLOW, STATE, INSTANCE, *PROPOSAL( TO_STATE, PROPOSER,
  *  *ACCEPTED_BY {prov}, FROM_STATE, ID, ?RATIONALE, ?OUTPUTS ) )`. */
 export function runTree(run: StoredRun, flow: StoredFlow, current: string): Tree {
   const kids: Tree[] = [
     t(SD.FLOW, flow.name),
     t(SD.STATE, current),
-    t('RECORD', run.record),
+    t('INSTANCE', run.instance),
   ];
   for (const p of run.proposals) {
     const pkids: Tree[] = [

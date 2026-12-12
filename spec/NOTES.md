@@ -1,10 +1,10 @@
-# NOTES — decisions taken while implementing draft 0.1
+# NOTES — decisions taken while implementing the working draft
 
-`holon-access.md` is a design draft ("the tree and pattern notation is
+`spec/draft/` is a design draft ("the tree and pattern notation is
 mine and no parser has read it yet"). This file lists every place the
 reference implementation (`packages/*`) had to choose a reading, plus
 limits found in `ceptr-js` (branch `agent-centric`). Nothing in
-`holon-access.md` was edited.
+`spec/draft/` was edited.
 
 ## Readings chosen (please check)
 
@@ -21,23 +21,23 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
    the scope's own agent (in-process reference implementation; real
    transports authenticate out of band).
 
-3. **Record model & field statements.** `EMIT CREATE(MODEL "Task",
+3. **Instance root & field statements.** `EMIT CREATE(SHAPE "Task",
    TITLE "x", …)` produces a stored tree whose *root* symbol is the
-   upper-cased model name (`TASK`) and whose children are the field
-   statements, each with provenance `{author, time}`. The `MODEL`
-   statement itself is not stored as a child — the model is the root
-   symbol. `MODEL` inside a `MATCH` carries the human model name
+   upper-cased shape name (`TASK`) and whose children are the field
+   statements, each with provenance `{author, time}`. The `SHAPE`
+   statement itself is not stored as a child — the shape is the root
+   symbol. `SHAPE` inside a `MATCH` carries the human shape name
    (`"Task"`).
 
-4. **`created`/`updated` order keys.** From the record rule (section
-   4): `created` = time of the create statement, `updated` = latest
+4. **`created`/`updated` order keys.** From the instance rule (draft
+   8.17): `created` = time of the create statement, `updated` = latest
    statement time in the tree (updates bump it). ORDER KEY may also be
    any capture name; it sorts on the capture's first node value.
-   Records missing the key sort last either direction; ties keep
+   Instances missing the key sort last either direction; ties keep
    insertion order.
 
 5. **Default order is insertion order.** With no ORDER, matches come
-   back in record insertion order (needed for deterministic vectors).
+   back in instance insertion order (needed for deterministic vectors).
 
 6. **`COUNT` placement.** `TOTAL <n>` is the first child of `MATCHES`
    (before `MATCH` children; after `HANDLE` when live), mirroring the
@@ -74,21 +74,22 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     in-flight cancellation is not meaningful in this in-process
     scope.)
 
-12. **Validation.** Unknown model → `invalid CREATE/MODEL`; unknown
+12. **Validation.** Unknown shape → `invalid CREATE/SHAPE`; unknown
     field symbol → `invalid CREATE/<SYMBOL>` (resp. `UPDATE/…`);
     missing required field on create or removing a required field on
     update → `invalid CREATE/<FIELD>` / `UPDATE/<FIELD>`. Relation
     fields accept any string value (addresses are opaque to the
     scope).
 
-13. **Model install = `EMIT CREATE(MODEL …)`.** `CREATE` with a
-    `MODEL` child whose `children` (not `value`) hold NAME/PROPERTY/
-    RELATION installs a model; `CREATE` with `MODEL "Name"` in `value`
-    position creates a record. MODEL definitions are also validated
-    (need a NAME; PROPERTY needs NAME+TYPE, RELATION needs NAME+MODEL).
-    Re-installing an already-installed model name → `already-exists
-    CREATE/MODEL` rather than silently replacing a schema under live
-    records.
+13. **Shape install = `EMIT CREATE(SHAPE …)`.** `CREATE` with a
+    `SHAPE` child whose `children` (not `value`) hold NAME/PROPERTY/
+    RELATION installs a shape; `CREATE` with `SHAPE "Name"` in `value`
+    position creates an instance. SHAPE definitions are also validated
+    (need a NAME; PROPERTY needs NAME+TYPE, RELATION needs NAME+SHAPE,
+    a `READ` child must name a known rule, `WRITABLE_BY` a provenance
+    clause string). Re-installing an already-installed shape name →
+    `already-exists CREATE/SHAPE` rather than silently replacing a
+    schema under live instances.
 
 14. **REFUSAL shape.** `REFUSAL(KIND k, WHAT "path", MESSAGE "…")`.
     `WHAT` uses `/`-joined symbol paths (`EMIT/PROPOSE`,
@@ -96,8 +97,8 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     text for humans; vectors match on KIND/WHAT only. KIND is one of
     `not-supported` (spec names it, this scope does not run it),
     `not-allowed` (policy), `invalid` (malformed), `not-found` (the
-    thing addressed is absent — UPDATE/DELETE of a missing record),
-    `already-exists` (idempotent create that would overwrite — model
+    thing addressed is absent — UPDATE/DELETE of a missing instance),
+    `already-exists` (idempotent create that would overwrite — shape
     re-install, duplicate `ID`), `unavailable`/`timeout` (the backing
     service could not be reached / did not answer — transport-level
     kinds; the in-process scope never produces them itself).
@@ -107,7 +108,7 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     verbs); RESOLVE languages other than `mem`; pattern `#` count
     captures and value tests *inside nested groups*
     (`COMMENTS/(BODY~"x")` — the test would apply to the linked
-    record, not this one). Anything else unknown under a known signal
+    instance, not this one). Anything else unknown under a known signal
     → `invalid` (it is malformed, not unimplemented).
 
 16. **Addresses.** `mem://<n>` sequential. `CREATE` may carry
@@ -117,6 +118,28 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     statements (level `UNSIGNED`, advertised in CAPABILITIES).
     `provenance.proof` is preserved if a statement arrives with it,
     never created.
+
+18. **Coexisting values (instance rule 1).** Statements of one field
+    by different authors coexist — "single" means one value *per
+    author*. `UPDATE SET` replaces only the emitter's own statements
+    of the field; `UPDATE REMOVE` removes only the emitter's own
+    matching statements — no peer can delete another's voice. The
+    capability is advertised as `COEXISTING_VALUES`; vectors 56–57
+    (the draft's café Place) pin it. The AD4M adapter cannot do this:
+    a scalar `set`/`add` clobbers every author's link on the
+    predicate (draft 9.3, the open question for Josh).
+
+19. **`READ`/`WRITABLE_BY` are stored and described, not applied.**
+    A PROPERTY may carry `READ latest|creator|mine|all|agreement`
+    (with `N`/`FROM_ROLE` for `agreement`) and `WRITABLE_BY <clause>`;
+    both validate, live on the installed def, and come back through
+    `DESCRIBE → SOCIAL_DNA` (vector 55). The draft defines their
+    semantics (8.17) but no signal-level "read through the shape"
+    form — there is no envelope, no ASK child, and no answer shape to
+    pin — so no scope applies them and `WRITABLE_BY` is not enforced.
+    A pattern still goes below the rule: `RATING{by:$self}` works
+    (vector 57). Decision: wait for the draft to pin the form before
+    implementing the read-through.
 
 ## Pattern language surface
 
@@ -133,7 +156,7 @@ The spec's notation is loose (`/TASK(...)`, `*<c:COMMENT>`,
 ceptr-js has no value-test operators, so the binding splits them out
 of the pattern's TOP-LEVEL children group before parsing and hands
 them to the scope as `{field, op, value}` (`splitValueTests`); each
-stripped element becomes `.*` in the semtrex. A record matches when
+stripped element becomes `.*` in the semtrex. A instance matches when
 the stripped semtrex matches AND every test holds on one of its
 children (`valueTest`):
 
@@ -144,7 +167,7 @@ children (`valueTest`):
   lexicographically; any other pairing does not match.
 
 A test inside a *nested* group (`COMMENTS/(BODY~"x")`) is a different
-question — it predicates the linked record — and stays
+question — it predicates the linked instance — and stays
 `not-supported PATTERN/~|>|<`. The AD4M adapter maps the same tests to
 `where.F = {contains|lt|lte|gt|gte}`.
 
@@ -155,7 +178,7 @@ ties (SQL-style). `FOR <capture> (ORDER…, LIMIT n, OFFSET m)` is the
 per-capture envelope: it orders/limits the *statement children* of one
 named capture — `created`/`updated` order them by statement
 provenance time, equal times keep insertion order (descending
-reverses it, matching the record-rule ORDER). It is **not** time
+reverses it, matching the instance-rule ORDER). It is **not** time
 travel. FOR on a name the pattern does not capture → `invalid
 ENVELOPE/FOR`. Capabilities advertise `MULTI_ORDER` and
 `PER_CAPTURE` (the earlier `ORDER_KEYS 1` marker is gone — a cap does
@@ -190,9 +213,9 @@ not need a count).
   with no states is refused `invalid / FLOW`; a re-install of the same
   name → `already-exists`. Definitions surface in `DESCRIBE` →
   `SOCIAL_DNA`.
-- **Run**: `EMIT CREATE(RUN(FLOW "n", RECORD <addr>))` starts a run —
-  `mem://run-N`. The record must exist and its model must be one of the
-  flow's INPUT_TYPES. Re-creating the same `(flow, record)` run returns
+- **Run**: `EMIT CREATE(RUN(FLOW "n", INSTANCE <addr>))` starts a run —
+  `mem://run-N`. The instance must exist and its shape must be one of the
+  flow's INPUT_TYPES. Re-creating the same `(flow, instance)` run returns
   the existing address (the AD4M "start an instance" habit).
 - **Move**: `EMIT PROPOSE(RUN <addr>, TO_STATE "s", ?RATIONALE …)` mints
   a proposal id (`mem://p-N`); `ACCEPT(PROPOSAL <id>)` joins the
@@ -201,25 +224,25 @@ not need a count).
   `not-allowed`). PROPOSE checks, at send time: the run exists
   (`not-found`), the state exists (`invalid`), a transition reaches it
   from the CURRENT derived state (`not-allowed`), and the target's
-  REQUIRES still matches the record (`not-allowed`).
+  REQUIRES still matches the instance (`not-allowed`).
 - **State is derived, never stored**: folding the run's proposals in
   creation order; a proposal fires when its recorded FROM_STATE is the
-  current state, the target's REQUIRES matches the record *right now*,
+  current state, the target's REQUIRES matches the instance *right now*,
   and its CONSENSUS_RULE counts enough **distinct authors** — proposer
   plus accepters, filtered through FROM_ROLE when the rule names one.
   No CONSENSUS_RULE → the proposer alone fires it. FROM_ROLE members
   are the agents captured as `<did:`/`<agent:` by the role pattern over
-  the scope's records (plus `AGENT` children, plus the injectable
+  the scope's instances (plus `AGENT` children, plus the injectable
   `hasRole`). Because guards are re-evaluated at derive time, a
-  retracted vote or a record edit can *un-fire* a transition — a run
+  retracted vote or an instance edit can *un-fire* a transition — a run
   can move backwards. Chosen over event-sourcing state because the spec
   says "computed, not stored".
-- **`ASK /RUN(…)`**: runs are virtual records scanned alongside stored
+- **`ASK /RUN(…)`**: runs are virtual instances scanned alongside stored
   ones; the derived tree is
-  `RUN(FLOW "n", STATE "s", RECORD <addr>, PROPOSAL(TO_STATE, PROPOSER,
+  `RUN(FLOW "n", STATE "s", INSTANCE <addr>, PROPOSAL(TO_STATE, PROPOSER,
   ACCEPTED_BY*, FROM_STATE, ID, ?RATIONALE, ?OUTPUTS)*)`. RUN/PROPOSAL/
   ACCEPTED_BY carry provenance of the statement that made them; the
-  derived MODEL name in a MATCH is `"RUN"`. Live asks re-answer on
+  derived SHAPE name in a MATCH is `"RUN"`. Live asks re-answer on
   every accept/reject (vector `flow-live-ask`).
 - **`scope.as(agentId)`** returns a view that emits and asks as another
   agent on the SAME store — handles and live asks are shared. The
@@ -254,8 +277,8 @@ not need a count).
 
 - **`createMemoryHome({agent, neighbourhoods?})`** returns
   `{scope, neighbourhood(address)}` — a `MemoryScope` subclass that
-  seeds a `ME(AGENT <did>)` record (`ASK /ME` answers it) and treats
-  `SCOPE(ADDRESS …, ?NAME …)` records as the joined-neighbourhood
+  seeds a `ME(AGENT <did>)` instance (`ASK /ME` answers it) and treats
+  `SCOPE(ADDRESS …, ?NAME …)` instances as the joined-neighbourhood
   list (`ASK /SCOPE`, live — join/leave re-answers).
 - **`EMIT CREATE(SCOPE …)`** mints a neighbourhood on the registry
   (`nh://N`) and joins it; **`EMIT JOIN(ADDRESS …)`** joins one that
@@ -267,9 +290,9 @@ not need a count).
   to several homes lets them join each other's neighbourhoods;
   `home.neighbourhood(addr)` hands out an ordinary `MemoryScope`
   view (agent = the home's agent) on that store — signals, flows and
-  records work exactly as on any scope. Not joined → `undefined`.
-- The word is **neighbourhood** (a shared perspective); "space" was
-  the draft's word and is gone from code and docs.
+  instances work exactly as on any scope. Not joined → `undefined`.
+- The word is **neighbourhood** (a shared perspective); the `/SCOPE`
+  symbol is the neutral name the draft keeps for the join list.
 - A home is **single-agent**: multi-view (`as`) is meaningful for
   neighbourhood views, not the home itself. Capabilities add `HOME`.
 

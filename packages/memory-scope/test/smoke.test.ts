@@ -1,11 +1,11 @@
 import { test, expect } from 'vitest';
 import { createMemoryScope } from '@ad4m-spec/memory-scope';
 import {
-  ask, emitBatch, create, update, del, describe, cancel, model, property,
+  ask, emitBatch, create, update, del, describe, cancel, shape, property,
 } from '@ad4m-spec/core';
 
 const AGENT = 'did:test:alice';
-const taskModel = model('Task', {
+const taskShape = shape('Task', {
   properties: [
     property('title', 'string', { required: true }),
     property('status', 'string'),
@@ -16,13 +16,13 @@ async function makeScope() {
   return createMemoryScope({ agent: AGENT });
 }
 
-test('install model, create, ask', async () => {
+test('install shape, create, ask', async () => {
   const s = await makeScope();
-  let r = await s.send(emitBatch({ ops: [create({ model: taskModel })] }));
+  let r = await s.send(emitBatch({ ops: [create({ shape: taskShape })] }));
   expect(r.symbol).toBe('RECEIPT');
 
   r = await s.send(emitBatch({
-    ops: [create({ model: 'Task', fields: { TITLE: 'Write spec', STATUS: 'todo' } })],
+    ops: [create({ shape: 'Task', fields: { TITLE: 'Write spec', STATUS: 'todo' } })],
   }));
   expect(r.symbol).toBe('RECEIPT');
   const addr = r.children![0].value as string;
@@ -30,8 +30,8 @@ test('install model, create, ask', async () => {
   const ans = await s.send(ask({ pattern: '/TASK(<title:TITLE>)' }));
   expect(ans.symbol).toBe('MATCHES');
   const m = ans.children![0];
-  expect(m.children![0]).toEqual({ symbol: 'RECORD', value: addr });
-  expect(m.children![1]).toEqual({ symbol: 'MODEL', value: 'Task' });
+  expect(m.children![0]).toEqual({ symbol: 'INSTANCE', value: addr });
+  expect(m.children![1]).toEqual({ symbol: 'SHAPE', value: 'Task' });
   const title = m.children![2];
   expect(title.symbol).toBe('title');
   expect(title.children![0].value).toBe('Write spec');

@@ -10,7 +10,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -43,7 +43,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "Write spec" },
               { "symbol": "STATUS", "value": "todo" }
             ]
@@ -66,8 +66,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$task1" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$task1" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -84,8 +84,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$task1" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$task1" },
+              { "symbol": "SHAPE", "value": "Task" },
               {
                 "symbol": "title",
                 "children": [

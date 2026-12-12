@@ -1,0 +1,94 @@
+{
+  "name": "cafe-place",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  { "symbol": "NAME", "value": "Place" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "name" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" },
+                      { "symbol": "READ", "value": "creator" },
+                      { "symbol": "WRITABLE_BY", "value": "{by:^}" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "rating" },
+                      { "symbol": "TYPE", "value": "integer" },
+                      { "symbol": "READ", "value": "all" },
+                      { "symbol": "WRITABLE_BY", "value": "{by:@MEMBER}" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "DESCRIBE"
+      },
+      "expect": {
+        "symbol": "DESCRIPTION",
+        "children": [
+          {
+            "symbol": "SOCIAL_DNA",
+            "children": [
+              {
+                "symbol": "SYMBOL_TABLE",
+                "children": [
+                  { "symbol": "SYMBOL", "value": "PLACE" },
+                  { "symbol": "SYMBOL", "value": "NAME" },
+                  { "symbol": "SYMBOL", "value": "RATING" }
+                ]
+              },
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  { "symbol": "NAME", "value": "Place" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "name" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" },
+                      { "symbol": "READ", "value": "creator" },
+                      { "symbol": "WRITABLE_BY", "value": "{by:^}" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "rating" },
+                      { "symbol": "TYPE", "value": "integer" },
+                      { "symbol": "READ", "value": "all" },
+                      { "symbol": "WRITABLE_BY", "value": "{by:@MEMBER}" }
+                    ]
+                  }
+                ]
+              },
+              "..."
+            ]
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

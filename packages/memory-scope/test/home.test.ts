@@ -41,7 +41,7 @@ test('two homes share a neighbourhood through the registry', async () => {
   await nhAlice.send(emit({
     symbol: 'CREATE',
     children: [{
-      symbol: 'MODEL',
+      symbol: 'SHAPE',
       children: [
         { symbol: 'NAME', value: 'Task' },
         { symbol: 'PROPERTY', children: [
@@ -54,7 +54,7 @@ test('two homes share a neighbourhood through the registry', async () => {
   await nhAlice.send(emit({
     symbol: 'CREATE',
     children: [
-      { symbol: 'MODEL', value: 'Task' },
+      { symbol: 'SHAPE', value: 'Task' },
       { symbol: 'TITLE', value: 'hello' },
     ],
   }));

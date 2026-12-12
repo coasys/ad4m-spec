@@ -74,7 +74,7 @@ A pattern is a JSON object matching structurally:
 - `{"symbol": "X"}` — symbol must equal `X`. `"*"` matches any symbol.
 - `"value": v` — exact match. `"*"` requires *some* value.
   `"$name"` binds the actual value to `name` on first use, compares
-  it afterwards (use for record addresses and live handles).
+  it afterwards (use for instance addresses and live handles).
 - `"children": [...]` — same length, same order. A final element `"..."`
   allows unmatched trailing children. `"children": "*"` skips checking.
 - `"provenance": "*"` — provenance must be present.
@@ -92,7 +92,7 @@ later `expectLive` steps can reference it.
 ## Deterministic values
 
 Vectors only bind or wildcard things a scope may choose freely
-(record addresses, handles, timestamps). Everything asserted
+(instance addresses, handles, timestamps). Everything asserted
 literally is deterministic — including the `EXPECT`/`HASH` literals,
 which are FNV-1a-32 hashes over the canonical answer encoding defined
 in `packages/core/src/tree.ts` (`answerHash`). A non-TS implementation

@@ -1,13 +1,13 @@
 /**
  * emit.ts — EMIT's op trees → the `mutate` op list (+ shape installs).
  *
- *   CREATE ( MODEL <def children> )  -> an install: modelToShape ->
+ *   CREATE ( SHAPE <def children> )  -> an install: shapeDefToShapeJson ->
  *      registerShapes (runs BEFORE the mutate call — see GAPS.md: it does
  *      not ride the batch's all-or-nothing).
- *   CREATE ( MODEL "Name", FIELDS.. ) -> { op:'create', class, id?, values }
- *   UPDATE ( RECORD a, SET.., ADD.., REMOVE.. ) -> { op:'update', class, id,
+ *   CREATE ( SHAPE "Name", FIELDS.. ) -> { op:'create', class, id?, values }
+ *   UPDATE ( INSTANCE a, SET.., ADD.., REMOVE.. ) -> { op:'update', class, id,
  *      set, add, remove }   — `class` resolved via `subjectClassesOf`.
- *   DELETE ( RECORD a )              -> { op:'delete', class, id }
+ *   DELETE ( INSTANCE a )              -> { op:'delete', class, id }
  *   BATCH ( ops.. )                  -> flattened into the same op list
  *
  * Field-level mapping (spec field ↔ mutate slot):
@@ -26,8 +26,8 @@
 import {
   type Tree, type TreeValue, child, get, refusal, S, SD, symbolName, FIELD_TYPES,
 } from '@ad4m-spec/core';
-import type { ModelCatalog, ModelEntry, FieldMeta } from './shapes.js';
-import { modelToShape, entryFromDef } from './shapes.js';
+import type { ShapeCatalog, ShapeEntry, FieldMeta } from './shapes.js';
+import { shapeDefToShapeJson, entryFromDef } from './shapes.js';
 import type { MutateOp, ShapeJson } from './port.js';
 
 export interface ShapeInstall {
@@ -42,7 +42,7 @@ export interface ShapeInstall {
  */
 export type FlowOp =
   | { kind: 'install-flow'; def: Tree }
-  | { kind: 'create-run'; flowName: string; record: string }
+  | { kind: 'create-run'; flowName: string; instance: string }
   | {
       kind: 'propose'; run: string; toState: string;
       rationale?: TreeValue; outputs?: Tree;
@@ -55,7 +55,7 @@ export interface EmitPlan {
   ops: MutateOp[];
   flowOps: FlowOp[];
   /** Which op list each receipt ID comes from, in EMIT order — only
-   *  id-producing ops land here (create-record, create-run,
+   *  id-producing ops land here (create-instance, create-run,
    *  propose/accept/reject). */
   receipt: Array<{ src: 'mut' | 'flow'; i: number }>;
 }
@@ -72,7 +72,7 @@ const kind = (k: 'not-found' | 'already-exists') =>
 
 const KNOWN_UNIMPLEMENTED_OPS = new Set(['JOIN', 'LEAVE', 'PUBLISH']);
 const DEFINITION_SYMBOLS: Set<string> = new Set([
-  SD.MODEL, SD.FLOW, SD.VIEW, SD.SOCIAL_DNA,
+  SD.SHAPE, SD.FLOW, SD.VIEW, SD.SOCIAL_DNA,
 ]);
 
 /** Resolve an instance URI to the class name `mutate` wants
@@ -108,25 +108,25 @@ function fieldTypeBad(meta: FieldMeta, node: Tree): Tree | undefined {
  */
 export async function emitToOps(
   emitChildren: Tree[],
-  catalog: ModelCatalog,
+  catalog: ShapeCatalog,
   resolveClass: ResolveClass,
   namespace: string,
 ): Promise<Res<EmitPlan>> {
   const plan: EmitPlan = { installs: [], ops: [], flowOps: [], receipt: [] };
-  // models defined by this EMIT itself (registered before the mutate lands)
-  const installed = new Map<string, ModelEntry>();
-  const modelOf = (name: string): ModelEntry | undefined =>
+  // shapes defined by this EMIT itself (registered before the mutate lands)
+  const installed = new Map<string, ShapeEntry>();
+  const shapeOf = (name: string): ShapeEntry | undefined =>
     installed.get(symbolName(name)) ?? catalog.get(symbolName(name));
 
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
       case S.CREATE: {
-        const r = await createOp(op, modelOf, plan, installed, catalog, namespace, resolveClass);
+        const r = await createOp(op, shapeOf, plan, installed, catalog, namespace, resolveClass);
         if (!r.ok) return r;
         break;
       }
       case S.UPDATE: {
-        const r = await updateOp(op, modelOf, resolveClass);
+        const r = await updateOp(op, shapeOf, resolveClass);
         if (!r.ok) return r;
         plan.ops.push(r.value);
         break;
@@ -170,78 +170,78 @@ export async function emitToOps(
 
 async function createOp(
   op: Tree,
-  modelOf: (n: string) => ModelEntry | undefined,
+  shapeOf: (n: string) => ShapeEntry | undefined,
   plan: EmitPlan,
-  installed: Map<string, ModelEntry>,
-  catalog: ModelCatalog,
+  installed: Map<string, ShapeEntry>,
+  catalog: ShapeCatalog,
   namespace: string,
   resolveClass: ResolveClass,
 ): Promise<Res<void>> {
   const first = op.children?.[0];
-  if (first === undefined) return invalid('CREATE', 'CREATE needs a MODEL child');
+  if (first === undefined) return invalid('CREATE', 'CREATE needs a SHAPE child');
   if (first.symbol === SD.FLOW) {
     plan.flowOps.push({ kind: 'install-flow', def: first });
     return ok(undefined);
   }
   if (first.symbol === SD.RUN) {
     const flowName = get(first, SD.FLOW);
-    const record = get(first, S.RECORD);
-    if (typeof flowName !== 'string' || typeof record !== 'string') {
-      return invalid('CREATE/RUN', 'RUN needs a FLOW name and a RECORD address');
+    const instance = get(first, S.INSTANCE);
+    if (typeof flowName !== 'string' || typeof instance !== 'string') {
+      return invalid('CREATE/RUN', 'RUN needs a FLOW name and an INSTANCE address');
     }
     plan.receipt.push({ src: 'flow', i: plan.flowOps.length });
-    plan.flowOps.push({ kind: 'create-run', flowName, record });
+    plan.flowOps.push({ kind: 'create-run', flowName, instance });
     return ok(undefined);
   }
-  if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.MODEL) {
+  if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.SHAPE) {
     return notSupported(`EMIT/CREATE/${first.symbol}`);
   }
-  if (first.symbol !== SD.MODEL) {
+  if (first.symbol !== SD.SHAPE) {
     return invalid('CREATE', `unexpected child ${first.symbol}`);
   }
   if ((first.children ?? []).length > 0) {
-    // a MODEL definition — goes through registerShapes, not mutate
+    // a SHAPE definition — goes through registerShapes, not mutate
     const entry = entryFromDef(first);
     if (entry.symbol === 'REFUSAL') return bad(entry);
-    const e = entry as ModelEntry;
+    const e = entry as ShapeEntry;
     if (catalog.get(e.symbol) !== undefined || installed.has(e.symbol)) {
-      return kind('already-exists')('CREATE/MODEL', `model '${e.name}' already installed`);
+      return kind('already-exists')('CREATE/SHAPE', `shape '${e.name}' already installed`);
     }
-    const shape = modelToShape(first, namespace);
+    const shape = shapeDefToShapeJson(first, namespace);
     plan.installs.push({ def: first, shape });
     installed.set(e.symbol, e);
     return ok(undefined);
   }
-  return createRecord(op, first, modelOf, plan, resolveClass);
+  return createInstance(op, first, shapeOf, plan, resolveClass);
 }
 
-async function createRecord(
+async function createInstance(
   op: Tree,
-  modelNode: Tree,
-  modelOf: (n: string) => ModelEntry | undefined,
+  shapeNode: Tree,
+  shapeOf: (n: string) => ShapeEntry | undefined,
   plan: EmitPlan,
   resolveClass: ResolveClass,
 ): Promise<Res<void>> {
-  if (typeof modelNode.value !== 'string') {
-    return invalid('CREATE/MODEL', 'MODEL needs a name value');
+  if (typeof shapeNode.value !== 'string') {
+    return invalid('CREATE/SHAPE', 'SHAPE needs a name value');
   }
-  const model = modelOf(modelNode.value);
-  if (model === undefined) {
-    return invalid('CREATE/MODEL', `unknown model '${modelNode.value}'`);
+  const shape = shapeOf(shapeNode.value);
+  if (shape === undefined) {
+    return invalid('CREATE/SHAPE', `unknown shape '${shapeNode.value}'`);
   }
 
   let id: string | undefined;
   const values: Record<string, unknown> = {};
   for (const c of op.children ?? []) {
-    if (c === modelNode) continue;
+    if (c === shapeNode) continue;
     if (c.symbol === S.ID) {
       if (typeof c.value !== 'string') return invalid('CREATE/ID', 'ID needs a string value');
       id = c.value;
       continue;
     }
-    const meta = model.fields.get(c.symbol);
+    const meta = shape.fields.get(c.symbol);
     if (meta === undefined) {
-      return invalid(`CREATE/${c.symbol}`, `no such field on ${model.name}`);
+      return invalid(`CREATE/${c.symbol}`, `no such field on ${shape.name}`);
     }
     const badType = fieldTypeBad(meta, c);
     if (badType) return bad(badType);
@@ -252,8 +252,8 @@ async function createRecord(
       values[meta.name] = c.value ?? null;
     }
   }
-  for (const req of model.required) {
-    const meta = model.fields.get(req)!;
+  for (const req of shape.required) {
+    const meta = shape.fields.get(req)!;
     const v = values[meta.name];
     if (v === undefined || v === null || (Array.isArray(v) && v.length === 0)) {
       return invalid(`CREATE/${req}`, `missing required field ${req}`);
@@ -263,7 +263,7 @@ async function createRecord(
     return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
   }
   plan.receipt.push({ src: 'mut', i: plan.ops.length });
-  plan.ops.push({ op: 'create', class: model.name, ...(id !== undefined ? { id } : {}), values });
+  plan.ops.push({ op: 'create', class: shape.name, ...(id !== undefined ? { id } : {}), values });
   return ok(undefined);
 }
 
@@ -291,21 +291,21 @@ function proposeOp(op: Tree): Res<FlowOp> {
 
 async function updateOp(
   op: Tree,
-  modelOf: (n: string) => ModelEntry | undefined,
+  shapeOf: (n: string) => ShapeEntry | undefined,
   resolveClass: ResolveClass,
 ): Promise<Res<MutateOp>> {
-  const recNode = op.children?.[0];
-  if (recNode === undefined || recNode.symbol !== S.RECORD || typeof recNode.value !== 'string') {
-    return invalid('UPDATE/RECORD', 'UPDATE needs a RECORD <address> child');
+  const instNode = op.children?.[0];
+  if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
+    return invalid('UPDATE/INSTANCE', 'UPDATE needs an INSTANCE <address> child');
   }
-  const addr = recNode.value;
+  const addr = instNode.value;
   const className = await resolveClass(addr);
   if (className === undefined) {
-    return kind('not-found')('UPDATE/RECORD', `no record ${addr}`);
+    return kind('not-found')('UPDATE/INSTANCE', `no instance ${addr}`);
   }
-  const model = modelOf(className);
-  if (model === undefined) {
-    return invalid('UPDATE/RECORD', `record of unknown model '${className}'`);
+  const shape = shapeOf(className);
+  if (shape === undefined) {
+    return invalid('UPDATE/INSTANCE', `instance of unknown shape '${className}'`);
   }
 
   const set: Record<string, unknown> = {};
@@ -316,9 +316,9 @@ async function updateOp(
       return invalid(`UPDATE/${c.symbol}`, 'expected SET, ADD or REMOVE');
     }
     for (const f of c.children ?? []) {
-      const meta = model.fields.get(f.symbol);
+      const meta = shape.fields.get(f.symbol);
       if (meta === undefined) {
-        return invalid(`UPDATE/${f.symbol}`, `no such field on ${model.name}`);
+        return invalid(`UPDATE/${f.symbol}`, `no such field on ${shape.name}`);
       }
       if (c.symbol !== S.REMOVE) {
         const badType = fieldTypeBad(meta, f);
@@ -345,14 +345,14 @@ async function updateOp(
     }
   }
   // required fields must stay written — mirror of the in-memory rule
-  for (const req of model.required) {
-    const meta = model.fields.get(req)!;
+  for (const req of shape.required) {
+    const meta = shape.fields.get(req)!;
     const v = set[meta.name];
     if (v === null || (Array.isArray(v) && v.length === 0)) {
       return invalid(`UPDATE/${req}`, `missing required field ${req}`);
     }
   }
-  const uop: MutateOp = { op: 'update', class: model.name, id: addr };
+  const uop: MutateOp = { op: 'update', class: shape.name, id: addr };
   if (Object.keys(set).length > 0) uop.set = set;
   if (Object.keys(add).length > 0) uop.add = add;
   if (Object.keys(remove).length > 0) uop.remove = remove;
@@ -365,13 +365,13 @@ async function deleteOp(
   op: Tree,
   resolveClass: ResolveClass,
 ): Promise<Res<MutateOp>> {
-  const recNode = op.children?.[0];
-  if (recNode === undefined || recNode.symbol !== S.RECORD || typeof recNode.value !== 'string') {
-    return invalid('DELETE/RECORD', 'DELETE needs a RECORD <address> child');
+  const instNode = op.children?.[0];
+  if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
+    return invalid('DELETE/INSTANCE', 'DELETE needs an INSTANCE <address> child');
   }
-  const className = await resolveClass(recNode.value);
+  const className = await resolveClass(instNode.value);
   if (className === undefined) {
-    return kind('not-found')('DELETE/RECORD', `no record ${recNode.value}`);
+    return kind('not-found')('DELETE/INSTANCE', `no instance ${instNode.value}`);
   }
-  return ok({ op: 'delete', class: className, id: recNode.value });
+  return ok({ op: 'delete', class: className, id: instNode.value });
 }

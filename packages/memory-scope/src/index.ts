@@ -1,6 +1,6 @@
 export {
   createMemoryScope, MemoryScope, newStore,
-  type MemoryScopeOptions, type ScopeStore, type Shadow, type StoredRecord,
+  type MemoryScopeOptions, type ScopeStore, type Shadow, type StoredInstance,
 } from './memory-scope.js';
 export {
   createMemoryHome, createNeighbourhoodRegistry,

@@ -6,7 +6,7 @@ const b = () => new Map<string, unknown>();
 
 describe('matchPattern', () => {
   test('literal structure, wildcard symbol, any value', () => {
-    const a = t('MATCHES', undefined, t('MATCH', undefined, t('RECORD', 'mem://1')));
+    const a = t('MATCHES', undefined, t('MATCH', undefined, t('INSTANCE', 'mem://1')));
     expect(matchPattern(a, {
       symbol: 'MATCHES',
       children: [{ symbol: '*', children: '*' }],
@@ -14,7 +14,7 @@ describe('matchPattern', () => {
     expect(matchPattern(a, {
       symbol: 'MATCHES',
       children: [{ symbol: 'MATCH', children: [
-        { symbol: 'RECORD', value: '*' }] }],
+        { symbol: 'INSTANCE', value: '*' }] }],
     }, b()).ok).toBe(true);
     expect(matchPattern(a, { symbol: 'RECEIPT' }, b()).ok).toBe(false);
   });
@@ -84,12 +84,12 @@ describe('substitute', () => {
     const binds = b();
     binds.set('addr', 'mem://4');
     const out = substitute(
-      t('UPDATE', undefined, t('RECORD', '$addr'), t('SET', undefined, t('X', 1))),
+      t('UPDATE', undefined, t('INSTANCE', '$addr'), t('SET', undefined, t('X', 1))),
       binds,
     ) as ReturnType<typeof t>;
     expect(out.children![0].value).toBe('mem://4');
   });
   test('unbound $var throws', () => {
-    expect(() => substitute(t('RECORD', '$nope'), b())).toThrow(/unbound/);
+    expect(() => substitute(t('INSTANCE', '$nope'), b())).toThrow(/unbound/);
   });
 });

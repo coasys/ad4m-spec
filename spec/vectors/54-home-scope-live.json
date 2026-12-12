@@ -108,10 +108,10 @@
               "symbol": "MATCH",
               "children": [
                 {
-                  "symbol": "RECORD"
+                  "symbol": "INSTANCE"
                 },
                 {
-                  "symbol": "MODEL",
+                  "symbol": "SHAPE",
                   "value": "SCOPE"
                 },
                 {

@@ -13,7 +13,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -69,7 +69,7 @@
                         "value": "comments"
                       },
                       {
-                        "symbol": "MODEL",
+                        "symbol": "SHAPE",
                         "value": "Comment"
                       },
                       {
@@ -138,7 +138,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {

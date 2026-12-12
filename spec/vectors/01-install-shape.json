@@ -1,5 +1,5 @@
 {
-  "name": "install-model",
+  "name": "install-shape",
   "agent": "did:test:alice",
   "steps": [
     {
@@ -10,7 +10,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -39,7 +39,7 @@
                     "symbol": "RELATION",
                     "children": [
                       { "symbol": "NAME", "value": "comments" },
-                      { "symbol": "MODEL", "value": "Comment" },
+                      { "symbol": "SHAPE", "value": "Comment" },
                       { "symbol": "MANY" }
                     ]
                   }

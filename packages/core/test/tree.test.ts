@@ -26,14 +26,14 @@ describe('tree helpers', () => {
 
 describe('answerHash', () => {
   test('deterministic and sensitive to order', () => {
-    const a = t('MATCHES', undefined, t('MATCH', undefined, t('RECORD', 'mem://1')));
-    const b = t('MATCHES', undefined, t('MATCH', undefined, t('RECORD', 'mem://1')));
+    const a = t('MATCHES', undefined, t('MATCH', undefined, t('INSTANCE', 'mem://1')));
+    const b = t('MATCHES', undefined, t('MATCH', undefined, t('INSTANCE', 'mem://1')));
     expect(answerHash(a)).toBe(answerHash(b));
 
     const c = t('MATCHES', undefined,
-      t('MATCH', undefined, t('RECORD', 'mem://1'), t('RECORD', 'mem://2')));
+      t('MATCH', undefined, t('INSTANCE', 'mem://1'), t('INSTANCE', 'mem://2')));
     const d = t('MATCHES', undefined,
-      t('MATCH', undefined, t('RECORD', 'mem://2'), t('RECORD', 'mem://1')));
+      t('MATCH', undefined, t('INSTANCE', 'mem://2'), t('INSTANCE', 'mem://1')));
     expect(answerHash(c)).not.toBe(answerHash(d));
   });
 

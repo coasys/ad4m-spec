@@ -10,7 +10,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -37,7 +37,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -58,7 +58,7 @@
         "symbol": "REFUSAL",
         "children": [
           { "symbol": "KIND", "value": "already-exists" },
-          { "symbol": "WHAT", "value": "CREATE/MODEL" },
+          { "symbol": "WHAT", "value": "CREATE/SHAPE" },
           "..."
         ]
       }
@@ -70,7 +70,7 @@
           {
             "symbol": "UPDATE",
             "children": [
-              { "symbol": "RECORD", "value": "mem://nope" },
+              { "symbol": "INSTANCE", "value": "mem://nope" },
               {
                 "symbol": "SET",
                 "children": [{ "symbol": "TITLE", "value": "x" }]
@@ -83,7 +83,7 @@
         "symbol": "REFUSAL",
         "children": [
           { "symbol": "KIND", "value": "not-found" },
-          { "symbol": "WHAT", "value": "UPDATE/RECORD" },
+          { "symbol": "WHAT", "value": "UPDATE/INSTANCE" },
           "..."
         ]
       }
@@ -95,7 +95,7 @@
           {
             "symbol": "DELETE",
             "children": [
-              { "symbol": "RECORD", "value": "mem://nope" }
+              { "symbol": "INSTANCE", "value": "mem://nope" }
             ]
           }
         ]
@@ -104,7 +104,7 @@
         "symbol": "REFUSAL",
         "children": [
           { "symbol": "KIND", "value": "not-found" },
-          { "symbol": "WHAT", "value": "DELETE/RECORD" },
+          { "symbol": "WHAT", "value": "DELETE/INSTANCE" },
           "..."
         ]
       }
@@ -116,7 +116,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "ID", "value": "mem://dup-task" },
               { "symbol": "TITLE", "value": "x" }
             ]
@@ -135,7 +135,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "ID", "value": "mem://dup-task" },
               { "symbol": "TITLE", "value": "y" }
             ]

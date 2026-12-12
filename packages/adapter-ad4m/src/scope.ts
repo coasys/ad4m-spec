@@ -6,7 +6,7 @@
  *               re-answers pushed through `onQueryUpdate`); a `/RUN(…)`
  *               pattern goes to the derived-run pipeline (`runMatches` —
  *               FlowInstance + FlowTransitionProposal rows + `flowStates`)
- *   EMIT     -> emitToOps + `registerShapes` (model installs) +
+ *   EMIT     -> emitToOps + `registerShapes` (shape installs) +
  *               `addFlow` (flow installs) + `mutate` + the flow calls
  *               (`proposeFlowTransition`, `acceptFlowProposal`,
  *               `rejectFlowProposal`)
@@ -31,7 +31,7 @@ import {
   readFlowDef, flowStateOf,
 } from '@ad4m-spec/core';
 import {
-  type SemTable, createBindingTable, ensureSymbol, installModelSymbols,
+  type SemTable, createBindingTable, ensureSymbol, installShapeSymbols,
   splitValueTests, parsePattern, patternToAst,
 } from '@ad4m-spec/ceptr-binding';
 import {
@@ -39,7 +39,7 @@ import {
   type Ad4mExpressionPort, type QueryUpdate, type QueryLagged,
   type FlowOutputRef, type SHACLFlowLike,
 } from './port.js';
-import { ModelCatalog, shapeToModel, localName, decodeLiteral } from './shapes.js';
+import { ShapeCatalog, shapeJsonToShapeDef, localName, decodeLiteral } from './shapes.js';
 import type { ShapeJson } from './port.js';
 import {
   patternToModelQuery, type TranslatedQuery, type CapturePlan,
@@ -63,7 +63,7 @@ export interface Ad4mScopeOptions {
   perspective: Ad4mPerspectivePort;
   /** Agent id (DID) this scope signs for — `by:$self`, AUTHOR checks. */
   agent: string;
-  /** URI namespace for class/predicate URIs minted by modelToShape. */
+  /** URI namespace for class/predicate URIs minted by shapeDefToShapeJson. */
   namespace?: string;
   /** The scope's own address — SCOPE children are checked against it. */
   address?: string;
@@ -112,9 +112,9 @@ class Ad4mScope implements Scope {
   };
 
   private sem: SemTable = createBindingTable();
-  private catalog = new ModelCatalog();
+  private catalog = new ShapeCatalog();
   private shapeJsons = new Map<string, ShapeJson>(); // symbol -> registered shape
-  private modelsLoaded = false;
+  private shapesLoaded = false;
   private live = new Map<string, LiveAsk>();
   private listeners = new Map<string, Set<(answer: Tree) => void>>();
   private signalListeners = new Map<string, Set<(answer: Tree) => void>>();
@@ -202,9 +202,9 @@ class Ad4mScope implements Scope {
   }
 
   /** Load registered shapes into the catalog once. */
-  private async ensureModels(): Promise<void> {
-    if (this.modelsLoaded) return;
-    this.modelsLoaded = true;
+  private async ensureShapes(): Promise<void> {
+    if (this.shapesLoaded) return;
+    this.shapesLoaded = true;
     const regs = await this.perspective.shapes();
     for (const r of regs) {
       const json = r.shape.toJSON();
@@ -250,7 +250,7 @@ class Ad4mScope implements Scope {
     const env = child(signal, S.ENVELOPE);
     const live = child(signal, S.LIVE) !== undefined;
 
-    await this.ensureModels();
+    await this.ensureShapes();
 
     if (this.isRunPattern(patternNode.value)) {
       return this.onRunAsk(patternNode.value, env, live);
@@ -486,7 +486,7 @@ class Ad4mScope implements Scope {
     };
     peel(signal.children ?? []);
 
-    await this.ensureModels();
+    await this.ensureShapes();
 
     // EXPECTs pin earlier answers before anything is written
     for (const e of expects) {
@@ -508,12 +508,12 @@ class Ad4mScope implements Scope {
           plan.value.installs.map(i => ({ toJSON: () => i.shape })),
         );
       } catch (e) {
-        return this.portError('EMIT/CREATE/MODEL', e);
+        return this.portError('EMIT/CREATE/SHAPE', e);
       }
       for (const i of plan.value.installs) {
         this.catalog.addDef(i.def);
         this.shapeJsons.set(symbolName(get(i.def, SD.NAME) as string), i.shape);
-        installModelSymbols(this.sem, i.def);
+        installShapeSymbols(this.sem, i.def);
       }
     }
     // flow installs ride the same phase — `addFlow` is its own write
@@ -596,7 +596,7 @@ class Ad4mScope implements Scope {
 
   /**
    * A spec REQUIRES/FROM_ROLE pattern → the executor's `ModelQuery`.
-   * REQUIRES patterns bind to the run's record: `where.id =
+   * REQUIRES patterns bind to the run's instance: `where.id =
    * "$flow.base"` — the executor substitutes the token against the
    * instance. FROM_ROLE needs exactly one captured field — the
    * `didProperty` the engine reads the member DID from.
@@ -641,10 +641,10 @@ class Ad4mScope implements Scope {
     return { ok: true, value: mq };
   }
 
-  /** `CREATE ( RUN ( FLOW "n", RECORD <addr> ) )` → a `FlowInstance`
-   *  record — `FlowInstance.start`: an existing run on the same
-   *  (flow, record) answers with its own URI, no second mint. */
-  private async createRun(flowName: string, record: string): Promise<{ id?: string; refusal?: Tree }> {
+  /** `CREATE ( RUN ( FLOW "n", INSTANCE <addr> ) )` → a `FlowInstance`
+   *  instance — `FlowInstance.start`: an existing run on the same
+   *  (flow, instance) answers with its own URI, no second mint. */
+  private async createRun(flowName: string, instance: string): Promise<{ id?: string; refusal?: Tree }> {
     let flow: SHACLFlowLike | null;
     try {
       flow = await this.perspective.getFlow(flowName);
@@ -654,23 +654,23 @@ class Ad4mScope implements Scope {
     if (flow === null) {
       return { refusal: refusal('not-found', 'CREATE/RUN/FLOW', `unknown flow '${flowName}'`) };
     }
-    const classes = (await this.perspective.subjectClassesOf([record]))[record];
+    const classes = (await this.perspective.subjectClassesOf([instance]))[instance];
     if (classes === undefined || classes.length === 0) {
-      return { refusal: refusal('not-found', 'CREATE/RUN/RECORD', `no record ${record}`) };
+      return { refusal: refusal('not-found', 'CREATE/RUN/INSTANCE', `no instance ${instance}`) };
     }
     const inputTypes = flowInputTypes(flow);
     if (inputTypes.length > 0 && !inputTypes.includes('any')
         && !inputTypes.includes(localName(classes[0]))) {
       return {
         refusal: refusal('invalid', 'CREATE/RUN',
-          `record of '${localName(classes[0])}' is not an input type of '${flowName}'`),
+          `instance of '${localName(classes[0])}' is not an input type of '${flowName}'`),
       };
     }
     let existing;
     try {
       existing = await this.perspective.modelQuery(
         FLOW_INSTANCE_CLASS,
-        JSON.stringify({ where: { flowUri: flow.flowUri, subject: record } }),
+        JSON.stringify({ where: { flowUri: flow.flowUri, subject: instance } }),
       );
     } catch { existing = { instances: [] }; }
     if (existing.instances.length > 0) return { id: existing.instances[0].id };
@@ -678,7 +678,7 @@ class Ad4mScope implements Scope {
     try {
       result = await this.perspective.mutate([{
         op: 'create', class: FLOW_INSTANCE_CLASS,
-        values: { flowUri: flow.flowUri, subject: record },
+        values: { flowUri: flow.flowUri, subject: instance },
       }]);
     } catch (e) {
       return { refusal: this.portError('CREATE/RUN', e) };
@@ -690,7 +690,7 @@ class Ad4mScope implements Scope {
   private async flowOp(op: FlowOp): Promise<{ id?: string; refusal?: Tree }> {
     switch (op.kind) {
       case 'create-run':
-        return this.createRun(op.flowName, op.record);
+        return this.createRun(op.flowName, op.instance);
       case 'propose':
         return this.flowPropose(op);
       case 'accept':
@@ -743,16 +743,16 @@ class Ad4mScope implements Scope {
     if (op.outputs !== undefined) {
       outputs = [];
       for (const c of op.outputs.children ?? []) {
-        if (c.symbol !== S.RECORD || typeof c.value !== 'string') {
+        if (c.symbol !== S.INSTANCE || typeof c.value !== 'string') {
           return {
             refusal: refusal('not-supported', 'EMIT/PROPOSE/OUTPUTS',
-              'OUTPUTS takes RECORD children (each resolves to {className, id})'),
+              'OUTPUTS takes INSTANCE children (each resolves to {className, id})'),
           };
         }
         const cls = (await this.perspective.subjectClassesOf([c.value]))[c.value];
         if (cls === undefined || cls.length === 0) {
           return {
-            refusal: refusal('not-found', 'EMIT/PROPOSE/OUTPUTS', `no record ${c.value}`),
+            refusal: refusal('not-found', 'EMIT/PROPOSE/OUTPUTS', `no instance ${c.value}`),
           };
         }
         outputs.push({ className: localName(cls[0]), id: c.value });
@@ -980,12 +980,12 @@ class Ad4mScope implements Scope {
     const badScope = this.checkScope(signal);
     if (badScope) return badScope;
 
-    await this.ensureModels();
+    await this.ensureShapes();
 
     const symbolTable = t(S.SYMBOL_TABLE, undefined,
       ...this.catalog.symbols().map(s => t(S.SYMBOL, s)));
-    const models = [...this.catalog.models.values()].map(m =>
-      m.def ?? shapeToModel(this.shapeJsons.get(m.symbol) ?? { target_class: `${this.namespace}${m.name}`, properties: [] }));
+    const shapes = [...this.catalog.shapes.values()].map(m =>
+      m.def ?? shapeJsonToShapeDef(this.shapeJsons.get(m.symbol) ?? { target_class: `${this.namespace}${m.name}`, properties: [] }));
     let flows: Tree[] = [];
     try {
       for (const name of await this.perspective.sdnaFlows()) {
@@ -994,7 +994,7 @@ class Ad4mScope implements Scope {
       }
     } catch { /* a perspective without flows describes none */ }
 
-    const dna = t(S.SOCIAL_DNA, undefined, symbolTable, ...models, ...flows);
+    const dna = t(S.SOCIAL_DNA, undefined, symbolTable, ...shapes, ...flows);
     return t(S.DESCRIPTION, undefined, dna, capabilitiesTree({
       multiAgent: this.viewFor !== undefined,
       signal: this.neighbourhood !== undefined,

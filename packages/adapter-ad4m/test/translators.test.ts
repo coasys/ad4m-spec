@@ -1,14 +1,14 @@
 /**
- * translator unit tests — MODEL<->shape, pattern->ModelQuery,
+ * translator unit tests — SHAPE<->shape, pattern->ModelQuery,
  * EMIT->ops, rows->MATCHES. Pure layer; the scope-level behaviour is
  * covered by the conformance suite against the fake perspective.
  */
 
 import { describe, test, expect } from 'vitest';
 import { t, child, children, get, SD, S, symbolName } from '@ad4m-spec/core';
-import { createBindingTable, installModelSymbols, type SemTable } from '@ad4m-spec/ceptr-binding';
+import { createBindingTable, installShapeSymbols, type SemTable } from '@ad4m-spec/ceptr-binding';
 import {
-  modelToShape, shapeToModel, ModelCatalog, localName,
+  shapeDefToShapeJson, shapeJsonToShapeDef, ShapeCatalog, localName,
   decodeLiteral,
 } from '../src/shapes.js';
 import { patternToModelQuery, type TranslatedQuery } from '../src/query.js';
@@ -18,21 +18,21 @@ import { rowsToMatches } from '../src/rows.js';
 const AGENT = 'did:test:alice';
 const NS = 'spec://';
 
-const TASK_DEF = t(SD.MODEL, undefined,
+const TASK_DEF = t(SD.SHAPE, undefined,
   t(SD.NAME, 'Task'),
   t(SD.PROPERTY, undefined, t(SD.NAME, 'title'), t(SD.TYPE, 'string'), t(SD.REQUIRED)),
   t(SD.PROPERTY, undefined, t(SD.NAME, 'priority'), t(SD.TYPE, 'integer')),
-  t(SD.RELATION, undefined, t(SD.NAME, 'assignee'), t(SD.MODEL, 'Agent')),
-  t(SD.RELATION, undefined, t(SD.NAME, 'tags'), t(SD.MODEL, 'Tag'), t(SD.MANY)),
+  t(SD.RELATION, undefined, t(SD.NAME, 'assignee'), t(SD.SHAPE, 'Agent')),
+  t(SD.RELATION, undefined, t(SD.NAME, 'tags'), t(SD.SHAPE, 'Tag'), t(SD.MANY)),
 );
 
-const AGENT_DEF = t(SD.MODEL, undefined,
+const AGENT_DEF = t(SD.SHAPE, undefined,
   t(SD.NAME, 'Agent'),
   t(SD.PROPERTY, undefined, t(SD.NAME, 'name'), t(SD.TYPE, 'string'), t(SD.REQUIRED)),
 );
 
-function catalogWith(...defs: ReturnType<typeof t>[]): ModelCatalog {
-  const c = new ModelCatalog();
+function catalogWith(...defs: ReturnType<typeof t>[]): ShapeCatalog {
+  const c = new ShapeCatalog();
   for (const d of defs) {
     const r = c.addDef(d);
     if (r !== undefined) throw new Error(`addDef failed: ${JSON.stringify(r)}`);
@@ -42,18 +42,18 @@ function catalogWith(...defs: ReturnType<typeof t>[]): ModelCatalog {
 
 function semWith(...defs: ReturnType<typeof t>[]): SemTable {
   const sem = createBindingTable();
-  for (const d of defs) installModelSymbols(sem, d);
+  for (const d of defs) installShapeSymbols(sem, d);
   return sem;
 }
 
-function query(sem: SemTable, catalog: ModelCatalog, pattern: string, env?: ReturnType<typeof t>) {
+function query(sem: SemTable, catalog: ShapeCatalog, pattern: string, env?: ReturnType<typeof t>) {
   return patternToModelQuery(sem, catalog, pattern, env, { agent: AGENT });
 }
 
-// ---- modelToShape / shapeToModel ----
+// ---- shapeDefToShapeJson / shapeJsonToShapeDef ----
 
-describe('modelToShape', () => {
-  const shape = modelToShape(TASK_DEF, NS);
+describe('shapeDefToShapeJson', () => {
+  const shape = shapeDefToShapeJson(TASK_DEF, NS);
 
   test('target class + namespace', () => {
     expect(shape.target_class).toBe('spec://Task');
@@ -86,8 +86,8 @@ describe('modelToShape', () => {
     expect(tags.remover?.[0].action).toBe('removeLink');
   });
 
-  test('shapeToModel round-trips what spec can say', () => {
-    const back = shapeToModel(shape);
+  test('shapeJsonToShapeDef round-trips what spec can say', () => {
+    const back = shapeJsonToShapeDef(shape);
     expect(get(back, SD.NAME)).toBe('Task');
     const props = children(back, SD.PROPERTY).map(p => get(p, SD.NAME));
     const rels = children(back, SD.RELATION).map(r => get(r, SD.NAME));
@@ -153,7 +153,7 @@ describe('patternToModelQuery', () => {
     expect(okq('/TASK(~(.*,TITLE))').query.where).toEqual({ NOT: { title: { some: {} } } });
   });
 
-  test('relation nested pattern -> some with inner where (fields resolve on the target model)', () => {
+  test('relation nested pattern -> some with inner where (fields resolve on the target shape)', () => {
     const r = okq('/TASK(ASSIGNEE/(NAME="bob"))');
     expect(r.query.where).toEqual({ assignee: { some: { name: 'bob' } } });
   });
@@ -203,9 +203,9 @@ describe('patternToModelQuery', () => {
   });
 
   test('union roots -> classNames', () => {
-    const c2 = catalogWith(TASK_DEF, t(SD.MODEL, undefined, t(SD.NAME, 'Note'),
+    const c2 = catalogWith(TASK_DEF, t(SD.SHAPE, undefined, t(SD.NAME, 'Note'),
       t(SD.PROPERTY, undefined, t(SD.NAME, 'body'), t(SD.TYPE, 'string'))));
-    const s2 = semWith(...[TASK_DEF, t(SD.MODEL, undefined, t(SD.NAME, 'Note'))]);
+    const s2 = semWith(...[TASK_DEF, t(SD.SHAPE, undefined, t(SD.NAME, 'Note'))]);
     const r = patternToModelQuery(s2, c2, '/(TASK|NOTE)', undefined, { agent: AGENT });
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.classNames.sort()).toEqual(['Note', 'Task']);
@@ -259,7 +259,7 @@ describe('patternToModelQuery', () => {
     expect(refuse('/TASK', envFor)).toBe('ENVELOPE/FOR'); // 'x' is not a capture
   });
 
-  test('unknown model / field -> invalid', () => {
+  test('unknown shape / field -> invalid', () => {
     const r = query(sem, catalog, '/WIDGET');
     expect(r.ok).toBe(false);
     if (!r.ok) expect(get(r.refusal, S.WHAT)).toBe('PATTERN');
@@ -273,8 +273,8 @@ describe('patternToModelQuery', () => {
 describe('emitToOps', () => {
   const noResolve = async () => undefined;
 
-  test('CREATE MODEL def -> install (registerShapes path)', async () => {
-    const catalog = new ModelCatalog();
+  test('CREATE SHAPE def -> install (registerShapes path)', async () => {
+    const catalog = new ShapeCatalog();
     const r = await emitToOps([t(S.CREATE, undefined, TASK_DEF)], catalog, noResolve, NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.installs).toHaveLength(1);
@@ -282,10 +282,10 @@ describe('emitToOps', () => {
     expect(r.value.ops).toHaveLength(0);
   });
 
-  test('CREATE record -> create op keyed by field names', async () => {
+  test('CREATE instance -> create op keyed by field names', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.CREATE, undefined, t(SD.MODEL, 'Task'), t(symbolName('title'), 'Write spec'),
+      t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(symbolName('title'), 'Write spec'),
         t(symbolName('priority'), 1)),
     ], catalog, noResolve, NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
@@ -298,7 +298,7 @@ describe('emitToOps', () => {
   test('CREATE: required field missing -> invalid', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.CREATE, undefined, t(SD.MODEL, 'Task')),
+      t(S.CREATE, undefined, t(SD.SHAPE, 'Task')),
     ], catalog, noResolve, NS);
     expect(r.ok).toBe(false);
   });
@@ -306,17 +306,17 @@ describe('emitToOps', () => {
   test('CREATE: unknown field -> invalid', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.CREATE, undefined, t(SD.MODEL, 'Task'), t('NOPE', 1)),
+      t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t('NOPE', 1)),
     ], catalog, noResolve, NS);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(get(r.refusal, S.WHAT)).toBe('CREATE/NOPE');
   });
 
-  test('model + record in one EMIT: the record sees the install', async () => {
-    const catalog = new ModelCatalog();
+  test('shape + instance in one EMIT: the instance sees the install', async () => {
+    const catalog = new ShapeCatalog();
     const r = await emitToOps([
       t(S.CREATE, undefined, TASK_DEF),
-      t(S.CREATE, undefined, t(SD.MODEL, 'Task'), t(symbolName('title'), 'a')),
+      t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(symbolName('title'), 'a')),
     ], catalog, noResolve, NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.installs).toHaveLength(1);
@@ -326,7 +326,7 @@ describe('emitToOps', () => {
   test('UPDATE -> set/add/remove slots; class resolved via resolveClass', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.UPDATE, undefined, t(S.RECORD, 'mem://1'),
+      t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
         t(S.SET, undefined, t(symbolName('title'), 'new')),
         t(S.ADD, undefined, t(symbolName('tags'), 'mem://tag1')),
         t(S.REMOVE, undefined, t(symbolName('tags'), 'mem://tag0'))),
@@ -343,7 +343,7 @@ describe('emitToOps', () => {
   test('UPDATE SET on a collection -> member array', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.UPDATE, undefined, t(S.RECORD, 'mem://1'),
+      t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
         t(S.SET, undefined, t(symbolName('tags'), 'mem://a'))),
     ], catalog, async () => 'Task', NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
@@ -353,7 +353,7 @@ describe('emitToOps', () => {
   test('scalar ADD -> set; scalar REMOVE=v -> set null', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.UPDATE, undefined, t(S.RECORD, 'mem://1'),
+      t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
         t(S.ADD, undefined, t(symbolName('title'), 'added')),
         t(S.REMOVE, undefined, t(symbolName('priority'), 3))),
     ], catalog, async () => 'Task', NS);
@@ -365,7 +365,7 @@ describe('emitToOps', () => {
   test('DELETE -> delete op', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
-      t(S.DELETE, undefined, t(S.RECORD, 'mem://1')),
+      t(S.DELETE, undefined, t(S.INSTANCE, 'mem://1')),
     ], catalog, async () => 'Task', NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.ops).toEqual([{ op: 'delete', class: 'Task', id: 'mem://1' }]);
@@ -375,8 +375,8 @@ describe('emitToOps', () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
       t(S.BATCH, undefined,
-        t(S.CREATE, undefined, t(SD.MODEL, 'Task'), t(symbolName('title'), 'a')),
-        t(S.DELETE, undefined, t(S.RECORD, 'mem://9'))),
+        t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(symbolName('title'), 'a')),
+        t(S.DELETE, undefined, t(S.INSTANCE, 'mem://9'))),
     ], catalog, async () => 'Task', NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.ops).toHaveLength(2);
@@ -388,7 +388,7 @@ describe('emitToOps', () => {
     const def = t(SD.FLOW, undefined, t(SD.NAME, 'f'));
     const r = await emitToOps([
       t(S.CREATE, undefined, def),
-    ], new ModelCatalog(), noResolve, NS);
+    ], new ShapeCatalog(), noResolve, NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.flowOps).toEqual([{ kind: 'install-flow', def }]);
     expect(r.value.ops).toHaveLength(0);
@@ -397,12 +397,12 @@ describe('emitToOps', () => {
   test('PROPOSE -> propose op; missing RUN is invalid EMIT/PROPOSE/RUN', async () => {
     const r = await emitToOps([
       t('PROPOSE', undefined, t(SD.RUN, 'mem://9'), t(SD.TO_STATE, 'done')),
-    ], new ModelCatalog(), noResolve, NS);
+    ], new ShapeCatalog(), noResolve, NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.flowOps).toEqual([{ kind: 'propose', run: 'mem://9', toState: 'done' }]);
 
-    const bad = await emitToOps([t('PROPOSE', undefined, t(S.RECORD, 'x'))],
-      new ModelCatalog(), noResolve, NS);
+    const bad = await emitToOps([t('PROPOSE', undefined, t(S.INSTANCE, 'x'))],
+      new ShapeCatalog(), noResolve, NS);
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(get(bad.refusal, S.WHAT)).toBe('EMIT/PROPOSE/RUN');
   });
@@ -415,7 +415,7 @@ describe('rowsToMatches', () => {
     name: 't', kind: 'fields' as const, props: ['title'], symbols: ['TITLE'],
   }];
 
-  test('row -> RECORD+MODEL+capture children with link provenance', () => {
+  test('row -> INSTANCE+SHAPE+capture children with link provenance', () => {
     const inst = {
       id: 'mem://1', __subjectClass: 'spec://Task',
       title: 'Write spec',
@@ -429,8 +429,8 @@ describe('rowsToMatches', () => {
       },
     };
     const [m] = rowsToMatches([inst], captures, 'Task');
-    expect(get(m, S.RECORD)).toBe('mem://1');
-    expect(get(m, S.MODEL)).toBe('Task');
+    expect(get(m, S.INSTANCE)).toBe('mem://1');
+    expect(get(m, S.SHAPE)).toBe('Task');
     const cap = m.children!.find(c => c.symbol === 't')!;
     const titleNode = cap.children!.find(c => c.symbol === 'TITLE')!;
     expect(titleNode.value).toBe('Write spec');

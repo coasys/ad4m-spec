@@ -11,7 +11,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -26,7 +26,7 @@
                     "symbol": "RELATION",
                     "children": [
                       { "symbol": "NAME", "value": "comments" },
-                      { "symbol": "MODEL", "value": "Comment" },
+                      { "symbol": "SHAPE", "value": "Comment" },
                       { "symbol": "MANY" }
                     ]
                   }
@@ -46,7 +46,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Comment" },
                   {
@@ -72,21 +72,21 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "SHAPE", "value": "Comment" },
               { "symbol": "BODY", "value": "one" }
             ]
           },
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "SHAPE", "value": "Comment" },
               { "symbol": "BODY", "value": "two" }
             ]
           },
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Comment" },
+              { "symbol": "SHAPE", "value": "Comment" },
               { "symbol": "BODY", "value": "three" }
             ]
           }
@@ -108,7 +108,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "x" },
               { "symbol": "COMMENTS", "value": "$c1" },
               { "symbol": "COMMENTS", "value": "$c2" },
@@ -145,8 +145,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$task" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$task" },
+              { "symbol": "SHAPE", "value": "Task" },
               {
                 "symbol": "c",
                 "children": [
@@ -191,8 +191,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$task" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$task" },
+              { "symbol": "SHAPE", "value": "Task" },
               {
                 "symbol": "c",
                 "children": [
@@ -231,8 +231,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$task" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$task" },
+              { "symbol": "SHAPE", "value": "Task" },
               {
                 "symbol": "c",
                 "children": [

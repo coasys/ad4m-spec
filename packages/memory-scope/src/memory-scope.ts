@@ -3,8 +3,8 @@
  *
  * Runs ASK (pattern via ceptr-js + top-level `~` `<` `>` value tests as
  * post-filters, envelope order/limit/offset/count, per-capture FOR,
- * LIVE re-answers), EMIT (model installs, flow installs, CREATE/
- * UPDATE/DELETE records, RUN starts, PROPOSE/ACCEPT/REJECT, BATCH
+ * LIVE re-answers), EMIT (shape installs, flow installs, CREATE/
+ * UPDATE/DELETE instances, RUN starts, PROPOSE/ACCEPT/REJECT, BATCH
  * all-or-nothing, EXPECT), DESCRIBE, CANCEL, SIGNAL (tag fan-out to
  * other views, TO-directed or broadcast) and RESOLVE (an in-memory
  * content-addressed `mem:` language). Everything else the spec names
@@ -23,11 +23,11 @@ import {
   type Tree, type TreeValue, type Scope, type Provenance,
   t, child, get, cloneTree, treeEqual, answerHash,
   S, refusal, receipt, matchNode,
-  SD, symbolName, modelName, FIELD_TYPES,
+  SD, symbolName, shapeName, FIELD_TYPES, READ_RULES,
   readFlowDef, initialFlowState, flowStateOf, flowTransition,
 } from '@ad4m-spec/core';
 import {
-  createBindingTable, installModelSymbols, toSem,
+  createBindingTable, installShapeSymbols, toSem,
   scanUnsupported, captureNames, parsePattern, matchTree,
   splitValueTests, valueTest, type ValueTest, type SemTable,
 } from '@ad4m-spec/ceptr-binding';
@@ -59,7 +59,7 @@ interface FieldMeta {
   many: boolean;
 }
 
-interface ModelEntry {
+interface ShapeEntry {
   name: string;
   symbol: string;
   fields: Map<string, FieldMeta>;
@@ -67,7 +67,7 @@ interface ModelEntry {
   def: Tree;
 }
 
-export interface StoredRecord {
+export interface StoredInstance {
   address: string;
   tree: Tree;
   seq: number;
@@ -109,8 +109,8 @@ interface ParsedEnvelope {
 /** Everything mutable a set of `as()` views shares. */
 export interface ScopeStore {
   sem: SemTable;
-  models: Map<string, ModelEntry>;
-  records: Map<string, StoredRecord>;
+  shapes: Map<string, ShapeEntry>;
+  instances: Map<string, StoredInstance>;
   flows: Map<string, StoredFlow>;
   runs: Map<string, StoredRun>;
   live: Map<string, LiveAsk>;
@@ -121,7 +121,7 @@ export interface ScopeStore {
   signalSubs: Map<string, Map<string, Set<(answer: Tree) => void>>>;
   /** RESOLVE store: `mem:` language blobs, content-addressed. */
   blobs: Map<string, { tree: Tree; prov: Provenance }>;
-  recordCounter: number;
+  instanceCounter: number;
   handleCounter: number;
   seqCounter: number;
   runCounter: number;
@@ -131,15 +131,15 @@ export interface ScopeStore {
 export function newStore(): ScopeStore {
   return {
     sem: createBindingTable(),
-    models: new Map(),
-    records: new Map(),
+    shapes: new Map(),
+    instances: new Map(),
     flows: new Map(),
     runs: new Map(),
     live: new Map(),
     listeners: new Map(),
     signalSubs: new Map(),
     blobs: new Map(),
-    recordCounter: 0,
+    instanceCounter: 0,
     handleCounter: 0,
     seqCounter: 0,
     runCounter: 0,
@@ -149,8 +149,8 @@ export function newStore(): ScopeStore {
 
 /** The mutable maps an EMIT batch shadows (all-or-nothing). */
 export interface Shadow {
-  records: Map<string, StoredRecord>;
-  models: Map<string, ModelEntry>;
+  instances: Map<string, StoredInstance>;
+  shapes: Map<string, ShapeEntry>;
   flows: Map<string, StoredFlow>;
   runs: Map<string, StoredRun>;
 }
@@ -159,7 +159,7 @@ const KNOWN_UNIMPLEMENTED_OPS = new Set([
   'JOIN', 'LEAVE', 'PUBLISH',
 ]);
 const DEFINITION_SYMBOLS: Set<string> = new Set([
-  SD.MODEL, SD.VIEW, SD.SOCIAL_DNA,
+  SD.SHAPE, SD.VIEW, SD.SOCIAL_DNA,
 ]);
 
 export function createMemoryScope(opts: MemoryScopeOptions): Scope {
@@ -287,7 +287,7 @@ export class MemoryScope implements Scope {
    * Shared by ASK, live re-answers and EXPECT.
    *
    * `~`/`<`/`<=`/`>`/`>=` value tests are split off the top-level
-   * children group first (ceptr-js cannot parse them); a record then
+   * children group first (ceptr-js cannot parse them); an instance then
    * matches when the stripped semtrex matches AND every extracted test
    * holds on one of its children. Nested value tests stay in the text —
    * `scanUnsupported` refuses them honestly.
@@ -310,7 +310,7 @@ export class MemoryScope implements Scope {
     if ('symbol' in parsedEnv) return parsedEnv; // REFUSAL
 
     const ctx = { self, hasRole: this.hasRole };
-    const matched: { rec: StoredRecord; captures: Tree[]; capByName: Map<string, Tree> }[] = [];
+    const matched: { rec: StoredInstance; captures: Tree[]; capByName: Map<string, Tree> }[] = [];
     for (const rec of this.candidates()) {
       const caps = matchTree(this.store.sem, stx, toSem(rec.tree, this.store.sem), ctx);
       if (caps === null) continue;
@@ -385,16 +385,16 @@ export class MemoryScope implements Scope {
     const kids: Tree[] = [];
     if (parsedEnv.count) kids.push(t(S.TOTAL, total));
     for (const m of list) {
-      kids.push(matchNode(m.rec.address, this.modelNameOf(m.rec), m.captures));
+      kids.push(matchNode(m.rec.address, this.shapeNameOf(m.rec), m.captures));
     }
     return t(S.MATCHES, undefined, ...kids);
   }
 
-  /** What an ASK scans: stored records plus every run's derived tree
+  /** What an ASK scans: stored instances plus every run's derived tree
    *  (state folded fresh — a `/RUN` pattern then sees current state,
-   *  records and proposals; other patterns simply never match runs). */
-  private candidates(): StoredRecord[] {
-    const out = [...this.store.records.values()];
+   *  instances and proposals; other patterns simply never match runs). */
+  private candidates(): StoredInstance[] {
+    const out = [...this.store.instances.values()];
     for (const run of this.store.runs.values()) {
       const flow = this.store.flows.get(run.flowSymbol);
       if (flow === undefined) continue;
@@ -408,14 +408,14 @@ export class MemoryScope implements Scope {
   }
 
   /** Derived state of one run — folded over proposals right now.
-   *  `records` lets a batch shadow read records staged in its EMIT. */
+   *  `instances` lets a batch shadow read instances staged in its EMIT. */
   private deriveState(
     run: StoredRun, flow: StoredFlow,
-    records: Map<string, StoredRecord> = this.store.records,
+    instances: Map<string, StoredInstance> = this.store.instances,
   ): string {
     const reqCache = new Map<string, boolean>();
     const roleCache = new Map<string, Set<string>>();
-    const rec = records.get(run.record);
+    const rec = instances.get(run.instance);
     return deriveRunState(
       run, flow,
       (pattern) => {
@@ -449,7 +449,7 @@ export class MemoryScope implements Scope {
   }
 
   /** Members of a FROM_ROLE pattern: agents captured under `did` /
-   *  `agent` names, plus AGENT children of matching records. */
+   *  `agent` names, plus AGENT children of matching instances. */
   private roleMembers(pattern: string): Set<string> {
     const members = new Set<string>();
     let stx;
@@ -459,7 +459,7 @@ export class MemoryScope implements Scope {
       return members;
     }
     const ctx = { self: this.agent, hasRole: this.hasRole };
-    for (const rec of this.store.records.values()) {
+    for (const rec of this.store.instances.values()) {
       const caps = matchTree(this.store.sem, stx, toSem(rec.tree, this.store.sem), ctx);
       if (caps === null) continue;
       for (const cap of caps) {
@@ -478,9 +478,9 @@ export class MemoryScope implements Scope {
     return members;
   }
 
-  /** Every extracted `F<op>v` test holds when some child of the record
+  /** Every extracted `F<op>v` test holds when some child of the instance
    *  has that symbol and a value passing the test. */
-  private testsHold(rec: StoredRecord, tests: ValueTest[]): boolean {
+  private testsHold(rec: StoredInstance, tests: ValueTest[]): boolean {
     return tests.every(test =>
       (rec.tree.children ?? []).some(c => c.symbol === test.field && valueTest(c.value, test)));
   }
@@ -570,16 +570,16 @@ export class MemoryScope implements Scope {
     return { key, descending: dir === 'descending' };
   }
 
-  private modelNameOf(rec: StoredRecord): string {
-    const entry = this.store.models.get(rec.tree.symbol);
+  private shapeNameOf(rec: StoredInstance): string {
+    const entry = this.store.shapes.get(rec.tree.symbol);
     return entry?.name ?? rec.tree.symbol;
   }
 
-  private createdAt(rec: StoredRecord): string | undefined {
+  private createdAt(rec: StoredInstance): string | undefined {
     return rec.tree.provenance?.time;
   }
 
-  private updatedAt(rec: StoredRecord): string | undefined {
+  private updatedAt(rec: StoredInstance): string | undefined {
     let latest = rec.tree.provenance?.time;
     for (const c of rec.tree.children ?? []) {
       const time = c.provenance?.time;
@@ -623,8 +623,8 @@ export class MemoryScope implements Scope {
 
     // all-or-nothing: apply against a shadow, commit on success
     const shadow: Shadow = {
-      records: new Map(this.store.records),
-      models: new Map(this.store.models),
+      instances: new Map(this.store.instances),
+      shapes: new Map(this.store.shapes),
       flows: new Map(this.store.flows),
       runs: new Map(this.store.runs),
     };
@@ -633,8 +633,8 @@ export class MemoryScope implements Scope {
       const r = this.applyOp(op, shadow, emitter, now, ids);
       if (r) return r;
     }
-    this.store.records = shadow.records;
-    this.store.models = shadow.models;
+    this.store.instances = shadow.instances;
+    this.store.shapes = shadow.shapes;
     this.store.flows = shadow.flows;
     this.store.runs = shadow.runs;
 
@@ -671,7 +671,7 @@ export class MemoryScope implements Scope {
   }
 
   protected nextAddr(): string {
-    return `mem://${++this.store.recordCounter}`;
+    return `mem://${++this.store.instanceCounter}`;
   }
 
   protected applyOp(
@@ -684,7 +684,7 @@ export class MemoryScope implements Scope {
     switch (op.symbol) {
       case S.CREATE: return this.applyCreate(op, shadow, emitter, now, ids);
       case S.UPDATE: return this.applyUpdate(op, shadow, emitter, now);
-      case S.DELETE: return this.applyDelete(op, shadow.records);
+      case S.DELETE: return this.applyDelete(op, shadow.instances);
       case 'PROPOSE': return this.applyPropose(op, shadow, emitter, now, ids);
       case 'ACCEPT': return this.applyAccept(op, shadow, emitter, now, ids);
       case 'REJECT': return this.applyReject(op, shadow, emitter, now, ids);
@@ -705,7 +705,7 @@ export class MemoryScope implements Scope {
   ): Tree | undefined {
     const first = op.children?.[0];
     if (first === undefined) {
-      return refusal('invalid', 'CREATE', 'CREATE needs a MODEL child');
+      return refusal('invalid', 'CREATE', 'CREATE needs a SHAPE child');
     }
     if (first.symbol === SD.FLOW) {
       return this.installFlow(first, shadow.flows);
@@ -713,16 +713,16 @@ export class MemoryScope implements Scope {
     if (first.symbol === SD.RUN) {
       return this.startRun(first, shadow, emitter, now, ids);
     }
-    if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.MODEL) {
+    if (DEFINITION_SYMBOLS.has(first.symbol) && first.symbol !== SD.SHAPE) {
       return refusal('not-supported', `EMIT/CREATE/${first.symbol}`);
     }
-    if (first.symbol !== SD.MODEL) {
+    if (first.symbol !== SD.SHAPE) {
       return refusal('invalid', 'CREATE', `unexpected child ${first.symbol}`);
     }
     if ((first.children ?? []).length > 0) {
-      return this.installModel(first, shadow.models);
+      return this.installShape(first, shadow.shapes);
     }
-    return this.createRecord(op, first, shadow, emitter, now, ids);
+    return this.createInstance(op, first, shadow, emitter, now, ids);
   }
 
   // ---- flows ----
@@ -757,15 +757,15 @@ export class MemoryScope implements Scope {
     return undefined;
   }
 
-  /** `CREATE ( RUN ( FLOW "n", RECORD <addr> ) )` starts a run on a
-   *  record of one of the flow's input types. Re-creating an existing
-   *  (flow, record) run returns the existing address — an AD4M
+  /** `CREATE ( RUN ( FLOW "n", INSTANCE <addr> ) )` starts a run on a
+   *  instance of one of the flow's input types. Re-creating an existing
+   *  (flow, instance) run returns the existing address — an AD4M
    *  FlowInstance.start equivalent. */
   private startRun(
     node: Tree, shadow: Shadow, emitter: string, now: string, ids: string[],
   ): Tree | undefined {
     const flowName = get(node, SD.FLOW);
-    const recordAddr = get(node, S.RECORD);
+    const instanceAddr = get(node, S.INSTANCE);
     if (typeof flowName !== 'string') {
       return refusal('invalid', 'CREATE/RUN', 'RUN needs a FLOW name');
     }
@@ -773,27 +773,27 @@ export class MemoryScope implements Scope {
     if (flow === undefined) {
       return refusal('not-found', 'CREATE/RUN/FLOW', `unknown flow '${flowName}'`);
     }
-    if (typeof recordAddr !== 'string') {
-      return refusal('invalid', 'CREATE/RUN', 'RUN needs a RECORD address');
+    if (typeof instanceAddr !== 'string') {
+      return refusal('invalid', 'CREATE/RUN', 'RUN needs an INSTANCE address');
     }
-    const rec = shadow.records.get(recordAddr);
+    const rec = shadow.instances.get(instanceAddr);
     if (rec === undefined) {
-      return refusal('not-found', 'CREATE/RUN/RECORD', `no record ${recordAddr}`);
+      return refusal('not-found', 'CREATE/RUN/INSTANCE', `no instance ${instanceAddr}`);
     }
-    const model = shadow.models.get(rec.tree.symbol);
-    if (model === undefined || !flow.def.inputTypes.includes(model.name)) {
+    const shape = shadow.shapes.get(rec.tree.symbol);
+    if (shape === undefined || !flow.def.inputTypes.includes(shape.name)) {
       return refusal('invalid', 'CREATE/RUN',
-        `record of '${model?.name ?? rec.tree.symbol}' is not an input type of '${flow.name}'`);
+        `instance of '${shape?.name ?? rec.tree.symbol}' is not an input type of '${flow.name}'`);
     }
     const existing = [...shadow.runs.values()]
-      .find(r => r.flowSymbol === flow.symbol && r.record === recordAddr);
+      .find(r => r.flowSymbol === flow.symbol && r.instance === instanceAddr);
     if (existing !== undefined) {
       ids.push(existing.address);
       return undefined;
     }
     const address = `mem://run-${++this.store.runCounter}`;
     shadow.runs.set(address, {
-      address, flowSymbol: flow.symbol, record: recordAddr,
+      address, flowSymbol: flow.symbol, instance: instanceAddr,
       starter: emitter, time: now, seq: ++this.store.seqCounter, proposals: [],
     });
     ids.push(address);
@@ -813,7 +813,7 @@ export class MemoryScope implements Scope {
 
   /** `PROPOSE ( RUN <addr>, TO_STATE "s", ?RATIONALE "…" )`: the
    *  transition must reach `s` from the CURRENT derived state and `s`'s
-   *  REQUIRES must hold on the record now. An open proposal of the same
+   *  REQUIRES must hold on the instance now. An open proposal of the same
    *  author on the same edge is returned again (idempotent). */
   private applyPropose(
     op: Tree, shadow: Shadow, emitter: string, now: string, ids: string[],
@@ -828,18 +828,18 @@ export class MemoryScope implements Scope {
     if (typeof toState !== 'string' || flowStateOf(flow.def, toState) === undefined) {
       return refusal('invalid', 'EMIT/PROPOSE/TO_STATE', `no such state '${String(toState)}'`);
     }
-    const current = this.deriveState(run, flow, shadow.records);
+    const current = this.deriveState(run, flow, shadow.instances);
     if (flowTransition(flow.def, current, toState) === undefined) {
       return refusal('not-allowed', 'EMIT/PROPOSE',
         `not-reachable: no transition '${current}' -> '${toState}'`);
     }
     const target = flowStateOf(flow.def, toState)!;
     if (target.requires !== undefined) {
-      const rec = shadow.records.get(run.record);
+      const rec = shadow.instances.get(run.instance);
       const ok = rec !== undefined && this.patternMatches(target.requires, rec.tree);
       if (!ok) {
         return refusal('not-allowed', 'EMIT/PROPOSE',
-          `guard-unmet: REQUIRES of '${toState}' does not match the record`);
+          `guard-unmet: REQUIRES of '${toState}' does not match the instance`);
       }
     }
     const run2 = this.shadowRun(shadow, run.address);
@@ -920,13 +920,13 @@ export class MemoryScope implements Scope {
     return undefined;
   }
 
-  private installModel(def: Tree, models: Map<string, ModelEntry>): Tree | undefined {
-    const name = modelName(def);
+  private installShape(def: Tree, shapes: Map<string, ShapeEntry>): Tree | undefined {
+    const name = shapeName(def);
     if (name === undefined) {
-      return refusal('invalid', 'MODEL/NAME', 'MODEL definition needs a NAME');
+      return refusal('invalid', 'SHAPE/NAME', 'SHAPE definition needs a NAME');
     }
-    if (models.has(symbolName(name))) {
-      return refusal('already-exists', 'CREATE/MODEL', `model '${name}' already installed`);
+    if (shapes.has(symbolName(name))) {
+      return refusal('already-exists', 'CREATE/SHAPE', `shape '${name}' already installed`);
     }
     const fields = new Map<string, FieldMeta>();
     const required = new Set<string>();
@@ -936,10 +936,19 @@ export class MemoryScope implements Scope {
         const n = get(c, SD.NAME);
         const ty = get(c, SD.TYPE);
         if (typeof n !== 'string' || typeof ty !== 'string') {
-          return refusal('invalid', 'MODEL/PROPERTY', 'PROPERTY needs NAME and TYPE');
+          return refusal('invalid', 'SHAPE/PROPERTY', 'PROPERTY needs NAME and TYPE');
         }
         if (!FIELD_TYPES.includes(ty)) {
-          return refusal('invalid', 'MODEL/PROPERTY/TYPE', `unknown type '${ty}'`);
+          return refusal('invalid', 'SHAPE/PROPERTY/TYPE', `unknown type '${ty}'`);
+        }
+        const badRule = readRuleError(c);
+        if (badRule !== undefined) {
+          return refusal('invalid', 'SHAPE/PROPERTY/READ', badRule);
+        }
+        const wb = child(c, SD.WRITABLE_BY);
+        if (wb !== undefined && typeof wb.value !== 'string') {
+          return refusal('invalid', 'SHAPE/PROPERTY/WRITABLE_BY',
+            'WRITABLE_BY needs a provenance clause value');
         }
         const sym = symbolName(n);
         const req = child(c, SD.REQUIRED) !== undefined;
@@ -949,9 +958,9 @@ export class MemoryScope implements Scope {
       }
       if (c.symbol === SD.RELATION) {
         const n = get(c, SD.NAME);
-        const m = get(c, SD.MODEL);
+        const m = get(c, SD.SHAPE);
         if (typeof n !== 'string' || typeof m !== 'string') {
-          return refusal('invalid', 'MODEL/RELATION', 'RELATION needs NAME and MODEL');
+          return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME and SHAPE');
         }
         const sym = symbolName(n);
         fields.set(sym, {
@@ -960,36 +969,36 @@ export class MemoryScope implements Scope {
         });
         continue;
       }
-      return refusal('invalid', `MODEL/${c.symbol}`, 'unknown MODEL child');
+      return refusal('invalid', `SHAPE/${c.symbol}`, 'unknown SHAPE child');
     }
-    models.set(symbolName(name), {
+    shapes.set(symbolName(name), {
       name, symbol: symbolName(name), fields, required, def: cloneTree(def),
     });
-    installModelSymbols(this.store.sem, def);
+    installShapeSymbols(this.store.sem, def);
     return undefined;
   }
 
-  private createRecord(
+  private createInstance(
     op: Tree,
-    modelNode: Tree,
+    shapeNode: Tree,
     shadow: Shadow,
     emitter: string,
     now: string,
     ids: string[],
   ): Tree | undefined {
-    if (typeof modelNode.value !== 'string') {
-      return refusal('invalid', 'CREATE/MODEL', 'MODEL needs a name value');
+    if (typeof shapeNode.value !== 'string') {
+      return refusal('invalid', 'CREATE/SHAPE', 'SHAPE needs a name value');
     }
-    const model = shadow.models.get(symbolName(modelNode.value));
-    if (model === undefined) {
-      return refusal('invalid', 'CREATE/MODEL', `unknown model '${modelNode.value}'`);
+    const shape = shadow.shapes.get(symbolName(shapeNode.value));
+    if (shape === undefined) {
+      return refusal('invalid', 'CREATE/SHAPE', `unknown shape '${shapeNode.value}'`);
     }
 
     const prov: Provenance = { author: emitter, time: now };
     let addr: string | undefined;
     const fields: Tree[] = [];
     for (const c of op.children ?? []) {
-      if (c === modelNode) continue;
+      if (c === shapeNode) continue;
       if (c.symbol === S.ID) {
         if (typeof c.value !== 'string') {
           return refusal('invalid', 'CREATE/ID', 'ID needs a string value');
@@ -997,25 +1006,25 @@ export class MemoryScope implements Scope {
         addr = c.value;
         continue;
       }
-      const meta = model.fields.get(c.symbol);
+      const meta = shape.fields.get(c.symbol);
       if (meta === undefined) {
-        return refusal('invalid', `CREATE/${c.symbol}`, `no such field on ${model.name}`);
+        return refusal('invalid', `CREATE/${c.symbol}`, `no such field on ${shape.name}`);
       }
       const badType = this.checkFieldType(meta, c);
       if (badType) return badType;
       fields.push({ ...cloneTree(c), provenance: { ...prov } });
     }
-    for (const req of model.required) {
+    for (const req of shape.required) {
       if (!fields.some(f => f.symbol === req)) {
         return refusal('invalid', `CREATE/${req}`, `missing required field ${req}`);
       }
     }
     addr ??= this.nextAddr();
-    if (shadow.records.has(addr)) {
+    if (shadow.instances.has(addr)) {
       return refusal('already-exists', 'CREATE/ID', `duplicate address ${addr}`);
     }
-    const record: Tree = { symbol: model.symbol, children: fields, provenance: prov };
-    shadow.records.set(addr, { address: addr, tree: record, seq: ++this.store.seqCounter });
+    const instance: Tree = { symbol: shape.symbol, children: fields, provenance: prov };
+    shadow.instances.set(addr, { address: addr, tree: instance, seq: ++this.store.seqCounter });
     ids.push(addr);
     return undefined;
   }
@@ -1045,17 +1054,17 @@ export class MemoryScope implements Scope {
     emitter: string,
     now: string,
   ): Tree | undefined {
-    const recNode = op.children?.[0];
-    if (recNode === undefined || recNode.symbol !== S.RECORD || typeof recNode.value !== 'string') {
-      return refusal('invalid', 'UPDATE/RECORD', 'UPDATE needs a RECORD <address> child');
+    const instNode = op.children?.[0];
+    if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
+      return refusal('invalid', 'UPDATE/INSTANCE', 'UPDATE needs an INSTANCE <address> child');
     }
-    const stored = shadow.records.get(recNode.value);
+    const stored = shadow.instances.get(instNode.value);
     if (stored === undefined) {
-      return refusal('not-found', 'UPDATE/RECORD', `no record ${recNode.value}`);
+      return refusal('not-found', 'UPDATE/INSTANCE', `no instance ${instNode.value}`);
     }
-    const model = shadow.models.get(stored.tree.symbol);
-    if (model === undefined) {
-      return refusal('invalid', 'UPDATE/RECORD', 'record has unknown model');
+    const shape = shadow.shapes.get(stored.tree.symbol);
+    if (shape === undefined) {
+      return refusal('invalid', 'UPDATE/INSTANCE', 'instance has unknown shape');
     }
 
     let fields = (stored.tree.children ?? []).map(cloneTree);
@@ -1065,35 +1074,42 @@ export class MemoryScope implements Scope {
         return refusal('invalid', `UPDATE/${c.symbol}`, 'expected SET, ADD or REMOVE');
       }
       for (const f of c.children ?? []) {
-        const meta = model.fields.get(f.symbol);
+        const meta = shape.fields.get(f.symbol);
         if (meta === undefined) {
-          return refusal('invalid', `UPDATE/${f.symbol}`, `no such field on ${model.name}`);
+          return refusal('invalid', `UPDATE/${f.symbol}`, `no such field on ${shape.name}`);
         }
         if (c.symbol !== S.REMOVE) {
           const badType = this.checkFieldType(meta, f);
           if (badType) return badType;
         }
         if (c.symbol === S.SET) {
-          fields = fields.filter(x => x.symbol !== f.symbol);
+          // "single" means one value per author: SET replaces only the
+          // emitter's own statements of this field — another author's
+          // values coexist (spec 8.17 rule 1)
+          fields = fields.filter(
+            x => x.symbol !== f.symbol || x.provenance?.author !== emitter);
           fields.push({ ...cloneTree(f), provenance: { ...prov } });
         } else if (c.symbol === S.ADD) {
           fields.push({ ...cloneTree(f), provenance: { ...prov } });
         } else {
-          fields = fields.filter(x => !this.fieldMatches(f, x));
+          // REMOVE deletes only the emitter's own statements — no peer
+          // can delete another's voice (spec 8.17, WRITABLE_BY note)
+          fields = fields.filter(
+            x => x.provenance?.author !== emitter || !this.fieldMatches(f, x));
         }
       }
     }
-    for (const req of model.required) {
+    for (const req of shape.required) {
       if (!fields.some(f => f.symbol === req)) {
         return refusal('invalid', `UPDATE/${req}`, `missing required field ${req}`);
       }
     }
     const tree: Tree = { symbol: stored.tree.symbol, children: fields, provenance: stored.tree.provenance };
-    shadow.records.set(recNode.value, { ...stored, tree });
+    shadow.instances.set(instNode.value, { ...stored, tree });
     return undefined;
   }
 
-  /** A REMOVE spec child matches a record child by symbol (+ surface and
+  /** A REMOVE spec child matches an instance child by symbol (+ surface and
    *  children when the spec carries them). */
   private fieldMatches(spec: Tree, node: Tree): boolean {
     if (spec.symbol !== node.symbol) return false;
@@ -1106,13 +1122,13 @@ export class MemoryScope implements Scope {
     return true;
   }
 
-  private applyDelete(op: Tree, records: Map<string, StoredRecord>): Tree | undefined {
-    const recNode = op.children?.[0];
-    if (recNode === undefined || recNode.symbol !== S.RECORD || typeof recNode.value !== 'string') {
-      return refusal('invalid', 'DELETE/RECORD', 'DELETE needs a RECORD <address> child');
+  private applyDelete(op: Tree, instances: Map<string, StoredInstance>): Tree | undefined {
+    const instNode = op.children?.[0];
+    if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
+      return refusal('invalid', 'DELETE/INSTANCE', 'DELETE needs an INSTANCE <address> child');
     }
-    if (!records.delete(recNode.value)) {
-      return refusal('not-found', 'DELETE/RECORD', `no record ${recNode.value}`);
+    if (!instances.delete(instNode.value)) {
+      return refusal('not-found', 'DELETE/INSTANCE', `no instance ${instNode.value}`);
     }
     return undefined;
   }
@@ -1257,10 +1273,10 @@ export class MemoryScope implements Scope {
     if (badScope) return badScope;
 
     const symbolTable = t(S.SYMBOL_TABLE, undefined,
-      ...[...this.store.models.values()].flatMap(m =>
+      ...[...this.store.shapes.values()].flatMap(m =>
         [m.symbol, ...m.fields.keys()].map(name => t(S.SYMBOL, name))));
     const dna = t(S.SOCIAL_DNA, undefined, symbolTable,
-      ...[...this.store.models.values()].map(m => cloneTree(m.def)),
+      ...[...this.store.shapes.values()].map(m => cloneTree(m.def)),
       ...[...this.store.flows.values()].map(f => cloneTree(f.tree)));
     const caps = t(S.CAPABILITIES, undefined,
       t(S.PATTERN, undefined,
@@ -1270,7 +1286,7 @@ export class MemoryScope implements Scope {
         t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT),
         t('MULTI_ORDER'), t('PER_CAPTURE')),
       t(S.LIVE), t(S.EXPECT),
-      t('FLOW'), t('MULTI_AGENT'),
+      t('FLOW'), t('MULTI_AGENT'), t('COEXISTING_VALUES'),
       t(S.SIGNAL), t(S.RESOLVE, undefined, t('MEM')),
       ...this.capsExtra(),
       t('LEVELS', undefined, t('UNSIGNED')),
@@ -1290,4 +1306,26 @@ function contentHash(answer: Tree): string {
     ...answer,
     children: (answer.children ?? []).filter(c => c.symbol !== S.HANDLE),
   });
+}
+
+/** A PROPERTY's READ child checked against the rule set — the rules are
+ *  stored and described, never applied (spec 8.17 leaves the read-through
+ *  form open; see spec/NOTES.md). */
+function readRuleError(prop: Tree): string | undefined {
+  for (const pc of prop.children ?? []) {
+    if (pc.symbol !== SD.READ) continue;
+    const rule = pc.value;
+    if (typeof rule !== 'string' || !READ_RULES.includes(rule)) {
+      return `unknown reading rule '${String(rule)}'`;
+    }
+    if (rule === 'agreement') {
+      const n = get(pc, SD.N);
+      if (typeof n !== 'number' || n < 1) return 'READ agreement needs N >= 1';
+      const role = child(pc, SD.FROM_ROLE);
+      if (role !== undefined && typeof role.value !== 'string') {
+        return 'READ agreement FROM_ROLE needs a pattern value';
+      }
+    }
+  }
+  return undefined;
 }

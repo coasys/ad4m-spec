@@ -24,7 +24,7 @@ export const S = {
   TAG: 'TAG', TO: 'TO', PAYLOAD: 'PAYLOAD', GET: 'GET', PUT: 'PUT', VALUE: 'VALUE',
   ADDRESS: 'ADDRESS',
   // answers
-  MATCHES: 'MATCHES', MATCH: 'MATCH', RECORD: 'RECORD', MODEL: 'MODEL',
+  MATCHES: 'MATCHES', MATCH: 'MATCH', INSTANCE: 'INSTANCE', SHAPE: 'SHAPE',
   HANDLE: 'HANDLE', TOTAL: 'TOTAL', RECEIPT: 'RECEIPT', ID: 'ID',
   REFUSAL: 'REFUSAL', KIND: 'KIND', WHAT: 'WHAT', MESSAGE: 'MESSAGE',
   DESCRIPTION: 'DESCRIPTION', SOCIAL_DNA: 'SOCIAL_DNA', CAPABILITIES: 'CAPABILITIES',
@@ -38,7 +38,7 @@ export type RefusalKind =
 // ---- Envelope ----
 
 export interface OrderSpec {
-  /** A capture name, or `created` / `updated` (record rule, spec section 4).
+  /** A capture name, or `created` / `updated` (instance rule, spec section 4).
    *  Inside a FOR clip, `created` / `updated` order the capture's
    *  statement children by their provenance time. */
   key: string;
@@ -135,18 +135,18 @@ export function expect(spec: ExpectSpec): Tree {
 }
 
 /**
- * CREATE of a record (`create({model: 'Task', fields: {...}})`)
- * or of a definition (`create({model: modelDefTree})` — installing social
+ * CREATE of an instance (`create({shape: 'Task', fields: {...}})`)
+ * or of a definition (`create({shape: shapeDefTree})` — installing social
  * DNA is an EMIT, spec section 5).
  */
 export function create(opts: {
-  model: string | Tree;
+  shape: string | Tree;
   id?: string;
   fields?: Record<string, TreeValue> | Tree[];
 }): Tree {
   const kids: Tree[] = [];
-  if (typeof opts.model === 'string') kids.push(t(S.MODEL, opts.model));
-  else kids.push(opts.model);
+  if (typeof opts.shape === 'string') kids.push(t(S.SHAPE, opts.shape));
+  else kids.push(opts.shape);
   if (opts.id !== undefined) kids.push(t(S.ID, opts.id));
   if (opts.fields) {
     if (Array.isArray(opts.fields)) kids.push(...opts.fields);
@@ -166,7 +166,7 @@ function field(f: Field): Tree {
 }
 
 export function update(addr: string, ops: { set?: Field[]; add?: Field[]; remove?: Field[] }): Tree {
-  const kids: Tree[] = [t(S.RECORD, addr)];
+  const kids: Tree[] = [t(S.INSTANCE, addr)];
   if (ops.set) kids.push(t(S.SET, undefined, ...ops.set.map(field)));
   if (ops.add) kids.push(t(S.ADD, undefined, ...ops.add.map(field)));
   if (ops.remove) kids.push(t(S.REMOVE, undefined, ...ops.remove.map(field)));
@@ -174,7 +174,7 @@ export function update(addr: string, ops: { set?: Field[]; add?: Field[]; remove
 }
 
 export function del(addr: string): Tree {
-  return t(S.DELETE, undefined, t(S.RECORD, addr));
+  return t(S.DELETE, undefined, t(S.INSTANCE, addr));
 }
 
 /**
@@ -220,8 +220,8 @@ export function matches(kids: Tree[]): Tree {
   return t(S.MATCHES, undefined, ...kids);
 }
 
-export function matchNode(recordAddr: string, modelName: string, captures: Tree[]): Tree {
-  return t(S.MATCH, undefined, t(S.RECORD, recordAddr), t(S.MODEL, modelName), ...captures);
+export function matchNode(instanceAddr: string, shapeName: string, captures: Tree[]): Tree {
+  return t(S.MATCH, undefined, t(S.INSTANCE, instanceAddr), t(S.SHAPE, shapeName), ...captures);
 }
 
 // ---- Answer readers ----
@@ -251,11 +251,11 @@ export function matchList(answer: Tree): Tree[] {
 }
 
 export function matchAddress(match: Tree): string | undefined {
-  return get(match, S.RECORD) as string | undefined;
+  return get(match, S.INSTANCE) as string | undefined;
 }
 
-export function matchModel(match: Tree): string | undefined {
-  return get(match, S.MODEL) as string | undefined;
+export function matchShape(match: Tree): string | undefined {
+  return get(match, S.SHAPE) as string | undefined;
 }
 
 /** A capture child of a MATCH by capture name (keeps pattern case). */
@@ -264,7 +264,7 @@ export function matchCapture(match: Tree, name: string): Tree | undefined {
 }
 
 export function capturesOf(match: Tree): Tree[] {
-  return (match.children ?? []).filter(c => c.symbol !== S.RECORD && c.symbol !== S.MODEL);
+  return (match.children ?? []).filter(c => c.symbol !== S.INSTANCE && c.symbol !== S.SHAPE);
 }
 
 export function handleOf(answer: Tree): string | undefined {

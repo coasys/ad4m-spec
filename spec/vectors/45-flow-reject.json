@@ -14,7 +14,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -147,7 +147,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -187,7 +187,7 @@
                     "value": "Review"
                   },
                   {
-                    "symbol": "RECORD",
+                    "symbol": "INSTANCE",
                     "value": "$task"
                   }
                 ]
@@ -304,11 +304,11 @@
             "symbol": "MATCH",
             "children": [
               {
-                "symbol": "RECORD",
+                "symbol": "INSTANCE",
                 "value": "$run"
               },
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "RUN"
               },
               {
@@ -368,11 +368,11 @@
             "symbol": "MATCH",
             "children": [
               {
-                "symbol": "RECORD",
+                "symbol": "INSTANCE",
                 "value": "$run"
               },
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "RUN"
               },
               {

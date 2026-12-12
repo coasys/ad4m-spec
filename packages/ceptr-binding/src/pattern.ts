@@ -41,8 +41,8 @@ export interface ValueTest {
  * Tests inside nested groups (`COMMENTS/(BODY~"x")`), captures or
  * provenance clauses stay in the text — `scanUnsupported` then still
  * reports them `not-supported`, which is honest: a nested test means
- * "the linked record's field", a different question than a field test
- * on the record itself.
+ * "the linked instance's field", a different question than a field test
+ * on the instance itself.
  */
 export function splitValueTests(pattern: string): { pattern: string; tests: ValueTest[] } {
   const tests: ValueTest[] = [];
@@ -349,7 +349,7 @@ export interface MatchCapture {
 }
 
 /**
- * Run a parsed pattern against one record tree.
+ * Run a parsed pattern against one instance tree.
  * Returns null on no match, else the captures in pattern order.
  * Same-named captures merge into one entry (their node lists concatenate);
  * `by:<name>` author captures stay one entry per occurrence.

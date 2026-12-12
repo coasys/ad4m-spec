@@ -6,7 +6,7 @@
  *   - `registerShapes`/`shapes`: a registry keyed by class local name
  *   - `modelQuery`: instances per class, the `where` subset the adapter
  *     emits (scalars, IN, not/eq/between/lt/lte/gt/gte/contains, author,
- *     some/none with nested clauses, OR/AND/NOT, record keys, plus the
+ *     some/none with nested clauses, OR/AND/NOT, instance keys, plus the
  *     `PropertyCondition` ops a flow `ModelQuery` carries — equals/in/
  *     exists/matches), order / limit / offset / count, `links`
  *     hydration into `__links`, and the hydrated fields a real row
@@ -632,7 +632,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     query: { sparql: string } | { className: string | string[]; queryJson: string },
   ): Promise<Subscribed> {
     if ('sparql' in query) {
-      throw new PortError({ kind: 'notSupported' }, 'the fake answers model queries only');
+      throw new PortError({ kind: 'notSupported' }, 'the fake answers shape queries only');
     }
     this.ensureFlowShapes(Array.isArray(query.className) ? query.className : [query.className]);
     const subscriptionId = `sub-${++this.shared.subCounter}`;
@@ -768,7 +768,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return undefined;
   }
 
-  /** `subject` of a FlowInstance row (the run's base record). */
+  /** `subject` of a FlowInstance row (the run's base instance). */
   private runSubject(inst: FakeInstance): string | undefined {
     const p = this.propOf(inst, 'subject');
     const rows = p !== undefined ? this.linksOf(inst, p) : [];

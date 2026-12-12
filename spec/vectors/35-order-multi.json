@@ -11,7 +11,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -44,7 +44,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "beta" },
               { "symbol": "PRIORITY", "value": 2 }
             ]
@@ -63,7 +63,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "alpha" },
               { "symbol": "PRIORITY", "value": 2 }
             ]
@@ -82,7 +82,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "gamma" },
               { "symbol": "PRIORITY", "value": 1 }
             ]
@@ -126,24 +126,24 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$g" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$g" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$a" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$a" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$b" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$b" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           }
@@ -182,24 +182,24 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$g" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$g" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$b" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$b" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$a" },
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "INSTANCE", "value": "$a" },
+              { "symbol": "SHAPE", "value": "Task" },
               "..."
             ]
           }

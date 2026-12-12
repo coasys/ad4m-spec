@@ -14,7 +14,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -70,7 +70,7 @@
                         "value": "comments"
                       },
                       {
-                        "symbol": "MODEL",
+                        "symbol": "SHAPE",
                         "value": "Comment"
                       },
                       {
@@ -96,7 +96,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -172,7 +172,7 @@
                 ]
               },
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -228,7 +228,7 @@
                         "value": "comments"
                       },
                       {
-                        "symbol": "MODEL",
+                        "symbol": "SHAPE",
                         "value": "Comment"
                       },
                       {
@@ -239,7 +239,7 @@
                 ]
               },
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -342,11 +342,18 @@
                 "symbol": "MULTI_AGENT"
               },
               {
+                "symbol": "COEXISTING_VALUES"
+              },
+              {
                 "symbol": "SIGNAL"
               },
               {
                 "symbol": "RESOLVE",
-                "children": [{ "symbol": "MEM" }]
+                "children": [
+                  {
+                    "symbol": "MEM"
+                  }
+                ]
               },
               {
                 "symbol": "LEVELS",

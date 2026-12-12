@@ -2,7 +2,7 @@
  * home.ts — `createAd4mHome`: the agent's home scope over the narrow
  * AD4M client ports (agent / perspectives / neighbourhoods).
  *
- *   ASK `/ME`      -> `agent.me()` — one `ME(AGENT did)` record
+ *   ASK `/ME`      -> `agent.me()` — one `ME(AGENT did)` instance
  *   ASK `/SCOPE`   -> `perspectives.all()` — the handles that carry a
  *                     `sharedUrl` (the neighbourhoods the agent joined)
  *   EMIT CREATE(SCOPE ?NAME)  -> `perspectives.add` +
@@ -16,7 +16,7 @@
  *                     every mutating EMIT (a real integration would hook
  *                     the SDK's `perspective.all` mirror Live — GAPS.md)
  *
- * Records `/ME` and `/SCOPE` match against trees the home builds
+ * Instances `/ME` and `/SCOPE` match against trees the home builds
  * itself — `askCandidates` is the shared evaluator (same post-match
  * rules as memory-scope). A home is single-agent: `as` refuses.
  */

@@ -24,9 +24,9 @@ export {
   type CallOptions,
 } from './port.js';
 export {
-  modelToShape, shapeToModel, encodeLiteral, decodeLiteral, localName,
-  ModelCatalog, entryFromDef,
-  type FieldMeta, type ModelEntry,
+  shapeDefToShapeJson, shapeJsonToShapeDef, encodeLiteral, decodeLiteral, localName,
+  ShapeCatalog, entryFromDef,
+  type FieldMeta, type ShapeEntry,
 } from './shapes.js';
 export {
   patternToModelQuery,

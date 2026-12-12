@@ -1,11 +1,11 @@
 /**
  * @ad4m-spec/ceptr-binding — the ONLY package allowed to import ceptr-js
- * (GPL-3.0). Converts core Trees <-> SemNodes, builds SemTables from MODEL
+ * (GPL-3.0). Converts core Trees <-> SemNodes, builds SemTables from SHAPE
  * trees, normalizes spec-notation patterns and runs them.
  */
 
 export {
-  PROTOCOL_SYMBOLS, createBindingTable, ensureSymbol, installModelSymbols,
+  PROTOCOL_SYMBOLS, createBindingTable, ensureSymbol, installShapeSymbols,
 } from './semtable.js';
 
 export { toSem, fromSem } from './convert.js';

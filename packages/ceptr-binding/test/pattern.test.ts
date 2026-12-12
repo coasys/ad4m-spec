@@ -51,7 +51,7 @@ describe('captureNames', () => {
 });
 
 describe('patternToAst', () => {
-  test('bare record: leading / is consumed, not a descend node', () => {
+  test('bare instance: leading / is consumed, not a descend node', () => {
     expect(ast('/TASK')).toEqual({
       kind: 'symbol', symbols: ['TASK'], negated: false, prov: [],
     });

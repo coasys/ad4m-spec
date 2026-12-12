@@ -10,7 +10,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   {
                     "symbol": "NAME",
@@ -66,7 +66,7 @@
                         "value": "comments"
                       },
                       {
-                        "symbol": "MODEL",
+                        "symbol": "SHAPE",
                         "value": "Comment"
                       },
                       {
@@ -92,7 +92,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -130,7 +130,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -164,7 +164,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Nosuch"
               },
               {
@@ -184,7 +184,7 @@
           },
           {
             "symbol": "WHAT",
-            "value": "CREATE/MODEL"
+            "value": "CREATE/SHAPE"
           },
           "..."
         ]
@@ -223,7 +223,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "value": "Task"
               },
               {
@@ -252,7 +252,7 @@
             "symbol": "UPDATE",
             "children": [
               {
-                "symbol": "RECORD",
+                "symbol": "INSTANCE",
                 "value": "$t1"
               },
               {

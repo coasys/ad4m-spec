@@ -16,7 +16,7 @@ feature-by-feature fit table (the point of this package).
 signal ──▶ src/scope.ts ──▶ pure translators ──▶ Ad4mPerspectivePort (src/port.ts)
            ASK/LIVE/CANCEL    query.ts  pattern+envelope -> {className(s), ModelQueryJson}
            EMIT               emit.ts   op trees -> MutateOp[] + shape installs
-           DESCRIBE           shapes.ts MODEL <-> ShapeJson, model catalog
+           DESCRIBE           shapes.ts SHAPE <-> ShapeJson, shape catalog
            (rows)             rows.ts   hydrated instances + __links -> MATCH trees
 ```
 
@@ -40,28 +40,34 @@ const scope = createAd4mScope({
 
 ## What runs, what refuses
 
-Runs (all exercised by the shared vectors): `ASK` over record fields —
+Runs (all exercised by the shared vectors): `ASK` over instance fields —
 value/set/negated tests, `some`/`none`, `OR`/`NOT`, nested relation
-patterns, `by:` author tests, `at` record-time tests, captures
+patterns, `by:` author tests, `at` instance-time tests, captures
 (`<c:F>`, `*<c:X>`), `ENVELOPE` ORDER/LIMIT/OFFSET/COUNT, `LIVE` +
-`CANCEL`, `EMIT` CREATE/UPDATE/DELETE/BATCH + model installs,
-`EXPECT(PATTERN|HANDLE, HASH)` (as a *pre-check* — GAPS.md), `DESCRIBE`.
+`CANCEL`, `EMIT` CREATE/UPDATE/DELETE/BATCH + shape installs,
+`EXPECT(PATTERN|HANDLE, HASH)` (as a *pre-check* — GAPS.md), `DESCRIBE`,
+flows (`CREATE FLOW`→`addFlow`, `CREATE RUN`→a `FlowInstance`,
+PROPOSE/ACCEPT/REJECT→the flow calls, `ASK /RUN` folded client-side),
+`SIGNAL` when a neighbourhood port is wired, `RESOLVE` when an
+expression port is.
 
-Refuses honestly (`not-supported` WHAT): `#` counts, `~"glob"`, `<`/`>`
-value tests (the vectors pin the refusal; the executor could run them),
-general `*`/`+`/`?`/`%`/`//`, provenance `level`/per-statement `at`/roles,
-captures under `|`/`~`, `ENVELOPE/FOR`, SIGNAL, RESOLVE, all flow ops,
-`AUTHOR` ≠ scope agent (`not-allowed`).
+Refuses honestly (`not-supported` WHAT): `#` counts, `!F` symbol
+negation, general `*`/`+`/`?`/`%`/`//`, value tests inside nested
+groups, provenance `level`/per-statement `at`/`by:role`/`by:<cap>`,
+captures under `|`/`~`/nesting, RESOLVE languages other than `mem`,
+`AUTHOR` ≠ scope agent (`not-allowed`), and anything needing
+per-author statements on one field (`COEXISTING_VALUES`).
 
 ## Conformance
 
 `test/conformance.test.ts` runs the shared vectors through
-`createAd4mScope(fake)`: **31 pass, 1 skipped** — `30-describe`
-requires `REPETITION`/`WALK`, which this adapter truthfully does not
-claim (the vector gained the `requires` marker rather than a weaker
-assertion; memory-scope still runs it).
+`createAd4mScope(fake)`: **52 pass, 5 skipped** — `30-describe`
+requires `REPETITION`/`WALK`, `53`/`54` require `HOME`, and
+`56`/`57` (the café vectors) require `COEXISTING_VALUES`: a scalar
+write clobbers every author's link on the predicate (GAPS.md).
+The adapter truthfully claims none of them.
 
-`test/translators.test.ts` covers the pure layers (MODEL↔shape,
+`test/translators.test.ts` covers the pure layers (SHAPE↔ShapeJson,
 pattern→ModelQuery, EMIT→ops, rows→MATCHES) without a scope.
 
 ## Wiring a real executor (untested here)

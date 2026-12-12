@@ -238,7 +238,7 @@ export interface ExpressionRenderedLike {
  * Wire notes: `subscribe` takes the SDK's `LiveQueryText` —
  * `{sparql}` or `{className: string | string[], queryJson}` (the client
  * expands a list to `classNames` on the wire itself); updates arrive via
- * `onQueryUpdate` — model results as `{ids, upsert, totalCount}` diffs,
+ * `onQueryUpdate` — `modelQuery` results as `{ids, upsert, totalCount}` diffs,
  * or the whole result as `result`.
  */
 export interface Ad4mPerspectiveClientPort {

@@ -1,7 +1,7 @@
 /**
  * rows.ts — `modelQuery` instances → MATCH children of MATCHES.
  *
- *   MATCH ( RECORD <instance id>, MODEL <local class name>, <captures…> )
+ *   MATCH ( INSTANCE <instance id>, SHAPE <local class name>, <captures…> )
  *
  * A fields-capture child is one node per LINK row of the captured
  * property — `__links.<prop>` is asked for in the query (`links`), so the
@@ -10,7 +10,7 @@
  * back to the hydrated fields without provenance (GAPS.md).
  *
  * An `author` capture (`/TASK{by:<w>}`) is `w` with the instance's author
- * as value — the record rule: author of the record = earliest link's
+ * as value — the instance rule: author of the instance = earliest link's
  * author, which is what the executor exposes as `instance.author`.
  */
 
@@ -26,10 +26,10 @@ interface LinkRow {
   status?: string | null;
 }
 
-export function rowsToMatches(instances: any[], captures: CapturePlan[], defaultModel: string): Tree[] {
+export function rowsToMatches(instances: any[], captures: CapturePlan[], defaultShape: string): Tree[] {
   return instances.map(inst => matchNode(
     inst.id ?? inst.baseExpression,
-    inst.__subjectClass !== undefined ? localName(inst.__subjectClass) : defaultModel,
+    inst.__subjectClass !== undefined ? localName(inst.__subjectClass) : defaultShape,
     captures.map(c => captureNode(inst, c)),
   ));
 }

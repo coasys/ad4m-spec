@@ -20,7 +20,7 @@
  *   {trUri}     ad4m://transitionActions → literal:string:<JSON actions>
  *
  * What changes hands:
- *   - spec `REQUIRES` is a pattern checked against the RUN's record;
+ *   - spec `REQUIRES` is a pattern checked against the RUN's instance;
  *     the AD4M guard is a graph-wide `ModelQuery[]`. The translation
  *     binds it to the base with `where.id = "$flow.base"` (the
  *     executor's `id` where-key + the `$flow.base` template — both
@@ -252,10 +252,10 @@ export interface ProposalRow {
 
 /**
  * The RUN tree an ASK `/RUN(…)` matches — the same shape the memory
- * scope derives: `RUN{prov} ( FLOW, STATE, RECORD,
+ * scope derives: `RUN{prov} ( FLOW, STATE, INSTANCE,
  * *PROPOSAL{prov}( TO_STATE, PROPOSER, *ACCEPTED_BY{prov}, FROM_STATE,
  * ID, ?RATIONALE ) )`. The state comes from `flowStates` (the
- * executor's own derived fold — never read off the record).
+ * executor's own derived fold — never read off the instance).
  */
 export function runRowToTree(
   row: RunRow, flowName: string, state: string, proposals: ProposalRow[],
@@ -263,7 +263,7 @@ export function runRowToTree(
   const kids: Tree[] = [
     t(SD.FLOW, flowName),
     t(SD.STATE, state),
-    t(S.RECORD, row.subject),
+    t(S.INSTANCE, row.subject),
   ];
   for (const p of proposals) {
     const pkids: Tree[] = [

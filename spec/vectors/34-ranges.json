@@ -11,7 +11,7 @@
             "symbol": "CREATE",
             "children": [
               {
-                "symbol": "MODEL",
+                "symbol": "SHAPE",
                 "children": [
                   { "symbol": "NAME", "value": "Task" },
                   {
@@ -44,7 +44,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "aaa" },
               { "symbol": "PRIORITY", "value": 1 }
             ]
@@ -63,7 +63,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "mmm" },
               { "symbol": "PRIORITY", "value": 5 }
             ]
@@ -82,7 +82,7 @@
           {
             "symbol": "CREATE",
             "children": [
-              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "SHAPE", "value": "Task" },
               { "symbol": "TITLE", "value": "zzz" },
               { "symbol": "PRIORITY", "value": 10 }
             ]
@@ -107,8 +107,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p1" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p1" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -127,15 +127,15 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p5" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p5" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p10" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p10" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -154,15 +154,15 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p5" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p5" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p10" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p10" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -181,15 +181,15 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p1" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p1" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p5" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p5" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -208,8 +208,8 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p1" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p1" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]
@@ -228,15 +228,15 @@
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p5" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p5" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           },
           {
             "symbol": "MATCH",
             "children": [
-              { "symbol": "RECORD", "value": "$p10" },
-              { "symbol": "MODEL", "value": "Task" }
+              { "symbol": "INSTANCE", "value": "$p10" },
+              { "symbol": "SHAPE", "value": "Task" }
             ]
           }
         ]

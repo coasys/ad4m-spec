@@ -1,20 +1,20 @@
 /**
- * shapes.ts — MODEL definition trees ↔ `ShapeJson` (what
+ * shapes.ts — SHAPE definition trees ↔ `ShapeJson` (what
  * `perspective.registerShapes` takes and `perspective.shapes` answers),
- * and the model catalog the translators resolve symbols against.
+ * and the shape catalog the translators resolve symbols against.
  *
- * Namespace: spec models carry no URI; the adapter mints predicate and
+ * Namespace: spec shapes carry no URI; the adapter mints predicate and
  * class URIs under a configurable namespace (default `spec://`) —
  * `Task` → `spec://Task`, field `title` → `spec://title`.
  *
- * `shapeToModel` is a best-effort inverse for shapes the adapter did not
+ * `shapeJsonToShapeDef` is a best-effort inverse for shapes the adapter did not
  * install (a shared perspective may already carry SDNA); fields with no
  * spec equivalent are dropped rather than invented (see GAPS.md).
  */
 
 import {
   type Tree, type TreeValue, t, child, children, get, refusal,
-  SD, FIELD_TYPES, symbolName,
+  SD, FIELD_TYPES, READ_RULES, symbolName,
 } from '@ad4m-spec/core';
 import type { ShapeJson, PropertyShapeJson } from './port.js';
 
@@ -76,14 +76,14 @@ const DATATYPE_TYPE: Record<string, string> = {
   'xsd:boolean': 'boolean',
 };
 
-// ---- MODEL tree -> ShapeJson ----
+// ---- SHAPE tree -> ShapeJson ----
 
 /**
- * Translate a MODEL definition tree into the `ShapeJson`
+ * Translate a SHAPE definition tree into the `ShapeJson`
  * `perspective.registerShapes` stores. Returns the tree itself on
- * `null` — impossible here since validation happens in `modelDefToEntry`.
+ * `null` — impossible here since validation happens in `entryFromDef`.
  */
-export function modelToShape(def: Tree, namespace = 'spec://'): ShapeJson {
+export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson {
   const name = get(def, SD.NAME) as string;
   const properties: PropertyShapeJson[] = [];
 
@@ -112,7 +112,7 @@ export function modelToShape(def: Tree, namespace = 'spec://'): ShapeJson {
 
   for (const r of children(def, SD.RELATION)) {
     const n = get(r, SD.NAME) as string;
-    const m = get(r, SD.MODEL) as string;
+    const m = get(r, SD.SHAPE) as string;
     const many = child(r, SD.MANY) !== undefined;
     const path = `${namespace}${n}`;
     const prop: PropertyShapeJson = {
@@ -147,23 +147,23 @@ export function modelToShape(def: Tree, namespace = 'spec://'): ShapeJson {
   return shape;
 }
 
-// ---- ShapeJson -> MODEL tree ----
+// ---- ShapeJson -> SHAPE tree ----
 
 /**
- * Reconstruct a MODEL definition tree from a registered `ShapeJson`
+ * Reconstruct a SHAPE definition tree from a registered `ShapeJson`
  * (for DESCRIBE of shapes this adapter did not install). Fields a spec
- * MODEL cannot say (flags, options, getters, ordering, transforms…) are
+ * SHAPE cannot say (flags, options, getters, ordering, transforms…) are
  * dropped — see GAPS.md.
  */
-export function shapeToModel(shape: ShapeJson): Tree {
+export function shapeJsonToShapeDef(shape: ShapeJson): Tree {
   const kids: Tree[] = [t(SD.NAME, localName(shape.target_class))];
   for (const p of shape.properties ?? []) {
     if (p.name === undefined) continue;
     if (p.relation_kind !== undefined || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined))) {
       const kids2: Tree[] = [t(SD.NAME, p.name)];
-      const model = p.target_class_name
+      const shape = p.target_class_name
         ?? (p.class !== undefined ? localName(p.class).replace(/Shape$/, '') : undefined);
-      kids2.push(t(SD.MODEL, model ?? ''));
+      kids2.push(t(SD.SHAPE, shape ?? ''));
       if (p.collection === true || p.relation_kind === 'hasMany' || p.relation_kind === 'belongsToMany') {
         kids2.push(t(SD.MANY));
       }
@@ -179,7 +179,7 @@ export function shapeToModel(shape: ShapeJson): Tree {
   if (typeof shape.interpretation_hint === 'string') {
     kids.push(t(SD.INTERPRETATION_HINT, shape.interpretation_hint));
   }
-  return t(SD.MODEL, undefined, ...kids);
+  return t(SD.SHAPE, undefined, ...kids);
 }
 
 // ---- the catalog ----
@@ -191,36 +191,36 @@ export interface FieldMeta {
   type?: string;
   required: boolean;
   many: boolean;
-  /** Relation target model name, when declared. */
+  /** Relation target shape name, when declared. */
   target?: string;
 }
 
-export interface ModelEntry {
+export interface ShapeEntry {
   name: string;
   symbol: string;
   fields: Map<string, FieldMeta>;
   required: Set<string>;
-  /** The original MODEL def, when this adapter installed it. */
+  /** The original SHAPE def, when this adapter installed it. */
   def?: Tree;
 }
 
 /**
- * The models the adapter knows: installed through it, or discovered via
- * `perspective.shapes()`. Keyed by record-root symbol (`TASK`).
+ * The shapes the adapter knows: installed through it, or discovered via
+ * `perspective.shapes()`. Keyed by instance-root symbol (`TASK`).
  */
-export class ModelCatalog {
-  readonly models = new Map<string, ModelEntry>();
+export class ShapeCatalog {
+  readonly shapes = new Map<string, ShapeEntry>();
 
-  /** Validate a MODEL definition tree and register it.
+  /** Validate a SHAPE definition tree and register it.
    *  Returns a REFUSAL tree (symbol REFUSAL) on bad input. */
   addDef(def: Tree): Tree | undefined {
     const name = get(def, SD.NAME);
-    if (typeof name === 'string' && this.models.has(symbolName(name))) {
-      return refusal('invalid', 'CREATE/MODEL', `model '${name}' already installed`);
+    if (typeof name === 'string' && this.shapes.has(symbolName(name))) {
+      return refusal('invalid', 'CREATE/SHAPE', `shape '${name}' already installed`);
     }
     const entry = entryFromDef(def);
     if (entry.symbol === 'REFUSAL') return entry;
-    this.models.set((entry as ModelEntry).symbol, entry as ModelEntry);
+    this.shapes.set((entry as ShapeEntry).symbol, entry as ShapeEntry);
     return undefined;
   }
 
@@ -228,7 +228,7 @@ export class ModelCatalog {
   addShape(shape: ShapeJson): void {
     const name = localName(shape.target_class);
     const symbol = symbolName(name);
-    if (this.models.has(symbol)) return;
+    if (this.shapes.has(symbol)) return;
     const fields = new Map<string, FieldMeta>();
     const required = new Set<string>();
     for (const p of shape.properties ?? []) {
@@ -247,30 +247,30 @@ export class ModelCatalog {
       });
       if (req) required.add(sym);
     }
-    this.models.set(symbol, { name, symbol, fields, required });
+    this.shapes.set(symbol, { name, symbol, fields, required });
   }
 
-  get(symbol: string): ModelEntry | undefined {
-    return this.models.get(symbol);
+  get(symbol: string): ShapeEntry | undefined {
+    return this.shapes.get(symbol);
   }
 
-  /** Field meta for a symbol on a model. */
-  field(model: ModelEntry, symbol: string): FieldMeta | undefined {
-    return model.fields.get(symbol);
+  /** Field meta for a symbol on a shape. */
+  field(shape: ShapeEntry, symbol: string): FieldMeta | undefined {
+    return shape.fields.get(symbol);
   }
 
   /** All symbols for DESCRIBE's SYMBOL_TABLE (install order). */
   symbols(): string[] {
-    return [...this.models.values()].flatMap(m => [m.symbol, ...m.fields.keys()]);
+    return [...this.shapes.values()].flatMap(m => [m.symbol, ...m.fields.keys()]);
   }
 }
 
-/** Validate a MODEL definition tree without touching a catalog.
+/** Validate a SHAPE definition tree without touching a catalog.
  *  Returns the entry, or a REFUSAL tree (symbol 'REFUSAL'). */
-export function entryFromDef(def: Tree): ModelEntry | Tree {
+export function entryFromDef(def: Tree): ShapeEntry | Tree {
   const name = get(def, SD.NAME);
   if (typeof name !== 'string') {
-    return refusal('invalid', 'MODEL/NAME', 'MODEL definition needs a NAME');
+    return refusal('invalid', 'SHAPE/NAME', 'SHAPE definition needs a NAME');
   }
   const symbol = symbolName(name);
   const fields = new Map<string, FieldMeta>();
@@ -281,10 +281,28 @@ export function entryFromDef(def: Tree): ModelEntry | Tree {
       const n = get(c, SD.NAME);
       const ty = get(c, SD.TYPE);
       if (typeof n !== 'string' || typeof ty !== 'string') {
-        return refusal('invalid', 'MODEL/PROPERTY', 'PROPERTY needs NAME and TYPE');
+        return refusal('invalid', 'SHAPE/PROPERTY', 'PROPERTY needs NAME and TYPE');
       }
       if (!FIELD_TYPES.includes(ty)) {
-        return refusal('invalid', 'MODEL/PROPERTY/TYPE', `unknown type '${ty}'`);
+        return refusal('invalid', 'SHAPE/PROPERTY/TYPE', `unknown type '${ty}'`);
+      }
+      for (const pc of c.children ?? []) {
+        if (pc.symbol === SD.READ) {
+          const rule = pc.value;
+          if (typeof rule !== 'string' || !READ_RULES.includes(rule)) {
+            return refusal('invalid', 'SHAPE/PROPERTY/READ',
+              `unknown reading rule '${String(rule)}'`);
+          }
+          if (rule === 'agreement') {
+            const nn = get(pc, SD.N);
+            if (typeof nn !== 'number' || nn < 1) {
+              return refusal('invalid', 'SHAPE/PROPERTY/READ', 'READ agreement needs N >= 1');
+            }
+          }
+        } else if (pc.symbol === SD.WRITABLE_BY && typeof pc.value !== 'string') {
+          return refusal('invalid', 'SHAPE/PROPERTY/WRITABLE_BY',
+            'WRITABLE_BY needs a provenance clause value');
+        }
       }
       const sym = symbolName(n);
       const req = child(c, SD.REQUIRED) !== undefined;
@@ -297,9 +315,9 @@ export function entryFromDef(def: Tree): ModelEntry | Tree {
     }
     if (c.symbol === SD.RELATION) {
       const n = get(c, SD.NAME);
-      const m = get(c, SD.MODEL);
+      const m = get(c, SD.SHAPE);
       if (typeof n !== 'string' || typeof m !== 'string') {
-        return refusal('invalid', 'MODEL/RELATION', 'RELATION needs NAME and MODEL');
+        return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME and SHAPE');
       }
       const sym = symbolName(n);
       fields.set(sym, {
@@ -308,7 +326,7 @@ export function entryFromDef(def: Tree): ModelEntry | Tree {
       });
       continue;
     }
-    return refusal('invalid', `MODEL/${c.symbol}`, 'unknown MODEL child');
+    return refusal('invalid', `SHAPE/${c.symbol}`, 'unknown SHAPE child');
   }
   return { name, symbol, fields, required, def };
 }

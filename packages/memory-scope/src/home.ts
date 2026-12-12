@@ -23,7 +23,7 @@ import {
 import {
   MemoryScope, newStore,
   type MemoryScopeOptions, type ScopeStore, type Shadow,
-  type StoredRecord,
+  type StoredInstance,
 } from './memory-scope.js';
 
 /** Where neighbourhood addresses point at their stores. Shared by
@@ -67,19 +67,19 @@ class HomeScope extends MemoryScope {
   private readonly registry: NeighbourhoodRegistry;
   /** Neighbourhood addresses this agent belongs to, in join order —
    *  also the membership check for `neighbourhood()`. The /SCOPE
-   *  records in the store mirror this list. */
+   *  instances in the store mirror this list. */
   private readonly joined = new Set<string>();
 
   constructor(opts: MemoryScopeOptions, registry: NeighbourhoodRegistry) {
     super({ ...opts, address: 'mem://home' });
     this.registry = registry;
-    // The /ME record exists from the start: who this home's agent is.
+    // The /ME instance exists from the start: who this home's agent is.
     const tree: Tree = {
       symbol: 'ME',
       children: [t('AGENT', this.agent)],
       provenance: { author: this.agent, time: this.clock() },
     };
-    this.store.records.set('me://self', {
+    this.store.instances.set('me://self', {
       address: 'me://self', tree, seq: ++this.store.seqCounter,
     });
   }
@@ -154,7 +154,7 @@ class HomeScope extends MemoryScope {
     return undefined;
   }
 
-  /** `EMIT ( LEAVE ( ADDRESS <addr> ) )` — drops the /SCOPE record. */
+  /** `EMIT ( LEAVE ( ADDRESS <addr> ) )` — drops the /SCOPE instance. */
   private applyLeave(
     op: Tree, shadow: Shadow, ids: string[],
   ): Tree | undefined {
@@ -165,13 +165,13 @@ class HomeScope extends MemoryScope {
     if (!this.joined.has(addr)) {
       return refusal('not-found', 'LEAVE/ADDRESS', `not a member of ${addr}`);
     }
-    shadow.records.delete(this.scopeRecordAddr(addr));
+    shadow.instances.delete(this.scopeInstanceAddr(addr));
     this.joined.delete(addr);
     ids.push(addr);
     return undefined;
   }
 
-  private scopeRecordAddr(address: string): string {
+  private scopeInstanceAddr(address: string): string {
     return `scope:${address}`;
   }
 
@@ -185,8 +185,8 @@ class HomeScope extends MemoryScope {
       symbol: 'SCOPE', children: kids,
       provenance: { author: emitter, time: now },
     };
-    shadow.records.set(this.scopeRecordAddr(address), {
-      address: this.scopeRecordAddr(address), tree, seq: ++this.store.seqCounter,
+    shadow.instances.set(this.scopeInstanceAddr(address), {
+      address: this.scopeInstanceAddr(address), tree, seq: ++this.store.seqCounter,
     });
     this.joined.add(address);
   }

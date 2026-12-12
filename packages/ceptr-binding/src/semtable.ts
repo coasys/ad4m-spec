@@ -2,10 +2,10 @@
  * SemTable construction for the binding.
  *
  * Symbol lookup in ceptr-js is by *name* through the SemTable: the parser
- * resolves every LABEL in a pattern (model symbols, field symbols, capture
+ * resolves every LABEL in a pattern (shape symbols, field symbols, capture
  * names, by:<NAME> captures) to a SemanticID. We therefore register:
  *   - the protocol symbols (signal/answer/social-DNA vocabulary),
- *   - model symbols and field symbols from installed MODEL trees,
+ *   - shape symbols and field symbols from installed SHAPE trees,
  *   - capture names found in a pattern before parsing it.
  */
 
@@ -19,7 +19,7 @@ import { type Tree, children, get, SD, symbolName } from '@ad4m-spec/core';
 export const PROTOCOL_SYMBOLS: readonly string[] = [
   // signals + answers
   'ASK', 'EMIT', 'DESCRIBE', 'SIGNAL', 'RESOLVE', 'CANCEL',
-  'MATCHES', 'MATCH', 'RECORD', 'MODEL', 'REFUSAL', 'KIND', 'WHAT', 'MESSAGE',
+  'MATCHES', 'MATCH', 'INSTANCE', 'SHAPE', 'REFUSAL', 'KIND', 'WHAT', 'MESSAGE',
   'RECEIPT', 'ID', 'DESCRIPTION', 'SOCIAL_DNA', 'CAPABILITIES', 'SYMBOL_TABLE', 'SYMBOL',
   // signal parts
   'SCOPE', 'PATTERN', 'ENVELOPE', 'ORDER', 'KEY', 'DIRECTION', 'LIMIT', 'OFFSET',
@@ -27,7 +27,7 @@ export const PROTOCOL_SYMBOLS: readonly string[] = [
   'CREATE', 'UPDATE', 'DELETE', 'SET', 'ADD', 'REMOVE',
   // social DNA
   'NAME', 'PROPERTY', 'TYPE', 'REQUIRED', 'RESOLVE_VIA', 'RELATION', 'MANY',
-  'INTERPRETATION_HINT', 'FLOW', 'VIEW',
+  'INTERPRETATION_HINT', 'FLOW', 'VIEW', 'READ', 'WRITABLE_BY',
   // flow emit ops + home-scope verbs (spec section 5; not run by memory-scope)
   'PROPOSE', 'ACCEPT', 'REJECT', 'RUN', 'PROPOSAL', 'TO_STATE', 'RATIONALE', 'OUTPUTS',
   'JOIN', 'PUBLISH', 'LEAVE', 'URI', 'GET', 'PUT', 'VALUE',
@@ -52,18 +52,18 @@ export function ensureSymbol(sem: SemTable, name: string): SemanticID {
 }
 
 /**
- * Register the symbols a MODEL definition tree introduces:
- * model NAME upper-cased -> TASK, property/relation NAMEs upper-cased
+ * Register the symbols a SHAPE definition tree introduces:
+ * shape NAME upper-cased -> TASK, property/relation NAMEs upper-cased
  * -> TITLE, COMMENTS, ...
  */
-export function installModelSymbols(sem: SemTable, modelDef: Tree): void {
-  const name = get(modelDef, SD.NAME);
+export function installShapeSymbols(sem: SemTable, shapeDef: Tree): void {
+  const name = get(shapeDef, SD.NAME);
   if (typeof name === 'string') ensureSymbol(sem, symbolName(name));
-  for (const p of children(modelDef, SD.PROPERTY)) {
+  for (const p of children(shapeDef, SD.PROPERTY)) {
     const n = get(p, SD.NAME);
     if (typeof n === 'string') ensureSymbol(sem, symbolName(n));
   }
-  for (const r of children(modelDef, SD.RELATION)) {
+  for (const r of children(shapeDef, SD.RELATION)) {
     const n = get(r, SD.NAME);
     if (typeof n === 'string') ensureSymbol(sem, symbolName(n));
   }

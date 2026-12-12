@@ -14,7 +14,7 @@
  *   FIELD | FIELD at field level -> where.OR : [..]
  *   FIELD/(<children>)          -> where.FIELD : {some: <inner where>}   (relation)
  *   FIELD{by:$self|by:"did"}    -> where.FIELD : {author: <did>}
- *   /TASK{by:"did"}             -> where.author : <did>   (record rule: root author)
+ *   /TASK{by:"did"}             -> where.author : <did>   (instance rule: root author)
  *   /TASK{at<"T">}              -> where.createdAt : {lt:"T"}   (root only)
  *   <c:FIELD>                   -> FIELD required + capture plan
  *   *<c:FIELD>  ((<c:F>|.)*)    -> capture plan only (FIELD optional)
@@ -37,7 +37,7 @@ import {
   parsePattern, patternToAst, captureNames, type SemTable,
   scanUnsupported, splitValueTests, type PatternAst, type ProvTest,
 } from '@ad4m-spec/ceptr-binding';
-import { type ModelCatalog, type ModelEntry, type FieldMeta } from './shapes.js';
+import { type ShapeCatalog, type ShapeEntry, type FieldMeta } from './shapes.js';
 
 // ---- the ModelQuery JSON wire shape (subset — see port.ts header) ----
 
@@ -106,9 +106,9 @@ export interface TranslatedQuery {
 
 interface Ctx {
   agent: string;
-  catalog: ModelCatalog;
-  /** Models the current where-fragment resolves fields against. */
-  models: ModelEntry[];
+  catalog: ShapeCatalog;
+  /** Shapes the current where-fragment resolves fields against. */
+  shapes: ShapeEntry[];
   /** Inside a nested (relation) pattern — captures cannot live there. */
   depth: number;
 }
@@ -124,7 +124,7 @@ const invalid = (what: string, msg?: string): Res<never> =>
 // ---- field resolution ----
 
 function resolveField(ctx: Ctx, symbol: string): FieldMeta | undefined {
-  for (const m of ctx.models) {
+  for (const m of ctx.shapes) {
     const f = m.fields.get(symbol);
     if (f) return f;
   }
@@ -201,19 +201,19 @@ function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
         if (meta.kind !== 'relation') {
           return invalid('PATTERN', `field '${meta.name}' is not a relation`);
         }
-        let innerModels = ctx.models;
+        let innerShapes = ctx.shapes;
         if (meta.target !== undefined) {
           const target = ctx.catalog.get(meta.target.toUpperCase());
           if (target === undefined) {
             // the executor would resolve inner names against the linked
-            // instance's shape; without that model in the catalog the
+            // instance's shape; without that shape in the catalog the
             // adapter cannot check them — refuse rather than guess
             return invalid(`PATTERN/${meta.name}`,
-              `relation target model '${meta.target}' is not registered`);
+              `relation target shape '${meta.target}' is not registered`);
           }
-          innerModels = [target];
+          innerShapes = [target];
         }
-        const inner = childrenWhere(ast.of, { ...ctx, models: innerModels, depth: ctx.depth + 1 });
+        const inner = childrenWhere(ast.of, { ...ctx, shapes: innerShapes, depth: ctx.depth + 1 });
         if (!inner.ok) return inner;
         const ops: WhereOps = { some: inner.value };
         if (p.value.author !== undefined) ops.author = p.value.author;
@@ -330,7 +330,7 @@ function groupOut(ast: Extract<PatternAst, { kind: 'group' }>, ctx: Ctx): Res<It
       return notSupported(`PATTERN/${ast.capture}`, 'a symbol set inside a capture has no ModelQuery mapping');
     }
     if (inner.kind === 'symbol' && inner.of !== undefined) {
-      return notSupported(`PATTERN/${ast.capture}`, 'a nested record inside a capture has no ModelQuery mapping');
+      return notSupported(`PATTERN/${ast.capture}`, 'a nested instance inside a capture has no ModelQuery mapping');
     }
     const meta = resolveField(ctx, fieldSym);
     if (meta === undefined) return invalid(`PATTERN/${fieldSym}`, `no such field`);
@@ -558,7 +558,7 @@ function parseEnv(env: Tree | undefined, capNames: string[], plans: CapturePlan[
 
 export function patternToModelQuery(
   sem: SemTable,
-  catalog: ModelCatalog,
+  catalog: ShapeCatalog,
   pattern: string,
   env: Tree | undefined,
   opts: { agent: string },
@@ -580,18 +580,18 @@ export function patternToModelQuery(
     return invalid('PATTERN', (e as Error).message);
   }
 
-  // root: the record symbol(s) — one class or a `A|B` union
+  // root: the instance symbol(s) — one class or a `A|B` union
   const roots = rootSymbol(ast);
   if (roots === null || roots.length === 0) {
-    return invalid('PATTERN', 'a record pattern must start at a model symbol');
+    return invalid('PATTERN', 'an instance pattern must start at a shape symbol');
   }
-  const models: ModelEntry[] = [];
+  const shapes: ShapeEntry[] = [];
   for (const r of roots) {
     const entry = catalog.get(r.kind === 'symbol' ? r.symbols[0] : '');
     if (entry === undefined) {
-      return invalid('PATTERN', `unknown model '${r.kind === 'symbol' ? r.symbols[0] : ''}'`);
+      return invalid('PATTERN', `unknown shape '${r.kind === 'symbol' ? r.symbols[0] : ''}'`);
     }
-    models.push(entry);
+    shapes.push(entry);
   }
 
   // union: every branch must be a bare symbol — a per-class condition or
@@ -606,10 +606,10 @@ export function patternToModelQuery(
   }
 
   const captures: CapturePlan[] = [];
-  const ctx: Ctx = { agent: opts.agent, catalog, models, depth: 0 };
+  const ctx: Ctx = { agent: opts.agent, catalog, shapes, depth: 0 };
   const where: WhereClause = {};
 
-  // root provenance (record rule): by: -> where.author / author capture,
+  // root provenance (instance rule): by: -> where.author / author capture,
   // at<"T"> -> where.createdAt comparison (root only)
   for (const r of roots) {
     const sym = r as Extract<PatternAst, { kind: 'symbol' }>;
@@ -628,11 +628,11 @@ export function patternToModelQuery(
   }
 
   // root children → where + capture plan (union roots are bare, so at most
-  // one branch carries children — resolve its fields on its own model)
+  // one branch carries children — resolve its fields on its own shape)
   for (let i = 0; i < roots.length; i++) {
     const sym = roots[i] as Extract<PatternAst, { kind: 'symbol' }>;
     if (sym.of !== undefined) {
-      const w = itemsWhere(sym.of, { ...ctx, models: [models[i]] }, captures);
+      const w = itemsWhere(sym.of, { ...ctx, shapes: [shapes[i]] }, captures);
       if (!w.ok) return w;
       mergeWhere(where, w.value);
     }
@@ -661,7 +661,7 @@ export function patternToModelQuery(
   if (linkProps.length > 0) query.links = linkProps;
 
   return ok({
-    classNames: models.map(m => m.name),
+    classNames: shapes.map(m => m.name),
     query,
     captures,
   });
