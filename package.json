@@ -1,0 +1,20 @@
+{
+  "name": "ad4m-spec",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Draft spec + reference implementation: holon access — scope access as agent-centric semantic trees",
+  "type": "module",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@ad4m-spec/memory-scope",
+  "version": "0.1.0",
+  "description": "Reference in-memory Scope implementation for the holon-access spec",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ad4m-spec/core": "*",
+    "@ad4m-spec/ceptr-binding": "*"
+  },
+  "devDependencies": {
+    "@ad4m-spec/conformance": "*"
+  }
+}

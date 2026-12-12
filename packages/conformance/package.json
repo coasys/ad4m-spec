@@ -1,0 +1,13 @@
+{
+  "name": "@ad4m-spec/conformance",
+  "version": "0.1.0",
+  "description": "Vector-driven conformance suite for Scope implementations (vitest). Drives a scope only through send/on.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ad4m-spec/core": "*"
+  }
+}

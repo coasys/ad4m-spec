@@ -1,0 +1,14 @@
+{
+  "name": "@ad4m-spec/ceptr-binding",
+  "version": "0.1.0",
+  "description": "Bridge between @ad4m-spec/core Trees and ceptr-js SemNodes (SemTable, semtrex matching). The ONLY package that may import ceptr-js.",
+  "type": "module",
+  "license": "GPL-3.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ad4m-spec/core": "*",
+    "ceptr-js": "file:../../../ceptr-js"
+  }
+}
