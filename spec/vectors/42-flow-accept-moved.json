@@ -415,7 +415,14 @@
                           "author": "did:test:carol"
                         }
                       },
-                      "..."
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "start"
+                      },
+                      {
+                        "symbol": "ID",
+                        "value": "$prop"
+                      }
                     ]
                   }
                 ]

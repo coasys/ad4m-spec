@@ -1,0 +1,292 @@
+{
+  "name": "or-groups-conjunction",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "owner"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "a"
+              },
+              {
+                "symbol": "STATUS",
+                "value": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t1"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "b"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t2"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "PRIORITY",
+                "value": 2
+              },
+              {
+                "symbol": "OWNER",
+                "value": "did:x:bob"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t3"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "STATUS",
+                "value": "y"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t4"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK((TITLE|PRIORITY),(STATUS|OWNER))"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t1"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              }
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t3"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(<a:(TITLE|PRIORITY)>,<b:(STATUS|OWNER)>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t1"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              "..."
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t3"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              "..."
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

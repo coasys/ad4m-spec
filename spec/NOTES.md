@@ -275,6 +275,32 @@ not need a count).
   `EXECUTED_ACTIONS` marks a scope that actually runs ACTIONS —
   claimed by memory-scope only.
 
+### Open: fold semantics vs fired edges
+
+Memory-scope **re-derives** run state on every read (the fold above);
+AD4M instead **records fired edges** — `flowFired` marks a transition
+as having happened and the state list is derived from fired history
+(execution/engine, `flow_evaluator`), not re-derived from scratch.
+Two observable divergences, both by design of the current reference:
+
+1. **A guard that stops holding moves the state back.** REQUIRES is
+   re-evaluated at derive time — edit the instance so it no longer
+   matches the current state's guard and the next read folds the run
+   to an earlier state. AD4M's fired edge stays fired.
+2. **A late accept on a stale proposal moves the state and runs a
+   second transition's actions.** A proposal records its FROM_STATE;
+   after the run moved past that edge, a new vote can still complete
+   its consensus — the fold then fires the edge *again* (and, on
+   memory-scope, runs the transition's ACTIONS once more, keyed to a
+   different firing than before). AD4M would have recorded the edge
+   already and would not fire it twice.
+
+Both are reproducible with the existing vectors' grammar (propose →
+partial accepts → move the run → mutate the instance or accept the
+stale proposal → ASK /RUN), but the spec owner must decide which
+semantics the spec text wants — pinning either as a required vector
+before that decision would over-specify. Noted here instead.
+
 ### SIGNAL + RESOLVE (memory-scope)
 
 - **Subscribing to a tag is `on('signal:<tag>', listener)`** — the

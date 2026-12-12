@@ -367,6 +367,9 @@
                       {
                         "symbol": "TYPE",
                         "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
                       }
                     ]
                   }
