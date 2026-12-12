@@ -28,7 +28,7 @@
 import {
   type Tree, type TreeValue, type Scope, t, child, get,
   S, SD, refusal, receipt, matchNode, answerHash, symbolName,
-  readFlowDef, flowStateOf,
+  readFlowDef, flowStateOf, initialFlowState,
 } from '@ad4m-spec/core';
 import {
   type SemTable, createBindingTable, ensureSymbol, installShapeSymbols,
@@ -38,6 +38,7 @@ import {
   type Ad4mPerspectivePort, type Ad4mNeighbourhoodPort,
   type Ad4mExpressionPort, type QueryUpdate, type QueryLagged,
   type FlowOutputRef, type SHACLFlowLike, type Ad4mShapeAction,
+  type FlowStateEntry,
 } from './port.js';
 import { ShapeCatalog, shapeJsonToShapeDef, localName, decodeLiteral } from './shapes.js';
 import type { ShapeJson } from './port.js';
@@ -93,6 +94,24 @@ interface LiveAsk {
   reanswer?: () => Promise<Tree[]>;
   /** contentHash of the last answer sent for this ask. */
   lastHash: string;
+  /** Hydrated rows by id — the mirror `{ids, upsert}` diffs apply to
+   *  (LiveQuery.applyUpdate keeps the same one). */
+  mirror: Map<string, unknown>;
+  /** Update handling serialised per ask — a stale answer must never
+   *  land after a newer one. */
+  busy: Promise<void>;
+  /** The revision the wire carried last; a gap forces a resync. */
+  revision: number;
+}
+
+/** `result.instances` → id-keyed mirror (LiveQuery keeps the same). */
+function mirrorOf(result: unknown): Map<string, unknown> {
+  const rows = (result as { instances?: Array<{ id?: string }> })?.instances ?? [];
+  const m = new Map<string, unknown>();
+  for (const r of rows) {
+    if (typeof r?.id === 'string') m.set(r.id, r);
+  }
+  return m;
 }
 
 export function createAd4mScope(opts: Ad4mScopeOptions): Scope {
@@ -116,7 +135,14 @@ class Ad4mScope implements Scope {
   private shapeJsons = new Map<string, ShapeJson>(); // symbol -> registered shape
   private shapesLoaded = false;
   private live = new Map<string, LiveAsk>();
+  private liveBySub = new Map<string, LiveAsk>();
+  /** Updates for a subscriptionId whose subscribe has not resolved yet
+   *  — buffered, then drained in wire order at register time. */
+  private updateBacklog = new Map<string, QueryUpdate[]>();
   private listeners = new Map<string, Set<(answer: Tree) => void>>();
+  /** Pushes for a handle with no listener yet (HANDLE went out; `on`
+   *  not attached — drained on first attach). */
+  private pendingPushes = new Map<string, Tree[]>();
   private signalListeners = new Map<string, Set<(answer: Tree) => void>>();
   private signalHandler?: (payload: { author: string; timestamp: string; data: { links: Array<{ source: string; predicate: string | null; target: string }> } }) => void;
   private handleCounter = 0;
@@ -168,6 +194,9 @@ class Ad4mScope implements Scope {
       this.listeners.set(handle, set);
     }
     set.add(listener);
+    const pending = this.pendingPushes.get(handle) ?? [];
+    this.pendingPushes.delete(handle);
+    for (const p of pending) listener(p);
     return () => set!.delete(listener);
   }
 
@@ -215,6 +244,44 @@ class Ad4mScope implements Scope {
         for (const s of [entry.symbol, ...entry.fields.keys()]) ensureSymbol(this.sem, s);
       }
     }
+  }
+
+  /** Required-triple count of a registered class — the executor's
+   *  "most specific" measure (subject_classes_of.rs: flags with a fixed
+   *  value + required non-getter properties). `undefined` when the
+   *  shape JSON is not registered locally and the count cannot be
+   *  reproduced. */
+  private classSpecificity(name: string): number | undefined {
+    const json = this.shapeJsons.get(symbolName(name));
+    if (json === undefined) return undefined;
+    let n = 0;
+    for (const p of json.properties) {
+      if (p.has_value !== undefined && (p.min_count ?? 0) >= 1) n++;
+      else if ((p.min_count ?? 0) >= 1 && p.getter === undefined) n++;
+    }
+    return n;
+  }
+
+  /** `subjectClassesOf` is structural and not exclusive — the executor
+   *  ranks by required-triple count and breaks ties by name; `classes[0]`
+   *  is the class it would pick. The pick is ambiguous when the
+   *  runner-up matches that count — alphabetical order is not a
+   *  semantic preference — or when a top class's specificity cannot be
+   *  reproduced locally. Refuse `invalid` rather than guess. */
+  private pickClass(
+    uri: string, classes: string[], what: string,
+  ): { name?: string; refusal?: Tree } {
+    const names = classes.map(localName);
+    if (names.length <= 1) return { name: names[0] };
+    const s0 = this.classSpecificity(names[0]);
+    const s1 = this.classSpecificity(names[1]);
+    if (s0 === undefined || s1 === undefined || s0 === s1) {
+      return {
+        refusal: refusal('invalid', what,
+          `instance ${uri} conforms to several classes (${names.join(', ')}) and the most specific one is not decided`),
+      };
+    }
+    return { name: names[0] };
   }
 
   // ---- ASK ----
@@ -271,7 +338,10 @@ class Ad4mScope implements Scope {
       return t(S.MATCHES, undefined, ...this.answerKids(result, captures, classNames));
     }
 
-    // LIVE: `perspective.subscribe` answers with the first result itself
+    // LIVE: `perspective.subscribe` answers with the first result itself.
+    // The listener goes up BEFORE the subscribe call — an update landing
+    // while subscribe is in flight goes to the backlog, never lost.
+    this.listenUpdates();
     let sub;
     try {
       sub = await this.perspective.client.subscribe(
@@ -281,11 +351,12 @@ class Ad4mScope implements Scope {
     } catch (e) {
       return this.portError('ASK', e);
     }
-    this.listenUpdates();
     const kids = this.answerKids(sub.result, captures, classNames);
     const handle = `live-${++this.handleCounter}`;
-    this.live.set(handle, {
+    this.registerLive({
       handle, subscriptionId: sub.subscriptionId, classNames, queryJson, captures,
+      mirror: mirrorOf(sub.result),
+      busy: Promise.resolve(), revision: sub.revision ?? 0,
       lastHash: contentHash(kids),
     });
     return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...kids);
@@ -303,6 +374,7 @@ class Ad4mScope implements Scope {
     if (!first.ok) return first.refusal;
     if (!live) return t(S.MATCHES, undefined, ...first.value);
 
+    this.listenUpdates();
     let sub;
     try {
       sub = await this.perspective.client.subscribe(
@@ -312,12 +384,13 @@ class Ad4mScope implements Scope {
     } catch (e) {
       return this.portError('ASK', e);
     }
-    this.listenUpdates();
     const handle = `live-${++this.handleCounter}`;
-    this.live.set(handle, {
+    this.registerLive({
       handle, subscriptionId: sub.subscriptionId,
       classNames: [FLOW_INSTANCE_CLASS, FLOW_PROPOSAL_CLASS], queryJson: '{}',
-      captures: [], reanswer, lastHash: contentHash(first.value),
+      captures: [], reanswer, mirror: mirrorOf(sub.result),
+      busy: Promise.resolve(), revision: sub.revision ?? 0,
+      lastHash: contentHash(first.value),
     });
     return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...first.value);
   }
@@ -326,19 +399,19 @@ class Ad4mScope implements Scope {
   private async runMatches(pattern: string, env: Tree | undefined): Promise<
     { ok: true; value: Tree[] } | { ok: false; refusal: Tree }
   > {
-    let candidates: Candidate[];
-    try {
-      candidates = await this.runCandidates();
-    } catch (e) {
-      return { ok: false, refusal: this.portError('ASK', e) };
-    }
-    return askCandidates(this.sem, pattern, env, candidates, { self: this.agent });
+    const rc = await this.runCandidates();
+    if (!rc.ok) return { ok: false, refusal: rc.refusal };
+    return askCandidates(this.sem, pattern, env, rc.candidates, { self: this.agent });
   }
 
   /** The derived RUN tree of every `FlowInstance` row: the state from
    *  `flowStates` (the executor's fold), proposals hydrated with their
-   *  `acceptedBy` link rows. */
-  private async runCandidates(): Promise<Candidate[]> {
+   *  `acceptedBy` link rows. A state that cannot be read — `flowStates`
+   *  fails, or the entry is missing and the flow's initial state is
+   *  unreadable — is a REFUSAL `unavailable`, never `''`. */
+  private async runCandidates(): Promise<
+    { ok: true; candidates: Candidate[] } | { ok: false; refusal: Tree }
+  > {
     let runs, proposals;
     try {
       runs = await this.perspective.modelQuery(
@@ -346,7 +419,7 @@ class Ad4mScope implements Scope {
         JSON.stringify({ links: ['flowUri', 'subject'] }),
       );
     } catch {
-      return []; // a perspective without the flow classes hosts no runs
+      return { ok: true, candidates: [] }; // no flow classes → no runs
     }
     try {
       proposals = await this.perspective.modelQuery(
@@ -372,12 +445,17 @@ class Ad4mScope implements Scope {
       } catch { /* a flow that reads back broken still leaves its runs */ }
     }
     const ids = runs.instances.map((r: { id: string }) => r.id);
-    const states = new Map<string, string>();
+    const states = new Map<string, FlowStateEntry>();
     try {
       for (const e of await this.perspective.flowStates(ids)) {
-        states.set(e.instance, e.currentState ?? '');
+        states.set(e.instance, e);
       }
-    } catch { /* without a derive the answer simply lacks states */ }
+    } catch (e) {
+      return {
+        ok: false,
+        refusal: refusal('unavailable', 'ASK', `run states cannot be read: ${errorMessage(e)}`),
+      };
+    }
 
     const byRun = new Map<string, ProposalRow[]>();
     for (const p of proposals.instances as ProposalRow[]) {
@@ -394,8 +472,22 @@ class Ad4mScope implements Scope {
     }>;
     const out: Candidate[] = [];
     for (const [i, row] of rows.entries()) {
-      const state = states.get(row.id) ?? '';
-      const open = await this.openTransitions(uriToDef.get(row.flowUri), state);
+      const def = uriToDef.get(row.flowUri);
+      // FlowStateEntry.currentState (PerspectiveProxy.ts L452): null =
+      // "stands at the first state" — the flow's initial state — and a
+      // missing entry = the engine has not derived this run, the same
+      // reading. A run whose flow cannot be read back at all has no
+      // decidable state — refuse rather than match on ''.
+      const state = states.get(row.id)?.currentState
+        ?? (def !== undefined ? initialFlowState(def) : undefined);
+      if (state === undefined) {
+        return {
+          ok: false,
+          refusal: refusal('unavailable', 'ASK',
+            `run ${row.id}: no derived state and its flow cannot be read`),
+        };
+      }
+      const open = await this.openTransitions(def, state);
       out.push({
         address: row.id,
         seq: i,
@@ -408,7 +500,7 @@ class Ad4mScope implements Scope {
         ),
       });
     }
-    return out;
+    return { ok: true, candidates: out };
   }
 
   /** The OPEN_TRANSITION children of a run's derived tree — one per
@@ -476,45 +568,101 @@ class Ad4mScope implements Scope {
   }
 
   // ---- live updates ----
+  //
+  // Mirrored after LiveQuery (core/src/perspectives/LiveQuery.ts): the
+  // listener is installed before `subscribe` so an update mid-flight is
+  // buffered, never lost; updates apply strictly in order — per ask, one
+  // serialised chain, never whichever async answer finished last; and
+  // the answer comes from the update's own payload — `{result}`
+  // replaces the mirror, `{ids, upsert}` merges into it, anything else
+  // resyncs.
 
   private listenUpdates(): void {
     if (this.unlistenUpdates !== undefined) return;
     this.unlistenUpdates = this.perspective.client.onQueryUpdate(
-      (update: QueryUpdate | QueryLagged) => { void this.onUpdate(update); },
+      (update: QueryUpdate | QueryLagged) => { this.onUpdate(update); },
     );
   }
 
-  private async onUpdate(update: QueryUpdate | QueryLagged): Promise<void> {
+  private registerLive(live: LiveAsk): void {
+    this.live.set(live.handle, live);
+    this.liveBySub.set(live.subscriptionId, live);
+    const backlog = this.updateBacklog.get(live.subscriptionId) ?? [];
+    this.updateBacklog.delete(live.subscriptionId);
+    for (const up of backlog) this.enqueue(live, () => this.applyUpdate(live, up));
+  }
+
+  /** Per-ask update queue: pushes are ordered by the wire. */
+  private enqueue(live: LiveAsk, work: () => Promise<void>): void {
+    live.busy = live.busy.then(work)
+      .catch(() => { /* a refused resync/re-answer pushes nothing */ });
+  }
+
+  private onUpdate(update: QueryUpdate | QueryLagged): void {
     if ('lagged' in update && update.lagged === true) {
       // the socket dropped updates: resync every live ask
       for (const live of this.live.values()) {
-        try {
-          const r = await this.perspective.client.resyncSubscription(
-            this.perspective.uuid, live.subscriptionId);
-          if (live.reanswer !== undefined) this.pushKids(live, await live.reanswer());
-          else this.maybePush(live, r.result);
-        } catch { /* a dead subscription is cleaned up at CANCEL */ }
+        this.enqueue(live, () => this.resync(live));
       }
       return;
     }
     const up = update as QueryUpdate;
-    const live = [...this.live.values()].find(l => l.subscriptionId === up.subscriptionId);
-    if (live === undefined) return;
+    const live = this.liveBySub.get(up.subscriptionId);
+    if (live === undefined) {
+      const q = this.updateBacklog.get(up.subscriptionId) ?? [];
+      q.push(up);
+      this.updateBacklog.set(up.subscriptionId, q);
+      return;
+    }
+    this.enqueue(live, () => this.applyUpdate(live, up));
+  }
+
+  private async applyUpdate(live: LiveAsk, up: QueryUpdate): Promise<void> {
+    // a revision must advance by one — a gap means a missed update
+    if (up.revision !== undefined && up.revision !== live.revision + 1) {
+      await this.resync(live);
+      return;
+    }
+    if (up.revision !== undefined) live.revision = up.revision;
     if (live.reanswer !== undefined) {
-      try { this.pushKids(live, await live.reanswer()); } catch { /* refused */ }
+      this.pushKids(live, await live.reanswer());
       return;
     }
     if (up.result !== undefined) {
+      live.mirror = mirrorOf(up.result);
       this.maybePush(live, up.result);
       return;
     }
-    // a diff ({ids,upsert,totalCount}): re-running the query is the simple
-    // correct answer — `applyUpdate`/`resyncSubscription` are the
-    // alternatives a real integration may prefer (GAPS.md)
-    try {
-      const result = await this.perspective.modelQuery(live.classNames, live.queryJson);
-      this.maybePush(live, result);
-    } catch { /* a refused query pushes nothing */ }
+    if (up.ids !== undefined) {
+      for (const row of (up.upsert ?? []) as Array<{ id?: string }>) {
+        if (typeof row?.id === 'string') live.mirror.set(row.id, row);
+      }
+      // an id the mirror cannot answer is a missed update — resync
+      // (LiveQuery.applyUpdate throws on it and the caller resyncs)
+      if (!up.ids.every(id => live.mirror.has(id))) {
+        await this.resync(live);
+        return;
+      }
+      this.maybePush(live, {
+        instances: up.ids.map(id => live.mirror.get(id)),
+        ...(up.totalCount !== undefined ? { totalCount: up.totalCount } : {}),
+      });
+      return;
+    }
+    // {added, removed} multiset — the non-model diff form; resync
+    await this.resync(live);
+  }
+
+  private async resync(live: LiveAsk): Promise<void> {
+    const r = await this.perspective.client.resyncSubscription(
+      this.perspective.uuid, live.subscriptionId);
+    if (r.revision !== undefined) live.revision = r.revision;
+    if (live.reanswer !== undefined) {
+      this.pushKids(live, await live.reanswer());
+    } else {
+      live.mirror = mirrorOf(r.result);
+      this.maybePush(live, r.result);
+    }
   }
 
   private maybePush(live: LiveAsk, result: unknown): void {
@@ -526,7 +674,17 @@ class Ad4mScope implements Scope {
     if (h === live.lastHash) return;
     live.lastHash = h;
     const pushed = t(S.MATCHES, undefined, t(S.HANDLE, live.handle), ...kids);
-    for (const l of this.listeners.get(live.handle) ?? []) l(pushed);
+    const ls = this.listeners.get(live.handle);
+    if (ls === undefined || ls.size === 0) {
+      // the handle was handed back but nobody listens yet — a push now
+      // would be lost (the update may land while send is still
+      // resolving); queue it for the first listener
+      const q = this.pendingPushes.get(live.handle) ?? [];
+      q.push(pushed);
+      this.pendingPushes.set(live.handle, q);
+      return;
+    }
+    for (const l of ls) l(pushed);
   }
 
   /** Re-run a live ask's query (EXPECT with HANDLE uses the same path as
@@ -534,6 +692,7 @@ class Ad4mScope implements Scope {
   private async runLive(live: LiveAsk): Promise<Tree[]> {
     if (live.reanswer !== undefined) return live.reanswer();
     const result = await this.perspective.modelQuery(live.classNames, live.queryJson);
+    live.mirror = mirrorOf(result);
     return this.answerKids(result, live.captures, live.classNames);
   }
 
@@ -564,8 +723,16 @@ class Ad4mScope implements Scope {
     }
 
     const resolveClass = async (uri: string) => {
-      const classes = (await this.perspective.subjectClassesOf([uri]))[uri];
-      return classes !== undefined && classes.length > 0 ? localName(classes[0]) : undefined;
+      let classes: string[] = [];
+      try {
+        classes = (await this.perspective.subjectClassesOf([uri]))[uri] ?? [];
+      } catch (e) {
+        return { ok: false as const, refusal: this.portError('EMIT/INSTANCE', e) };
+      }
+      if (classes.length === 0) return { ok: true as const, value: undefined };
+      const pick = this.pickClass(uri, classes, 'EMIT/INSTANCE');
+      if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
+      return { ok: true as const, value: pick.name };
     };
     const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace);
     if (!plan.ok) return plan.refusal;
@@ -709,7 +876,28 @@ class Ad4mScope implements Scope {
         refusal: refusal('not-supported', what, 'a multi-class pattern has no ModelQuery form'),
       };
     }
-    const where = conditionsToModelQuery(tq.value.query.where ?? {});
+    // role: exactly one captured field names the DID carrier — the
+    // executor reads `didProperty` off the hydrated row; the capture's
+    // own presence condition is not a where constraint (and has no
+    // PropertyCondition form). Drop exactly the bare-presence ops the
+    // capture emitted; a real test on the field (`<d:DID="x">`) stays.
+    const roleWhere: WhereClause = { ...(tq.value.query.where ?? {}) };
+    if (kind === 'role') {
+      const caps = tq.value.captures.filter(c => c.kind === 'fields' && c.props.length === 1);
+      if (caps.length === 1) {
+        const cond = roleWhere[caps[0].props[0]];
+        if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
+          const keys = Object.keys(cond);
+          if (keys.length === 1
+            && ((cond as { contains?: string }).contains === ''
+              || ((cond as { some?: object }).some !== undefined
+                && Object.keys((cond as { some: object }).some).length === 0))) {
+            delete roleWhere[caps[0].props[0]];
+          }
+        }
+      }
+    }
+    const where = conditionsToModelQuery(roleWhere);
     if (where === null) {
       return {
         ok: false,
@@ -721,7 +909,6 @@ class Ad4mScope implements Scope {
       mq.where = { ...where, id: '$flow.base' };
       return { ok: true, value: mq };
     }
-    // role: exactly one captured field names the DID carrier
     const caps = tq.value.captures.filter(c => c.kind === 'fields' && c.props.length === 1);
     if (caps.length !== 1 || tq.value.captures.length !== 1) {
       return {
@@ -748,16 +935,23 @@ class Ad4mScope implements Scope {
     if (flow === null) {
       return { refusal: refusal('not-found', 'CREATE/RUN/FLOW', `unknown flow '${flowName}'`) };
     }
-    const classes = (await this.perspective.subjectClassesOf([instance]))[instance];
-    if (classes === undefined || classes.length === 0) {
+    let classes: string[] = [];
+    try {
+      classes = (await this.perspective.subjectClassesOf([instance]))[instance] ?? [];
+    } catch (e) {
+      return { refusal: this.portError('CREATE/RUN/INSTANCE', e) };
+    }
+    if (classes.length === 0) {
       return { refusal: refusal('not-found', 'CREATE/RUN/INSTANCE', `no instance ${instance}`) };
     }
+    const pick = this.pickClass(instance, classes, 'CREATE/RUN/INSTANCE');
+    if (pick.refusal !== undefined) return { refusal: pick.refusal };
     const inputTypes = flowInputTypes(flow);
     if (inputTypes.length > 0 && !inputTypes.includes('any')
-        && !inputTypes.includes(localName(classes[0]))) {
+        && !inputTypes.includes(pick.name!)) {
       return {
         refusal: refusal('invalid', 'CREATE/RUN',
-          `instance of '${localName(classes[0])}' is not an input type of '${flowName}'`),
+          `instance of '${pick.name}' is not an input type of '${flowName}'`),
       };
     }
     let existing;
@@ -811,13 +1005,15 @@ class Ad4mScope implements Scope {
   private async flowPropose(
     op: Extract<FlowOp, { kind: 'propose' }>,
   ): Promise<{ id?: string; refusal?: Tree }> {
-    let classes;
+    let classes: string[] = [];
     try {
-      classes = (await this.perspective.subjectClassesOf([op.run]))[op.run];
+      classes = (await this.perspective.subjectClassesOf([op.run]))[op.run] ?? [];
     } catch (e) {
       return { refusal: this.portError('EMIT/PROPOSE', e) };
     }
-    if (classes === undefined || localName(classes[0]) !== FLOW_INSTANCE_CLASS) {
+    const runPick = classes.length > 0 ? this.pickClass(op.run, classes, 'EMIT/PROPOSE/RUN') : {};
+    if (runPick.refusal !== undefined) return { refusal: runPick.refusal };
+    if (runPick.name !== FLOW_INSTANCE_CLASS) {
       return { refusal: refusal('not-found', 'EMIT/PROPOSE', `no-instance: no run ${op.run}`) };
     }
     // declared-state pre-check: the executor answers `not-reachable`
@@ -843,13 +1039,20 @@ class Ad4mScope implements Scope {
               'OUTPUTS takes INSTANCE children (each resolves to {className, id})'),
           };
         }
-        const cls = (await this.perspective.subjectClassesOf([c.value]))[c.value];
-        if (cls === undefined || cls.length === 0) {
+        let cls: string[] = [];
+        try {
+          cls = (await this.perspective.subjectClassesOf([c.value]))[c.value] ?? [];
+        } catch (e) {
+          return { refusal: this.portError('EMIT/PROPOSE/OUTPUTS', e) };
+        }
+        if (cls.length === 0) {
           return {
             refusal: refusal('not-found', 'EMIT/PROPOSE/OUTPUTS', `no instance ${c.value}`),
           };
         }
-        outputs.push({ className: localName(cls[0]), id: c.value });
+        const outPick = this.pickClass(c.value, cls, 'EMIT/PROPOSE/OUTPUTS');
+        if (outPick.refusal !== undefined) return { refusal: outPick.refusal };
+        outputs.push({ className: outPick.name!, id: c.value });
       }
     }
     try {
@@ -937,6 +1140,8 @@ class Ad4mScope implements Scope {
       return refusal('invalid', 'CANCEL/HANDLE', `no live ask '${handle.value}'`);
     }
     this.live.delete(handle.value);
+    this.liveBySub.delete(live.subscriptionId);
+    this.pendingPushes.delete(handle.value);
     try {
       await this.perspective.client.disposeQuerySubscription(
         this.perspective.uuid, live.subscriptionId);
@@ -1171,8 +1376,13 @@ function errorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
 }
 
 /** Adapter where-ops → the `PropertyCondition` subset a flow
- *  `ModelQuery` declares (`equals`/`in`/`exists`/`matches` + scalar
- *  shorthand). Returns null when a condition has no form. */
+ *  `ModelQuery` declares — SHACLFlow.ts L32-39 lists
+ *  shorthand/`equals`/`in`/`exists`/`matches`, but the executor bails
+ *  on `exists`/`matches` at `where_condition` (flow_evaluator.rs L596):
+ *  a guard carrying them errors, it does not mis-answer. The adapter
+ *  therefore refuses what it cannot say — `{some:{}}` presence,
+ *  `{contains:""}` scalar presence and every other ops form return
+ *  null → `not-supported`. */
 function conditionsToModelQuery(where: WhereClause): Record<string, unknown> | null {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(where)) {
@@ -1191,10 +1401,6 @@ function conditionsToModelQuery(where: WhereClause): Record<string, unknown> | n
       const keys = Object.keys(ops);
       if (keys.length === 1 && 'eq' in ops) { out[k] = { equals: ops.eq }; continue; }
       if (keys.length === 1 && 'in' in ops) { out[k] = { in: ops.in }; continue; }
-      if (keys.length === 1 && 'some' in ops
-          && Object.keys(ops.some as object).length === 0) {
-        out[k] = { exists: true }; continue;
-      }
       return null;
     }
     out[k] = Array.isArray(v) ? { in: v } : v;
