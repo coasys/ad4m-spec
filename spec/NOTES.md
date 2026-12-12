@@ -249,6 +249,31 @@ not need a count).
   vector format gained a `by` field on send steps for this
   (`requires: ["MULTI_AGENT"]`, the capability `MULTI_AGENT` is
   advertised alongside `FLOW`).
+- **Transition ACTIONS run on fire** (memory-scope): after each
+  committed EMIT the fold is re-run; a transition that fired carries
+  out its `ACTION( <op> )` writes as statements authored by **the
+  proposer** of the firing proposal (the draft leaves the author open
+  — Section 9; this is the chosen default). Once-per-proposal: the
+  writes are keyed on the firing proposal's id, so a vote retracted
+  and re-cast does not double them (`firedActions`). `INSTANCE "this"`
+  in an UPDATE/DELETE action resolves to the run's instance; an
+  installed action is `UPDATE`/`DELETE` on `"this"` or a `CREATE` —
+  anything else refuses `invalid FLOW/TRANSITION/ACTION*` at install.
+  A write that itself refuses does not land (the move already
+  counted — state is derived, not the writes).
+- **`OPEN_TRANSITION` on the derived RUN tree**: one child per
+  transition whose FROM_STATE is the current state —
+  `OPEN_TRANSITION( ACTION_NAME, TO_STATE, MAY_PROPOSE, ?MAY_ACCEPT )`.
+  `MAY_PROPOSE` is unconditional (proposing is a statement; the fold
+  decides). `MAY_ACCEPT` is per-asking-agent: present when the asker
+  satisfies the target state's FROM_ROLE (no rule or no role → open
+  to all). The draft marks the symbol and form open (Section 8,
+  "`OPEN_TRANSITION` is invented to show the form") — this is the
+  chosen spelling; the answer is viewer-dependent by design, which
+  also makes an EXPECT hash on a `/RUN` answer viewer-dependent.
+  Capability marker `OPEN_TRANSITIONS` (both scopes claim it);
+  `EXECUTED_ACTIONS` marks a scope that actually runs ACTIONS —
+  claimed by memory-scope only.
 
 ### SIGNAL + RESOLVE (memory-scope)
 

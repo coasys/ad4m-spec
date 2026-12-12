@@ -1,0 +1,394 @@
+{
+  "name": "flow-actions-invalid",
+  "agent": "did:test:alice",
+  "requires": [
+    "FLOW"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "tag"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "did"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Bad1"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "go"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "ACTIONS",
+                        "children": [
+                          {
+                            "symbol": "UPDATE",
+                            "children": [
+                              {
+                                "symbol": "INSTANCE",
+                                "value": "this"
+                              },
+                              {
+                                "symbol": "SET",
+                                "children": [
+                                  {
+                                    "symbol": "STATUS",
+                                    "value": "x"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "FLOW/TRANSITION/ACTIONS"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Bad2"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "go"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "ACTION",
+                        "children": [
+                          {
+                            "symbol": "PROPOSE",
+                            "children": [
+                              {
+                                "symbol": "RUN",
+                                "value": "x"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "FLOW/TRANSITION/ACTION"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Bad3"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "go"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "a"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "ACTION",
+                        "children": [
+                          {
+                            "symbol": "UPDATE",
+                            "children": [
+                              {
+                                "symbol": "INSTANCE",
+                                "value": "mem://other"
+                              },
+                              {
+                                "symbol": "SET",
+                                "children": [
+                                  {
+                                    "symbol": "STATUS",
+                                    "value": "x"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "FLOW/TRANSITION/ACTION/UPDATE"
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

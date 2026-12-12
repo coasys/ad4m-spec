@@ -34,8 +34,8 @@
  *     from a ModelQuery (GAPS.md).
  */
 
-import { type Tree, t, S, SD, type FlowDef } from '@ad4m-spec/core';
-import type { Ad4mLink, SHACLFlowLike } from './port.js';
+import { type Tree, t, S, SD, get, type FlowDef, actionOpOf } from '@ad4m-spec/core';
+import type { Ad4mLink, Ad4mShapeAction, SHACLFlowLike } from './port.js';
 import { decodeLiteral, localName } from './shapes.js';
 
 /** `encodeRFC3986URIComponent` — `encodeURIComponent` plus `!'()*`. */
@@ -85,10 +85,73 @@ export interface FlowGuardMap {
   roles?: Map<string, ModelQueryJson>;
 }
 
+/** The `AD4MAction` a spec transition ACTION maps to. Spec
+ *  `ACTION( UPDATE ( INSTANCE "this", SET|ADD|REMOVE … ) )` becomes
+ *  `setSingleTarget`/`addLink`/`removeLink` entries against `this`
+ *  (the SHACLFlow substitution token for the run's instance). CREATE,
+ *  DELETE and foreign-instance ops have no `AD4MAction` form — the
+ *  installer refuses them. */
+export interface ActionMapError {
+  what: string;
+  message: string;
+}
+
+const ACTION_OF_FIELD_OP: Record<string, string> = {
+  [S.SET]: 'setSingleTarget', [S.ADD]: 'addLink', [S.REMOVE]: 'removeLink',
+};
+
+export function transitionActionsToAd4m(
+  actions: Tree[],
+  namespace: string,
+  fieldName: (symbol: string) => string | undefined,
+): { ok: true; actions: Ad4mShapeAction[] } | { ok: false; error: ActionMapError } {
+  const err = (what: string, message: string) => ({ ok: false as const, error: { what, message } });
+  const out: Ad4mShapeAction[] = [];
+  for (const a of actions) {
+    if (a.symbol !== SD.ACTION) {
+      return err('FLOW/TRANSITION/ACTIONS', 'an ACTIONS child must be an ACTION tree');
+    }
+    const op = actionOpOf(a);
+    if (op === undefined) {
+      return err('FLOW/TRANSITION/ACTION', 'an ACTION wraps exactly one op');
+    }
+    const what = `FLOW/TRANSITION/ACTION/${op.symbol}`;
+    if (op.symbol !== S.UPDATE) {
+      return err('FLOW/TRANSITION/ACTION', `a ${op.symbol} action has no AD4M action form`);
+    }
+    if (get(op, S.INSTANCE) !== 'this') {
+      return err(what, 'an UPDATE action acts on the run\'s instance: INSTANCE "this"');
+    }
+    for (const k of op.children ?? []) {
+      const action = ACTION_OF_FIELD_OP[k.symbol];
+      if (action === undefined) {
+        if (k.symbol === S.INSTANCE) continue;
+        return err(what, `an UPDATE action holds SET, ADD and REMOVE children, not ${k.symbol}`);
+      }
+      for (const f of k.children ?? []) {
+        if (typeof f.value !== 'string' && typeof f.value !== 'number'
+            && typeof f.value !== 'boolean') {
+          return err(what, `${k.symbol} ${f.symbol} in an action needs a value`);
+        }
+        const name = fieldName(f.symbol);
+        if (name === undefined) {
+          return err(what, `no installed shape field maps to ${f.symbol}`);
+        }
+        out.push({
+          action, source: 'this',
+          predicate: `${namespace}${name}`, target: literalUrl(f.value),
+        });
+      }
+    }
+  }
+  return { ok: true, actions: out };
+}
+
 /** `SHACLFlowLike` for `addFlow(name, flow)`: the `toLinks()` a
  *  `SHACLFlow` built from `def` would return, written by hand. */
 export function flowDefToFlow(
   def: FlowDef, namespace: string, guards: FlowGuardMap = {},
+  actionSets?: (Ad4mShapeAction[] | undefined)[],
 ): SHACLFlowLike {
   const flowUri = flowUriOf(def.name, namespace);
   const links: Ad4mLink[] = [
@@ -116,7 +179,7 @@ export function flowDefToFlow(
       links.push({ source: uri, predicate: 'ad4m://consensusRule', target: jsonLiteral(rule) });
     }
   }
-  for (const tr of def.transitions) {
+  for (const [i, tr] of def.transitions.entries()) {
     const uri = transitionUriOf(def.name, namespace, tr.fromState, tr.toState, tr.actionName);
     links.push({ source: flowUri, predicate: 'ad4m://hasTransition', target: uri });
     links.push({ source: uri, predicate: 'rdf://type', target: 'ad4m://FlowTransition' });
@@ -129,10 +192,13 @@ export function flowDefToFlow(
       source: uri, predicate: 'ad4m://toState',
       target: stateUriOf(def.name, namespace, tr.toState),
     });
-    // ACTIONS: AD4M writes ShapeActions here; spec ACTIONS trees have no
-    // ShapeAction form — they serialize as their JSON selves (GAPS.md).
-    const actions = tr.actions ?? [];
-    links.push({ source: uri, predicate: 'ad4m://transitionActions', target: jsonLiteral(actions) });
+    // ACTIONS stored as AD4MAction[] — the mapping the executor's
+    // FlowTransition.actions field carries. Nothing runs them (the
+    // executor does not either); the adapter does not claim it.
+    links.push({
+      source: uri, predicate: 'ad4m://transitionActions',
+      target: jsonLiteral(actionSets?.[i] ?? []),
+    });
   }
   return { flowUri, toLinks: () => links };
 }
@@ -217,11 +283,21 @@ export function linksToFlowTree(flowUri: string, links: Ad4mLink[]): Tree {
       const su = pred(uri, p);
       return su !== undefined ? stateNames.get(su) ?? localName(su) : undefined;
     };
-    kids.push(t(SD.TRANSITION, undefined,
+    const tk: Tree[] = [
       t(SD.ACTION_NAME, literalString(pred(uri, 'ad4m://actionName') ?? '') ?? ''),
       t(SD.FROM_STATE, stateOf('ad4m://fromState') ?? ''),
       t(SD.TO_STATE, stateOf('ad4m://toState') ?? ''),
-    ));
+    ];
+    const acts = pred(uri, 'ad4m://transitionActions');
+    if (acts !== undefined) {
+      try {
+        const arr = JSON.parse(literalJson(acts) ?? '[]') as unknown[];
+        if (arr.length > 0) tk.push(t(SD.ACTIONS, literalJson(acts) ?? acts));
+      } catch {
+        tk.push(t(SD.ACTIONS, literalJson(acts) ?? acts));
+      }
+    }
+    kids.push(t(SD.TRANSITION, undefined, ...tk));
   }
   return t(SD.FLOW, undefined, ...kids);
 }
@@ -254,11 +330,15 @@ export interface ProposalRow {
  * The RUN tree an ASK `/RUN(…)` matches — the same shape the memory
  * scope derives: `RUN{prov} ( FLOW, STATE, INSTANCE,
  * *PROPOSAL{prov}( TO_STATE, PROPOSER, *ACCEPTED_BY{prov}, FROM_STATE,
- * ID, ?RATIONALE ) )`. The state comes from `flowStates` (the
- * executor's own derived fold — never read off the instance).
+ * ID, ?RATIONALE ), *OPEN_TRANSITION(… ) )`. The state comes from
+ * `flowStates` (the executor's own derived fold — never read off the
+ * instance); `openTransitions` are built by the scope from the flow
+ * definition — the "what can I do" ask the draft wants (its form is
+ * open).
  */
 export function runRowToTree(
   row: RunRow, flowName: string, state: string, proposals: ProposalRow[],
+  openTransitions: Tree[] = [],
 ): Tree {
   const kids: Tree[] = [
     t(SD.FLOW, flowName),
@@ -284,6 +364,7 @@ export function runRowToTree(
       children: pkids,
     });
   }
+  kids.push(...openTransitions);
   return {
     symbol: SD.RUN, children: kids,
     provenance: { author: row.author ?? '', time: row.createdAt ?? '' },

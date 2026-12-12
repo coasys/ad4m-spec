@@ -1,0 +1,369 @@
+{
+  "name": "flow-actions-create",
+  "agent": "did:test:alice",
+  "requires": [
+    "EXECUTED_ACTIONS"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "tag"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "did"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Receipt"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "item"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Order"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "new"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "placed"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "place"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "new"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "placed"
+                      },
+                      {
+                        "symbol": "ACTIONS",
+                        "children": [
+                          {
+                            "symbol": "ACTION",
+                            "children": [
+                              {
+                                "symbol": "CREATE",
+                                "children": [
+                                  {
+                                    "symbol": "SHAPE",
+                                    "value": "Receipt"
+                                  },
+                                  {
+                                    "symbol": "ITEM",
+                                    "value": "order-1"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "Order 1"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$task"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "children": [
+                  {
+                    "symbol": "FLOW",
+                    "value": "Order"
+                  },
+                  {
+                    "symbol": "INSTANCE",
+                    "value": "$task"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$run"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RECEIPT(.*)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "placed"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RECEIPT(*<i:ITEM>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$rx"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Receipt"
+              },
+              {
+                "symbol": "i",
+                "children": [
+                  {
+                    "symbol": "ITEM",
+                    "value": "order-1",
+                    "provenance": {
+                      "author": "did:test:alice"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

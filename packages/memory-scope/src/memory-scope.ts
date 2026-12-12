@@ -24,7 +24,8 @@ import {
   t, child, get, cloneTree, treeEqual, answerHash,
   S, refusal, receipt, matchNode,
   SD, symbolName, shapeName, FIELD_TYPES, READ_RULES,
-  readFlowDef, initialFlowState, flowStateOf, flowTransition,
+  readFlowDef, initialFlowState, flowStateOf, flowTransition, actionOpOf,
+  type FlowDef,
 } from '@ad4m-spec/core';
 import {
   createBindingTable, installShapeSymbols, toSem,
@@ -32,8 +33,8 @@ import {
   splitValueTests, valueTest, type ValueTest, type SemTable,
 } from '@ad4m-spec/ceptr-binding';
 import {
-  type StoredFlow, type StoredRun, type StoredProposal,
-  deriveRunState, runTree, proposalVoters, consensusMet,
+  type StoredFlow, type StoredRun, type StoredProposal, type RunFold,
+  foldRun, runTree, proposalVoters, consensusMet,
 } from './flow.js';
 
 export interface MemoryScopeOptions {
@@ -400,23 +401,34 @@ export class MemoryScope implements Scope {
       if (flow === undefined) continue;
       out.push({
         address: run.address,
-        tree: runTree(run, flow, this.deriveState(run, flow)),
+        tree: runTree(run, flow, this.foldState(run, flow).state,
+          { mayAccept: (to) => this.mayAccept(flow.def, to) }),
         seq: run.seq,
       });
     }
     return out;
   }
 
-  /** Derived state of one run — folded over proposals right now.
+  /** May this scope's agent accept a proposal into `toState`? The
+   *  state's CONSENSUS_RULE decides: absent or role-free rules leave
+   *  accepting open to every agent. */
+  private mayAccept(def: FlowDef, toState: string): boolean {
+    const role = flowStateOf(def, toState)?.consensus?.fromRole;
+    if (role === undefined) return true;
+    return this.roleMembers(role).has(this.agent)
+      || (this.hasRole?.(this.agent, role) ?? false);
+  }
+
+  /** Derived fold of one run — folded over proposals right now.
    *  `instances` lets a batch shadow read instances staged in its EMIT. */
-  private deriveState(
+  private foldState(
     run: StoredRun, flow: StoredFlow,
     instances: Map<string, StoredInstance> = this.store.instances,
-  ): string {
+  ): RunFold {
     const reqCache = new Map<string, boolean>();
     const roleCache = new Map<string, Set<string>>();
     const rec = instances.get(run.instance);
-    return deriveRunState(
+    return foldRun(
       run, flow,
       (pattern) => {
         const hit = reqCache.get(pattern);
@@ -638,6 +650,7 @@ export class MemoryScope implements Scope {
     this.store.flows = shadow.flows;
     this.store.runs = shadow.runs;
 
+    this.applyFlowActions(now);
     this.reanswer();
     return receipt(...ids);
   }
@@ -751,6 +764,12 @@ export class MemoryScope implements Scope {
         }
       }
     }
+    for (const tr of def.transitions) {
+      for (const a of tr.actions ?? []) {
+        const bad = this.validateAction(a);
+        if (bad) return bad;
+      }
+    }
     flows.set(sym, {
       name: def.name, symbol: sym, def, tree: cloneTree(defNode),
     });
@@ -806,6 +825,7 @@ export class MemoryScope implements Scope {
     const copy: StoredRun = {
       ...run,
       proposals: run.proposals.map(p => ({ ...p, acceptedBy: [...p.acceptedBy] })),
+      ...(run.firedActions !== undefined ? { firedActions: [...run.firedActions] } : {}),
     };
     shadow.runs.set(addr, copy);
     return copy;
@@ -828,7 +848,7 @@ export class MemoryScope implements Scope {
     if (typeof toState !== 'string' || flowStateOf(flow.def, toState) === undefined) {
       return refusal('invalid', 'EMIT/PROPOSE/TO_STATE', `no such state '${String(toState)}'`);
     }
-    const current = this.deriveState(run, flow, shadow.instances);
+    const current = this.foldState(run, flow, shadow.instances).state;
     if (flowTransition(flow.def, current, toState) === undefined) {
       return refusal('not-allowed', 'EMIT/PROPOSE',
         `not-reachable: no transition '${current}' -> '${toState}'`);
@@ -918,6 +938,83 @@ export class MemoryScope implements Scope {
       if (proposal !== undefined) return { run, proposal };
     }
     return undefined;
+  }
+
+  // ---- transition actions ----
+
+  /** After a committed EMIT, run the ACTIONS of every transition that
+   *  newly fired. Keyed on the firing proposal: a write runs once per
+   *  proposal, so a retracted-and-restored vote does not write twice.
+   *  The draft leaves the statement author open — the proposer signs
+   *  (spec/NOTES.md). */
+  private applyFlowActions(now: string): void {
+    for (const run of this.store.runs.values()) {
+      const flow = this.store.flows.get(run.flowSymbol);
+      if (flow === undefined) continue;
+      const fold = this.foldState(run, flow);
+      for (const f of fold.fired) {
+        if ((f.transition.actions?.length ?? 0) === 0) continue;
+        if (run.firedActions === undefined) run.firedActions = [];
+        if (run.firedActions.includes(f.proposal.id)) continue;
+        run.firedActions.push(f.proposal.id);
+        for (const action of f.transition.actions!) {
+          this.runAction(action, run, f.proposal.proposer, now);
+        }
+      }
+    }
+  }
+
+  /** One ACTION tree → its wrapped op, run as `author` on the run's
+   *  instance (`INSTANCE "this"` resolves to the run). A write that
+   *  refuses does not land; the move it hangs on already counted. */
+  private runAction(action: Tree, run: StoredRun, author: string, now: string): void {
+    const op = actionOpOf(action);
+    if (op === undefined) return;
+    const shadow: Shadow = {
+      instances: this.store.instances, shapes: this.store.shapes,
+      flows: this.store.flows, runs: this.store.runs,
+    };
+    if (op.symbol === S.CREATE) {
+      this.applyCreate(cloneTree(op), shadow, author, now, []);
+      return;
+    }
+    const cloned = cloneTree(op);
+    const inst = child(cloned, S.INSTANCE);
+    if (inst === undefined || inst.value !== 'this') return;
+    inst.value = run.instance;
+    if (op.symbol === S.UPDATE) this.applyUpdate(cloned, shadow, author, now);
+    else if (op.symbol === S.DELETE) this.applyDelete(cloned, shadow.instances);
+  }
+
+  /** `ACTION ( <op> )` installs only when the op is an UPDATE or DELETE
+   *  on `INSTANCE "this"`, or a CREATE — the forms an action may take
+   *  here (the draft's open form; the op shape is EMIT's). */
+  private validateAction(a: Tree): Tree | undefined {
+    if (a.symbol !== SD.ACTION) {
+      return refusal('invalid', 'FLOW/TRANSITION/ACTIONS',
+        'an ACTIONS child must be an ACTION tree');
+    }
+    const op = actionOpOf(a);
+    if (op === undefined) {
+      return refusal('invalid', 'FLOW/TRANSITION/ACTION',
+        'an ACTION wraps exactly one op');
+    }
+    const what = `FLOW/TRANSITION/ACTION/${op.symbol}`;
+    if (op.symbol === S.CREATE) {
+      if (op.children?.[0]?.symbol !== SD.SHAPE) {
+        return refusal('invalid', what, 'a CREATE action needs a SHAPE child');
+      }
+      return undefined;
+    }
+    if (op.symbol === S.UPDATE || op.symbol === S.DELETE) {
+      if (get(op, S.INSTANCE) !== 'this') {
+        return refusal('invalid', what,
+          `an ${op.symbol} action acts on the run's instance: INSTANCE "this"`);
+      }
+      return undefined;
+    }
+    return refusal('invalid', 'FLOW/TRANSITION/ACTION',
+      `an action is an UPDATE, CREATE or DELETE op, not ${op.symbol}`);
   }
 
   private installShape(def: Tree, shapes: Map<string, ShapeEntry>): Tree | undefined {
@@ -1287,6 +1384,7 @@ export class MemoryScope implements Scope {
         t('MULTI_ORDER'), t('PER_CAPTURE')),
       t(S.LIVE), t(S.EXPECT),
       t('FLOW'), t('MULTI_AGENT'), t('COEXISTING_VALUES'),
+      t('OPEN_TRANSITIONS'), t('EXECUTED_ACTIONS'),
       t(S.SIGNAL), t(S.RESOLVE, undefined, t('MEM')),
       ...this.capsExtra(),
       t('LEVELS', undefined, t('UNSIGNED')),

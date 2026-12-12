@@ -345,6 +345,12 @@
                 "symbol": "COEXISTING_VALUES"
               },
               {
+                "symbol": "OPEN_TRANSITIONS"
+              },
+              {
+                "symbol": "EXECUTED_ACTIONS"
+              },
+              {
                 "symbol": "SIGNAL"
               },
               {

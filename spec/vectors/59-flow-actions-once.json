@@ -1,0 +1,525 @@
+{
+  "name": "flow-actions-once",
+  "agent": "did:test:alice",
+  "requires": [
+    "EXECUTED_ACTIONS",
+    "MULTI_AGENT"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "tag"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "did"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Ship"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "open"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "shipped"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      },
+                      {
+                        "symbol": "CONSENSUS_RULE",
+                        "children": [
+                          {
+                            "symbol": "N",
+                            "value": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "ship"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "open"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "shipped"
+                      },
+                      {
+                        "symbol": "ACTIONS",
+                        "children": [
+                          {
+                            "symbol": "ACTION",
+                            "children": [
+                              {
+                                "symbol": "UPDATE",
+                                "children": [
+                                  {
+                                    "symbol": "INSTANCE",
+                                    "value": "this"
+                                  },
+                                  {
+                                    "symbol": "ADD",
+                                    "children": [
+                                      {
+                                        "symbol": "TAG",
+                                        "value": "shipped"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "Ship spec"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$task"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "children": [
+                  {
+                    "symbol": "FLOW",
+                    "value": "Ship"
+                  },
+                  {
+                    "symbol": "INSTANCE",
+                    "value": "$task"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$run"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "shipped"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "ACCEPT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$prop"
+              }
+            ]
+          }
+        ]
+      },
+      "by": "did:test:bob",
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(*<g:TAG>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "g",
+                "children": [
+                  {
+                    "symbol": "TAG",
+                    "value": "shipped",
+                    "provenance": {
+                      "author": "did:test:alice"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "REJECT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$prop"
+              }
+            ]
+          }
+        ]
+      },
+      "by": "did:test:bob",
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RUN(*<s:STATE>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$run"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "RUN"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATE",
+                    "value": "open"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "ACCEPT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$prop"
+              }
+            ]
+          }
+        ]
+      },
+      "by": "did:test:bob",
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RUN(*<s:STATE>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$run"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "RUN"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATE",
+                    "value": "shipped"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(*<g:TAG>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "g",
+                "children": [
+                  {
+                    "symbol": "TAG",
+                    "value": "shipped",
+                    "provenance": {
+                      "author": "did:test:alice"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

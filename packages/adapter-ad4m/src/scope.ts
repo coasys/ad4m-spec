@@ -37,7 +37,7 @@ import {
 import {
   type Ad4mPerspectivePort, type Ad4mNeighbourhoodPort,
   type Ad4mExpressionPort, type QueryUpdate, type QueryLagged,
-  type FlowOutputRef, type SHACLFlowLike,
+  type FlowOutputRef, type SHACLFlowLike, type Ad4mShapeAction,
 } from './port.js';
 import { ShapeCatalog, shapeJsonToShapeDef, localName, decodeLiteral } from './shapes.js';
 import type { ShapeJson } from './port.js';
@@ -49,7 +49,7 @@ import { emitToOps, type FlowOp } from './emit.js';
 import { rowsToMatches } from './rows.js';
 import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
 import {
-  flowDefToFlow, linksToFlowTree, runRowToTree,
+  flowDefToFlow, linksToFlowTree, runRowToTree, transitionActionsToAd4m,
   type FlowGuardMap, type ModelQueryJson, type ProposalRow,
 } from './flowmap.js';
 import { askCandidates, type Candidate } from './candidates.js';
@@ -360,10 +360,15 @@ class Ad4mScope implements Scope {
     }
 
     const uriToName = new Map<string, string>();
+    const uriToDef = new Map<string, import('@ad4m-spec/core').FlowDef>();
     for (const name of await this.perspective.sdnaFlows()) {
       try {
         const f = await this.perspective.getFlow(name);
-        if (f !== null) uriToName.set(f.flowUri, name);
+        if (f !== null) {
+          uriToName.set(f.flowUri, name);
+          const def = flowDefOf(f);
+          if (def !== undefined) uriToDef.set(f.flowUri, def);
+        }
       } catch { /* a flow that reads back broken still leaves its runs */ }
     }
     const ids = runs.instances.map((r: { id: string }) => r.id);
@@ -384,18 +389,82 @@ class Ad4mScope implements Scope {
       list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
     }
 
-    return (runs.instances as Array<{
+    const rows = runs.instances as Array<{
       id: string; flowUri: string; subject: string; author?: string; createdAt?: string;
-    }>).map((row, i) => ({
-      address: row.id,
-      seq: i,
-      tree: runRowToTree(
-        row,
-        uriToName.get(row.flowUri) ?? localName(row.flowUri).replace(/Flow$/, ''),
-        states.get(row.id) ?? '',
-        byRun.get(row.id) ?? [],
-      ),
-    }));
+    }>;
+    const out: Candidate[] = [];
+    for (const [i, row] of rows.entries()) {
+      const state = states.get(row.id) ?? '';
+      const open = await this.openTransitions(uriToDef.get(row.flowUri), state);
+      out.push({
+        address: row.id,
+        seq: i,
+        tree: runRowToTree(
+          row,
+          uriToName.get(row.flowUri) ?? localName(row.flowUri).replace(/Flow$/, ''),
+          state,
+          byRun.get(row.id) ?? [],
+          open,
+        ),
+      });
+    }
+    return out;
+  }
+
+  /** The OPEN_TRANSITION children of a run's derived tree — one per
+   *  transition whose FROM_STATE is the current state (the same answer
+   *  the executor's `flow_actions` tool gives). `MAY_ACCEPT` is set
+   *  when this agent satisfies the target state's fromRole (no role:
+   *  anyone may). */
+  private async openTransitions(
+    def: import('@ad4m-spec/core').FlowDef | undefined, current: string,
+  ): Promise<Tree[]> {
+    if (def === undefined) return [];
+    const out: Tree[] = [];
+    for (const tr of def.transitions) {
+      if (tr.fromState !== current) continue;
+      const tk: Tree[] = [
+        t(SD.ACTION_NAME, tr.actionName),
+        t(SD.TO_STATE, tr.toState),
+        t(SD.MAY_PROPOSE),
+      ];
+      if (await this.mayAcceptRole(def, tr.toState)) tk.push(t(SD.MAY_ACCEPT));
+      out.push(t(SD.OPEN_TRANSITION, undefined, ...tk));
+    }
+    return out;
+  }
+
+  /** From the state's consensusRule `fromRole` (a ModelQuery read back
+   *  verbatim): the DID set it yields decides MAY_ACCEPT for this
+   *  agent. No rule or no role → open to all. */
+  private async mayAcceptRole(
+    def: import('@ad4m-spec/core').FlowDef, toState: string,
+  ): Promise<boolean> {
+    const rule = def.states.find(s => s.name === toState)?.consensus?.fromRole;
+    if (rule === undefined) return true;
+    let mq: ModelQueryJson;
+    try {
+      mq = JSON.parse(rule) as ModelQueryJson;
+    } catch {
+      return true; // a non-ModelQuery role this layer can't read gates nobody
+    }
+    try {
+      if (typeof mq.didProperty === 'string') {
+        const rows = await this.perspective.modelQuery(
+          mq.className, JSON.stringify({ where: mq.where ?? {} }));
+        return (rows.instances as Array<Record<string, unknown>>)
+          .some(r => r[mq.didProperty!] === this.agent);
+      }
+      // shape-2 (`$did` templating): the agent matches when the query
+      // with $did substituted returns anything
+      const where = JSON.parse(
+        JSON.stringify(mq.where ?? {}).replaceAll('"$did"', JSON.stringify(this.agent)),
+      ) as Record<string, unknown>;
+      const rows = await this.perspective.modelQuery(mq.className, JSON.stringify({ where }));
+      return (rows.instances as unknown[]).length > 0;
+    } catch {
+      return true; // a role query the store cannot run gates nobody here
+    }
   }
 
   private answerKids(result: unknown, captures: CapturePlan[], classNames: string[]): Tree[] {
@@ -586,8 +655,33 @@ class Ad4mScope implements Scope {
         guards.roles!.set(st.name, mq.value);
       }
     }
+    // ACTIONS trees → AD4MAction[]: only UPDATE(INSTANCE "this") maps
+    // (setSingleTarget/addLink/removeLink); the rest refuses at install.
+    // Nothing runs them — the executor's FlowTransition.actions is a
+    // stored field, so the adapter does not claim EXECUTED_ACTIONS.
+    const actionSets: (Ad4mShapeAction[] | undefined)[] = [];
+    const fieldName = (sym: string): string | undefined => {
+      for (const typeName of def.inputTypes) {
+        const meta = this.catalog.get(symbolName(typeName))?.fields.get(sym);
+        if (meta !== undefined) return meta.name;
+      }
+      for (const e of this.catalog.shapes.values()) {
+        const meta = e.fields.get(sym);
+        if (meta !== undefined) return meta.name;
+      }
+      return undefined;
+    };
+    for (const tr of def.transitions) {
+      const mapped = transitionActionsToAd4m(
+        tr.actions ?? [], this.namespace, fieldName);
+      if (!mapped.ok) {
+        return refusal('invalid', mapped.error.what, mapped.error.message);
+      }
+      actionSets.push(mapped.actions.length > 0 ? mapped.actions : undefined);
+    }
     try {
-      await this.perspective.addFlow(def.name, flowDefToFlow(def, this.namespace, guards));
+      await this.perspective.addFlow(
+        def.name, flowDefToFlow(def, this.namespace, guards, actionSets));
     } catch (e) {
       return this.portError('EMIT/CREATE/FLOW', e);
     }

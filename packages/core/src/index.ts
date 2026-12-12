@@ -33,5 +33,5 @@ export {
   type PropertyDef, type RelationDef,
   type FlowTree, type ViewTree,
   type FlowDef, type FlowStateDef, type FlowTransitionDef, type FlowDefError,
-  readFlowDef, initialFlowState, flowStateOf, flowTransition,
+  readFlowDef, initialFlowState, flowStateOf, flowTransition, actionOpOf,
 } from './social-dna.js';

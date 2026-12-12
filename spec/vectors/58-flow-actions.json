@@ -1,0 +1,439 @@
+{
+  "name": "flow-actions",
+  "agent": "did:test:alice",
+  "requires": [
+    "EXECUTED_ACTIONS",
+    "MULTI_AGENT"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "tag"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "did"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Approve"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "todo"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "approved"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      },
+                      {
+                        "symbol": "CONSENSUS_RULE",
+                        "children": [
+                          {
+                            "symbol": "N",
+                            "value": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "approve"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "todo"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "approved"
+                      },
+                      {
+                        "symbol": "ACTIONS",
+                        "children": [
+                          {
+                            "symbol": "ACTION",
+                            "children": [
+                              {
+                                "symbol": "UPDATE",
+                                "children": [
+                                  {
+                                    "symbol": "INSTANCE",
+                                    "value": "this"
+                                  },
+                                  {
+                                    "symbol": "SET",
+                                    "children": [
+                                      {
+                                        "symbol": "STATUS",
+                                        "value": "approved"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "Ship spec"
+              },
+              {
+                "symbol": "STATUS",
+                "value": "todo"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$task"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "children": [
+                  {
+                    "symbol": "FLOW",
+                    "value": "Approve"
+                  },
+                  {
+                    "symbol": "INSTANCE",
+                    "value": "$task"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$run"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "approved"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(*<s:STATUS>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATUS",
+                    "value": "todo",
+                    "provenance": {
+                      "author": "did:test:alice"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "ACCEPT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$prop"
+              }
+            ]
+          }
+        ]
+      },
+      "by": "did:test:bob",
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$prop"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(*<s:STATUS>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$task"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATUS",
+                    "value": "approved",
+                    "provenance": {
+                      "author": "did:test:alice"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RUN(*<s:STATE>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$run"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "RUN"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATE",
+                    "value": "approved"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

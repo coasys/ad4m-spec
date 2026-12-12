@@ -38,7 +38,7 @@ export function capabilitiesTree(opts: CapabilityOpts = {}): Tree {
       t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT),
       t('MULTI_ORDER'), t('PER_CAPTURE')),
     t(S.LIVE), t(S.EXPECT),
-    t('FLOW'),
+    t('FLOW'), t('OPEN_TRANSITIONS'),
     ...(opts.multiAgent ? [t('MULTI_AGENT')] : []),
     ...(opts.signal ? [t(S.SIGNAL)] : []),
     ...(opts.resolve ? [t(S.RESOLVE, undefined, t('MEM'))] : []),

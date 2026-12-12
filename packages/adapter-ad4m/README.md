@@ -48,6 +48,8 @@ patterns, `by:` author tests, `at` instance-time tests, captures
 `EXPECT(PATTERN|HANDLE, HASH)` (as a *pre-check* — GAPS.md), `DESCRIBE`,
 flows (`CREATE FLOW`→`addFlow`, `CREATE RUN`→a `FlowInstance`,
 PROPOSE/ACCEPT/REJECT→the flow calls, `ASK /RUN` folded client-side),
+`ASK` for open transitions (`OPEN_TRANSITION` children on the derived
+RUN tree, role-gated `MAY_ACCEPT` re-checked through `modelQuery`),
 `SIGNAL` when a neighbourhood port is wired, `RESOLVE` when an
 expression port is.
 
@@ -58,13 +60,21 @@ captures under `|`/`~`/nesting, RESOLVE languages other than `mem`,
 `AUTHOR` ≠ scope agent (`not-allowed`), and anything needing
 per-author statements on one field (`COEXISTING_VALUES`).
 
+TRANSITION `ACTIONS` install as `AD4MAction[]` (`UPDATE`/`this` ops
+map to `setSingleTarget`/`addLink`/`removeLink`; other op forms
+refuse `invalid FLOW/TRANSITION/ACTION*` at install) — but nothing
+executes them: the executor stores `FlowTransition.actions` and no
+code found runs it. The adapter therefore does not claim
+`EXECUTED_ACTIONS`, and vectors that need executed actions skip it.
+
 ## Conformance
 
 `test/conformance.test.ts` runs the shared vectors through
-`createAd4mScope(fake)`: **52 pass, 5 skipped** — `30-describe`
-requires `REPETITION`/`WALK`, `53`/`54` require `HOME`, and
-`56`/`57` (the café vectors) require `COEXISTING_VALUES`: a scalar
-write clobbers every author's link on the predicate (GAPS.md).
+`createAd4mScope(fake)`: **55 pass, 8 skipped** — `30-describe`
+requires `REPETITION`/`WALK`, `53`/`54` require `HOME`,
+`56`/`57` (the café vectors) require `COEXISTING_VALUES` (a scalar
+write clobbers every author's link on the predicate — GAPS.md),
+and `58`/`59`/`62` require `EXECUTED_ACTIONS`.
 The adapter truthfully claims none of them.
 
 `test/translators.test.ts` covers the pure layers (SHAPE↔ShapeJson,

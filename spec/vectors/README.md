@@ -1,7 +1,7 @@
 # Test vectors
 
-Language-neutral conformance vectors for the holon-access signals
-(`spec/holon-access.md`, draft 0.1). A `Scope` implementation in any
+Language-neutral conformance vectors for the five signals
+(`spec/draft/`, working draft 2). A `Scope` implementation in any
 language should pass all of them by implementing only the two
 operations:
 

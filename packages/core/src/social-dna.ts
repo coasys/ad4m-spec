@@ -19,11 +19,13 @@ export const SD = {
   // flow definition vocabulary (spec: AD4M's own names in upper case)
   INPUT_TYPES: 'INPUT_TYPES', STATE: 'STATE', TRANSITION: 'TRANSITION',
   ACTION_NAME: 'ACTION_NAME', FROM_STATE: 'FROM_STATE', TO_STATE: 'TO_STATE',
-  ACTIONS: 'ACTIONS', REQUIRES: 'REQUIRES',
+  ACTIONS: 'ACTIONS', ACTION: 'ACTION', REQUIRES: 'REQUIRES',
   CONSENSUS_RULE: 'CONSENSUS_RULE', N: 'N', FROM_ROLE: 'FROM_ROLE',
   // run vocabulary (the derived /RUN tree)
   RUN: 'RUN', PROPOSAL: 'PROPOSAL', PROPOSER: 'PROPOSER',
   ACCEPTED_BY: 'ACCEPTED_BY', RATIONALE: 'RATIONALE', OUTPUTS: 'OUTPUTS',
+  OPEN_TRANSITION: 'OPEN_TRANSITION', MAY_PROPOSE: 'MAY_PROPOSE',
+  MAY_ACCEPT: 'MAY_ACCEPT',
 } as const;
 
 export type FieldType = 'string' | 'integer' | 'float' | 'boolean' | 'address';
@@ -186,8 +188,9 @@ export interface FlowTransitionDef {
   actionName: string;
   fromState: string;
   toState: string;
-  /** Write trees kept for the mapping layer (Part 7 of the design
-   *  draft); the reference scope does not execute them. */
+  /** `ACTION` trees, each wrapping one EMIT op — the draft leaves the
+   *  form open; the chosen spelling is `ACTIONS ( *ACTION(<op>) )` and
+   *  bare `*ACTION(<op>)` children read the same way. */
   actions?: Tree[];
 }
 
@@ -259,13 +262,28 @@ export function readFlowDef(tree: Tree): { def: FlowDef } | { error: FlowDefErro
     if (typeof action !== 'string' || typeof from !== 'string' || typeof to !== 'string') {
       return err('FLOW/TRANSITION', 'TRANSITION needs ACTION_NAME, FROM_STATE and TO_STATE');
     }
-    const actions = children(tr, SD.ACTIONS);
+    for (const a of children(tr, SD.ACTIONS)) {
+      if ((a.children ?? []).some(c => c.symbol !== SD.ACTION)) {
+        return err('FLOW/TRANSITION/ACTIONS', 'an ACTIONS child must be an ACTION tree');
+      }
+    }
+    const actions: Tree[] = [
+      ...children(tr, SD.ACTION),
+      ...children(tr, SD.ACTIONS).flatMap(a => children(a, SD.ACTION)),
+    ];
     transitions.push({
       actionName: action, fromState: from, toState: to,
       ...(actions.length > 0 ? { actions: actions.map(cloneTree) } : {}),
     });
   }
   return { def: { name, inputTypes, states, transitions } };
+}
+
+/** The single EMIT op an `ACTION` wraps (`ACTION ( <op> )`), or
+ *  undefined when the ACTION holds anything else. */
+export function actionOpOf(action: Tree): Tree | undefined {
+  const kids = action.children ?? [];
+  return kids.length === 1 ? kids[0] : undefined;
 }
 
 /** The state a run starts in: the lowest VALUE, name-asc on ties

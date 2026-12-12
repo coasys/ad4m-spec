@@ -34,7 +34,10 @@ export const PROTOCOL_SYMBOLS: readonly string[] = [
   'TAG', 'TO', 'PAYLOAD', 'AGENT', 'ME', 'ADDRESS',
   // flow definition vocabulary (spec section 4)
   'INPUT_TYPES', 'STATE', 'TRANSITION', 'ACTION_NAME', 'FROM_STATE',
-  'REQUIRES', 'CONSENSUS_RULE', 'N', 'FROM_ROLE', 'PROPOSER', 'ACCEPTED_BY',
+  'ACTIONS', 'ACTION', 'REQUIRES', 'CONSENSUS_RULE', 'N', 'FROM_ROLE',
+  'PROPOSER', 'ACCEPTED_BY',
+  // derived RUN-tree vocabulary (open transitions, spec section 8)
+  'OPEN_TRANSITION', 'MAY_PROPOSE', 'MAY_ACCEPT',
 ];
 
 /** A SemTable with ceptr-js base defs + the protocol vocabulary. */
