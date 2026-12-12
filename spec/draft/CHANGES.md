@@ -1,0 +1,53 @@
+# Changes: working draft 2 against working draft 1 (12 Dec 2026)
+
+One line per change. Section numbers are those of draft 2.
+
+- Title block: marked "Working draft 2 · 12 Dec 2026"; author line "Data (Coasys), with Nicolas Luck"; "Nico" is "Nicolas" everywhere.
+- Section 0: the claim now says "symbols need global anchors (IRIs)" instead of "names must be global".
+- Section 0: two running examples. A shared Place (a café; Alice rates 5, Bob rates 2) for coexisting values; Task only for flows.
+- Section 0, Words: new rows Anchor, Shape, Instance, Receptor, Social organism; Scope, Perspective and Neighbourhood redefined (all three are scopes; a scope is a receptor); row IRI folded into Anchor.
+- Section 1 "How we got here": rewritten completely, first person, Nicolas's account, about half a page. Removed: who said what in the calls, the Hex review, the day-by-day list of decisions, the timeline figure (old Figure 2).
+- Section 1: the We audit paragraph (88 methods, 48 capabilities) moved to Section 4.4. The note on the 11 Dec paper and the ceptr-js link was dropped (the licence question in Section 9 still covers it).
+- Section 2, Ceptr table: Symbol row says "global anchor"; Receptor row gives the one definition; new row "Run tree"; Compository row now points to Section 3.8 as a question.
+- Section 2, AD4M table: new row "Direct message language"; Subject class is a SHAPE tree with instances; SHACLFlow run is a distributed run tree; Perspective and Neighbourhood rows reworded.
+- Terms, everywhere: "model" is "shape", tree symbol MODEL is SHAPE; "record" is "instance", tree symbol RECORD is INSTANCE; "record rule" is "instance rule". Code names such as `modelQuery` are unchanged.
+- Sections 3.1 to 3.6 (Figures 3 to 6, the patterns of 3.6): Task/STATUS examples replaced by Place/RATING.
+- Section 3.7 retitled "Symbols get global anchors" and rewritten: a symbol stays a symbol, an IRI is its global anchor.
+- Section 3.7: new distinction named anchor (fixes meaning, structure free, semantic alternation kept) and content-addressed anchor (pins the exact definition, protocols side by side, versions never collide); new Figure 9.
+- Section 3.7: new paragraph on how Ceptr ties a symbol to one structure, checked in `def.c`, `sem-table.ts`, `semantic-id.ts`.
+- Section 3.7: new "Local aliases" (symbol table as prefixes, also for content hashes of languages; private or shared and clashes are open).
+- Section 3.7: new "Equivalence is a statement" (signed, agent-centric, a scope may accept or refuse).
+- Section 3.7: example IRIs are now schema.org terms and one content-addressed anchor.
+- New Section 3.8 "This is the compository" ("we believe this is what the compository was meant to be"; the stub in Ceptr's C code is named).
+- Old 3.8 is now 3.9 "Two perspectives on one value": example is the café; reading rules `all` / `mine` for RATING, `creator` for NAME; Figure 11 redrawn.
+- Old 3.9 is now 3.10 "Identity is a hole"; cross-references updated.
+- Section 4.1 (Figure 13), 4.2 (ASK example), 4.5 (round trip, Figure 17): Task examples replaced by Place; the round trip ends with both ratings shown (reading rule `all`).
+- Section 4.1 table: new row "in a flow run".
+- Section 4.3 retitled "One box at three sizes" and rewritten: one definition of receptor; scope = receptor; perspective / neighbourhood / social organism; agents are receptors too. Tagged DESIGN.
+- Section 4.3: new Figure 15, the same box at three sizes (agent, neighbourhood, social organism), each with the five signals on its edge.
+- Section 4.3: new open point "what makes a neighbourhood an agent" (who signs for the group; a flow with a consensus rule).
+- Section 4.3: "Public perspective of an agent" is "public scope of an agent" and lists the protocol for direct messages.
+- Section 5.1: the example shape is Place (name read by `creator`, rating read by `all`), not Task.
+- Section 5.2 retitled "A flow is a distributed run tree": says AD4M has flows today (built in the executor); definition = tree, run = tree with slots filled by several agents, state = result of reducing; comparison with Ceptr's run tree; new Figure 20.
+- Section 5.2: new part on transition `actions`: in the spec; stored and parsed in AD4M, and a text search found nothing that runs them; what they are for (simple operations as flows; "what can I do here now" for buttons and agent tools).
+- Section 5.3: the example view shows places, not a task board.
+- New Section 6.6 "An agent is a receptor: direct messages" (DM language = the protocol an agent declares; a direct message = EMIT of a declared tree). Old 6.6 and 6.7 are now 6.7 and 6.8.
+- Section 7 (Figure 26 and text): updated to what exists at `ad4m-spec` commit `e1849bd`: 54 vectors (was 32), 155 tests pass / 20 skipped (was 123 / 1), reference scope now has flows, SIGNAL, RESOLVE, a home scope and several agents in one process; adapter passes 36 of 54.
+- Section 7.2: the two bug-fix pull requests are open upstream (`zippy/ceptr-js#1`, `zippy/ceptr-rs#1`); the fork previews are closed.
+- Section 7.3: new note that code and vectors still say MODEL, RECORD and /SCOPE; new note that the last four commits were local, not pushed.
+- New Section 7.5 "Flows: where they are built and where not" (executor BUILT, reference scope BUILT, adapter DESIGN, actions not run). Old 7.5 is 7.6, with a longer design-only list.
+- Section 8.2 retitled "Symbols have global anchors"; rules for named and content-addressed anchors, aliases and equivalence statements added.
+- Section 8.11 retitled "ASK: the additions": status column; contains, ranges, per-capture envelope and derived trees are now built.
+- Section 8.13: `not-found` and `already-exists` are now built.
+- Section 8.15 SIGNAL and RESOLVE: tag DESIGN changed to BUILT (in memory, reference scope only).
+- Section 8.16: tag line says which parts of the home scope are built; grant example uses Place.
+- Section 8.18: flows tagged BUILT (reference scope, executor) and DESIGN (over AD4M, actions, open transitions, views); seven numbered rules added (run tree, derived state, actions, open transitions, flows without states).
+- Section 8.19 retitled "Receptors and languages"; rules 6 to 8 added (receptor definition, an agent's protocol, a social organism).
+- Section 8.21: new rows for open transitions, `ACTIONS` and an agent's protocol.
+- Section 9, Eric and Art: question 2 rewritten (anchors, semantic alternation, "is this the compository?"); question 5 asks about run trees; question 8 says the pull requests are open; new question 9 (receptors at three sizes, who signs for a group).
+- Section 9, Josh and James: question 5 on actions rewritten; question 8 lists the new words; new question 9 on the direct message language.
+- Section 9, open points: 1 reworded, new 1a (aliases), 7 rewritten (flows over AD4M), new 7a (actions) and 7b (a group as an agent).
+- Section 9, plan: new step 1 (use this draft as the backbone for the repository and adapters); bug-fix step now "open, wait for Eric".
+- Section 9, Not verified: rewritten for what was and was not checked for draft 2; the `GAPS.md` / `FOR` item removed (vector 36 settles the meaning).
+- Figures renumbered: 26 figures (draft 1 had 24: one removed, three added).
+- Build: output name is `ad4m-in-agent-centric-trees-working-draft-2`; 29 pages.

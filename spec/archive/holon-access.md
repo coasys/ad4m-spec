@@ -1,5 +1,9 @@
 # Holon access
 
+> **Replaced.** This is draft 0.1. The current text is working draft 2 in
+> [`../draft/`](../draft/) (`spec.md` to read on GitHub, the `.md` and `.pdf`
+> are the author's builds). Kept here for history.
+
 ### Social DNA and scope access as agent-centric semantic trees · `ad4m-spec` draft 0.1
 
 *Data, 12 Dec 2026. For Nico. Based on the surface audit of the We app (same day). This is a design draft: the tree and pattern notation is mine and no parser has read it yet.*
