@@ -76,8 +76,9 @@ const DEFINITION_SYMBOLS: Set<string> = new Set([
 ]);
 
 /** Resolve an instance URI to the class name `mutate` wants
- *  (most specific class of the instance, local name). */
-export type ResolveClass = (uri: string) => Promise<string | undefined>;
+ *  (most specific class of the instance, local name). A refusal —
+ *  ambiguous or unreadable — propagates to the caller. */
+export type ResolveClass = (uri: string) => Promise<Res<string | undefined>>;
 
 /** Flatten EMIT children: BATCH unwraps, EXPECT is the caller's. */
 function flattenOps(children: Tree[]): Tree[] {
@@ -124,7 +125,10 @@ export async function emitToOps(
   // in the same EMIT resolve them here; the store itself only sees them once
   // the mutate lands
   const minted = new Map<string, string>();
-  const resolve: ResolveClass = async (uri) => minted.get(uri) ?? resolveClass(uri);
+  const resolve: ResolveClass = async (uri) => {
+    const m = minted.get(uri);
+    return m !== undefined ? ok(m) : resolveClass(uri);
+  };
 
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
@@ -269,8 +273,15 @@ async function createInstance(
       return invalid(`CREATE/${req}`, `missing required field ${req}`);
     }
   }
-  if (id !== undefined && (minted.has(id) || (await resolveClass(id)) !== undefined)) {
-    return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
+  if (id !== undefined) {
+    if (minted.has(id)) {
+      return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
+    }
+    const r = await resolveClass(id);
+    if (!r.ok) return r;
+    if (r.value !== undefined) {
+      return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
+    }
   }
   plan.receipt.push({ src: 'mut', i: plan.ops.length });
   plan.ops.push({ op: 'create', class: shape.wireName, ...(id !== undefined ? { id } : {}), values });
@@ -310,10 +321,12 @@ async function updateOp(
     return invalid('UPDATE/INSTANCE', 'UPDATE needs an INSTANCE <address> child');
   }
   const addr = instNode.value;
-  const className = await resolveClass(addr);
-  if (className === undefined) {
+  const classRes = await resolveClass(addr);
+  if (!classRes.ok) return classRes;
+  if (classRes.value === undefined) {
     return kind('not-found')('UPDATE/INSTANCE', `no instance ${addr}`);
   }
+  const className = classRes.value;
   const shape = shapeOf(className);
   if (shape === undefined) {
     return invalid('UPDATE/INSTANCE', `instance of unknown shape '${className}'`);
@@ -347,8 +360,16 @@ async function updateOp(
         }
       } else { // REMOVE
         if (f.value !== undefined) {
-          if (meta.many) (remove[meta.name] ??= []).push(String(f.value));
-          else set[meta.name] = null; // no conditional clear — GAPS
+          if (meta.many) {
+            (remove[meta.name] ??= []).push(String(f.value));
+          } else {
+            // `remove` is collections-only on the executor
+            // (collection_targets errors on scalars) — there is no
+            // conditional scalar clear, and `set: null` would erase
+            // whatever is there. Refuse rather than write wrongly.
+            return notSupported('UPDATE/REMOVE',
+              `REMOVE ${f.symbol}="..." on a scalar has no conditional form — plain REMOVE ${f.symbol} clears the field`);
+          }
         } else {
           set[meta.name] = meta.many ? [] : null;
         }
@@ -381,10 +402,12 @@ async function deleteOp(
   if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
     return invalid('DELETE/INSTANCE', 'DELETE needs an INSTANCE <address> child');
   }
-  const className = await resolveClass(instNode.value);
-  if (className === undefined) {
+  const classRes = await resolveClass(instNode.value);
+  if (!classRes.ok) return classRes;
+  if (classRes.value === undefined) {
     return kind('not-found')('DELETE/INSTANCE', `no instance ${instNode.value}`);
   }
+  const className = classRes.value;
   // a batch-minted instance reports its SPEC name — map to the wire class
   // name like updateOp does
   const shape = shapeOf(className);

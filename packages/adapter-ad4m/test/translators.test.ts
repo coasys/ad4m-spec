@@ -148,9 +148,14 @@ describe('patternToModelQuery', () => {
     expect(okq('/TASK(TITLE!={"a","b"})').query.where).toEqual({ title: { not: ['a', 'b'] } });
   });
 
-  test('bare field / negated subtree -> some / none + NOT', () => {
-    expect(okq('/TASK(TITLE)').query.where).toEqual({ title: { some: {} } });
-    expect(okq('/TASK(~(.*,TITLE))').query.where).toEqual({ NOT: { title: { some: {} } } });
+  test('bare field: scalar -> {contains:""}; relation -> {some:{}}; negated subtree', () => {
+    // `some` compiles only for relations — on a scalar the leaf declines
+    // and the post-filter fails closed. The scalar presence form the
+    // executor answers is CONTAINS(v, "") — requires the triple, holds
+    // for every value.
+    expect(okq('/TASK(TITLE)').query.where).toEqual({ title: { contains: '' } });
+    expect(okq('/TASK(ASSIGNEE)').query.where).toEqual({ assignee: { some: {} } });
+    expect(okq('/TASK(~(.*,TITLE))').query.where).toEqual({ NOT: { title: { contains: '' } } });
   });
 
   test('relation nested pattern -> some with inner where (fields resolve on the target shape)', () => {
@@ -161,18 +166,28 @@ describe('patternToModelQuery', () => {
   test('or at field level -> where.OR', () => {
     const r = okq('/TASK(TITLE|PRIORITY)');
     expect(r.query.where).toEqual({
-      OR: [{ title: { some: {} } }, { priority: { some: {} } }],
+      OR: [{ title: { contains: '' } }, { priority: { contains: '' } }],
     });
     const mixed = okq('/TASK(TITLE|PRIORITY=1)');
     expect(mixed.query.where).toEqual({
-      OR: [{ title: { some: {} } }, { priority: 1 }],
+      OR: [{ title: { contains: '' } }, { priority: 1 }],
+    });
+  });
+
+  test('two or groups -> conjunction of disjunctions (F1)', () => {
+    // (A|B),(C|D) must answer (A|B) AND (C|D) — folding every branch
+    // into one OR would answer A|B|C|D
+    const r = okq('/TASK((TITLE|PRIORITY),(TAGS|ASSIGNEE))');
+    expect(r.query.where).toEqual({
+      OR: [{ title: { contains: '' } }, { priority: { contains: '' } }],
+      AND: [{ OR: [{ tags: { some: {} } }, { assignee: { some: {} } }] }],
     });
   });
 
   test('captures -> links + capture plan', () => {
     const r = okq('/TASK(<t:TITLE>)');
     expect(r.query.links).toEqual(['title']);
-    expect(r.query.where).toEqual({ title: { some: {} } });
+    expect(r.query.where).toEqual({ title: { contains: '' } });
     expect(r.captures).toEqual([
       { name: 't', kind: 'fields', props: ['title'], symbols: ['TITLE'] },
     ]);
@@ -187,7 +202,7 @@ describe('patternToModelQuery', () => {
 
   test('by:$self on field -> author op; on root -> where.author', () => {
     expect(okq('/TASK(TITLE{by:$self})').query.where)
-      .toEqual({ title: { some: {}, author: AGENT } });
+      .toEqual({ title: { contains: '', author: AGENT } });
     expect(okq('/TASK{by:$self}').query.where).toEqual({ author: AGENT });
     expect(okq('/TASK{by:"did:x:bob"}').query.where).toEqual({ author: 'did:x:bob' });
   });
@@ -197,9 +212,14 @@ describe('patternToModelQuery', () => {
     expect(r.captures).toEqual([{ name: 'a', kind: 'author', props: [], symbols: [] }]);
   });
 
-  test('root time test -> createdAt', () => {
+  test('root time test -> createdAt as epoch-ms range', () => {
+    // the executor's lt/lte/gt/gte are f64; `createdAt` hydrates to an
+    // RFC 3339 string and `to_f64` reaches it — so `at` is an epoch-ms
+    // range on the hydrated timestamp, not a string compare
     const r = okq('/TASK{at<"2026-01-01T00:00:00Z"}');
-    expect(r.query.where).toEqual({ createdAt: { lt: '2026-01-01T00:00:00Z' } });
+    expect(r.query.where).toEqual({
+      createdAt: { lt: Date.parse('2026-01-01T00:00:00Z') },
+    });
   });
 
   test('union roots -> classNames', () => {
@@ -233,6 +253,27 @@ describe('patternToModelQuery', () => {
     expect(okq('/TASK(PRIORITY<5)').query.where).toEqual({ priority: { lt: 5 } });
     expect(okq('/TASK(PRIORITY>=2)').query.where).toEqual({ priority: { gte: 2 } });
     expect(refuse('/TASK(COMMENTS/(BODY~"x"))')).toBe('PATTERN/~'); // nested test unmapped
+    // lt/lte/gt/gte are f64 on the wire — a string operand deserializes
+    // to SubClause and matches nothing; a `~` needs a string
+    expect(refuse('/TASK(TITLE<"m")')).toBe('PATTERN/<');
+    expect(refuse('/TASK(TITLE~5)')).toBe('PATTERN/~');
+    // value tests on a relation have no form (quantifiers are the only
+    // ops a relation takes)
+    expect(refuse('/TASK(ASSIGNEE~"bob")')).toBe('PATTERN/~');
+  });
+
+  test('ORDER updated -> post-hydration order (latest statement time)', () => {
+    // a single `updatedAt` key would sort in the store by MIN(timestamp)
+    // — the earliest statement, not `updated`. The extra `id` key makes
+    // the order non-pushable so the hydrated `updatedAt` (latest
+    // statement) is what sorts.
+    const env = t(S.ENVELOPE, undefined, t(S.ORDER, undefined, t(S.KEY, 'updated')));
+    expect(okq('/TASK(TITLE="x")', env).query.order)
+      .toEqual([['updatedAt', 'ASC'], ['id', 'ASC']]);
+    const envD = t(S.ENVELOPE, undefined,
+      t(S.ORDER, undefined, t(S.KEY, 'updated'), t(S.DIRECTION, 'descending')));
+    expect(okq('/TASK(TITLE="x")', envD).query.order)
+      .toEqual([['updatedAt', 'DESC'], ['id', 'ASC']]);
   });
 
   test('several ORDER keys -> order entries in envelope order', () => {
@@ -271,7 +312,9 @@ describe('patternToModelQuery', () => {
 // ---- emitToOps ----
 
 describe('emitToOps', () => {
-  const noResolve = async () => undefined;
+  const noResolve = async () => ({ ok: true as const, value: undefined });
+  const resolveAs = (name: string) =>
+    async (uri: string) => ({ ok: true as const, value: uri === 'mem://1' ? name : undefined });
 
   test('CREATE SHAPE def -> install (registerShapes path)', async () => {
     const catalog = new ShapeCatalog();
@@ -330,7 +373,7 @@ describe('emitToOps', () => {
         t(S.SET, undefined, t(symbolName('title'), 'new')),
         t(S.ADD, undefined, t(symbolName('tags'), 'mem://tag1')),
         t(S.REMOVE, undefined, t(symbolName('tags'), 'mem://tag0'))),
-    ], catalog, async uri => uri === 'mem://1' ? 'Task' : undefined, NS);
+    ], catalog, resolveAs('Task'), NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.ops).toEqual([{
       op: 'update', class: 'Task', id: 'mem://1',
@@ -345,28 +388,49 @@ describe('emitToOps', () => {
     const r = await emitToOps([
       t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
         t(S.SET, undefined, t(symbolName('tags'), 'mem://a'))),
-    ], catalog, async () => 'Task', NS);
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect((r.value.ops[0] as { set: Record<string, unknown> }).set.tags).toEqual(['mem://a']);
   });
 
-  test('scalar ADD -> set; scalar REMOVE=v -> set null', async () => {
+  test('scalar ADD -> set; scalar REMOVE=v -> not-supported', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
       t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
-        t(S.ADD, undefined, t(symbolName('title'), 'added')),
-        t(S.REMOVE, undefined, t(symbolName('priority'), 3))),
-    ], catalog, async () => 'Task', NS);
+        t(S.ADD, undefined, t(symbolName('title'), 'added'))),
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect((r.value.ops[0] as { set: Record<string, unknown> }).set)
-      .toEqual({ title: 'added', priority: null });
+      .toEqual({ title: 'added' });
+    // a scalar REMOVE with a value has no conditional form — the executor's
+    // `remove` is collections-only and `set:null` would erase whatever is
+    // there
+    const refused = await emitToOps([
+      t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
+        t(S.REMOVE, undefined, t(symbolName('priority'), 3))),
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(get(refused.refusal, 'KIND')).toBe('not-supported');
+    }
+  });
+
+  test('scalar REMOVE (no value) -> set null', async () => {
+    const catalog = catalogWith(TASK_DEF);
+    const r = await emitToOps([
+      t(S.UPDATE, undefined, t(S.INSTANCE, 'mem://1'),
+        t(S.REMOVE, undefined, t(symbolName('priority')))),
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
+    if (!r.ok) throw new Error(JSON.stringify(r.refusal));
+    expect((r.value.ops[0] as { set: Record<string, unknown> }).set)
+      .toEqual({ priority: null });
   });
 
   test('DELETE -> delete op', async () => {
     const catalog = catalogWith(TASK_DEF);
     const r = await emitToOps([
       t(S.DELETE, undefined, t(S.INSTANCE, 'mem://1')),
-    ], catalog, async () => 'Task', NS);
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.ops).toEqual([{ op: 'delete', class: 'Task', id: 'mem://1' }]);
   });
@@ -377,7 +441,7 @@ describe('emitToOps', () => {
       t(S.BATCH, undefined,
         t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(symbolName('title'), 'a')),
         t(S.DELETE, undefined, t(S.INSTANCE, 'mem://9'))),
-    ], catalog, async () => 'Task', NS);
+    ], catalog, async () => ({ ok: true as const, value: 'Task' }), NS);
     if (!r.ok) throw new Error(JSON.stringify(r.refusal));
     expect(r.value.ops).toHaveLength(2);
     expect(r.value.ops[0].op).toBe('create');

@@ -1,0 +1,251 @@
+{
+  "name": "adapter-refusals",
+  "agent": "did:test:alice",
+  "requires": [
+    "SIGNED"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "m"
+              },
+              {
+                "symbol": "PRIORITY",
+                "value": 3
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(TITLE<\"zzz\")"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-supported"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "PATTERN/<"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(TITLE>=\"a\")"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-supported"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "PATTERN/>="
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK{at<\"not-a-date\"}"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "PATTERN/at"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "UPDATE",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t"
+              },
+              {
+                "symbol": "REMOVE",
+                "children": [
+                  {
+                    "symbol": "TITLE",
+                    "value": "m"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-supported"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "UPDATE/REMOVE"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "UPDATE",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$t"
+              },
+              {
+                "symbol": "REMOVE",
+                "children": [
+                  {
+                    "symbol": "PRIORITY"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(PRIORITY)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": []
+      }
+    }
+  ]
+}

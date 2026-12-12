@@ -9,7 +9,8 @@
  *   FIELD = v                   -> where.FIELD : v        (equality)
  *   FIELD = {a,b}               -> where.FIELD : [a,b]    (IN)
  *   FIELD != v / set            -> where.FIELD : {not: v|[..]}
- *   bare FIELD child            -> where.FIELD : {some:{}}   (child present)
+ *   bare FIELD child            -> relation: {some:{}} /
+ *                                  scalar:   {contains:''}  (child present)
  *   ~(.*,FIELD)                 -> where.FIELD : {none:{}}   (child absent)
  *   FIELD | FIELD at field level -> where.OR : [..]
  *   FIELD/(<children>)          -> where.FIELD : {some: <inner where>}   (relation)
@@ -35,19 +36,23 @@ import {
 } from '@ad4m-spec/core';
 import {
   parsePattern, patternToAst, captureNames, type SemTable,
-  scanUnsupported, splitValueTests, type PatternAst, type ProvTest,
+  scanUnsupported, splitValueTests, parseEnvelope,
+  type PatternAst, type ProvTest,
 } from '@ad4m-spec/ceptr-binding';
 import { type ShapeCatalog, type ShapeEntry, type FieldMeta } from './shapes.js';
 
 // ---- the ModelQuery JSON wire shape (subset — see port.ts header) ----
 
 export type WhereOpValue = TreeValue | TreeValue[];
+/** WhereOps (rust model_query types.rs L28-65): `lt/lte/gt/gte` are f64
+ *  on the wire — a string operand never deserializes to Ops, it falls
+ *  to SubClause and matches nothing; `between` is a `[f64,f64]` pair. */
 export interface WhereOps {
   eq?: WhereOpValue;
   not?: WhereOpValue;
   in?: TreeValue[];
-  lt?: TreeValue; lte?: TreeValue; gt?: TreeValue; gte?: TreeValue;
-  between?: [TreeValue, TreeValue];
+  lt?: number; lte?: number; gt?: number; gte?: number;
+  between?: [number, number];
   contains?: TreeValue;
   author?: string | string[] | { not?: string | string[]; contains?: string };
   some?: WhereClause;
@@ -169,6 +174,16 @@ interface ItemOut {
   captures?: CapturePlan[];
 }
 
+/** "the field is present" — the executor's only scalar presence form is
+ *  a value operator that requires the link's triple and matches every
+ *  value: `CONTAINS(v, "")` (filtering.rs — `contains` fails closed on
+ *  the `Null` an absent property hydrates to). `some`/`none` are
+ *  relation quantifiers only — on a scalar they are declined and the
+ *  post-hydration filter then holds no row. */
+function presenceOps(meta: FieldMeta): WhereOps {
+  return meta.kind === 'relation' ? { some: {} } : { contains: '' };
+}
+
 /** One child-pattern element → a where-fragment and/or a capture plan entry. */
 function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
   switch (ast.kind) {
@@ -191,7 +206,7 @@ function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
         for (const sym of ast.symbols) {
           const meta = resolveField(ctx, sym);
           if (meta === undefined) return invalid(`PATTERN/${sym}`, `no such field`);
-          branches.push({ [meta.name]: { some: {} } });
+          branches.push({ [meta.name]: presenceOps(meta) });
         }
         return ok({ where: { OR: branches } });
       }
@@ -219,7 +234,7 @@ function itemOut(ast: PatternAst, ctx: Ctx): Res<ItemOut | undefined> {
         if (p.value.author !== undefined) ops.author = p.value.author;
         return ok({ where: { [meta.name]: ops } });
       }
-      const ops: WhereOps = { some: {} };
+      const ops: WhereOps = presenceOps(meta);
       if (p.value.author !== undefined) ops.author = p.value.author;
       return ok({ where: { [meta.name]: ops } });
     }
@@ -353,21 +368,22 @@ function groupOut(ast: Extract<PatternAst, { kind: 'group' }>, ctx: Ctx): Res<It
       authorFilter: p.value.author,
       ...(inner.kind === 'value' ? { valuesFilter: { values: inner.values, negated: inner.negated } } : {}),
     });
-    // a bare capture requires the field: {prop: {some:{}, author?}}
-    const ops: WhereOps = { some: {} };
-    if (p.value.author !== undefined) ops.author = p.value.author;
-    if (inner.kind === 'value') {
-      const single = inner.values.length === 1 ? inner.values[0] : inner.values;
-      if (inner.negated) ops.not = single;
-      else if (inner.values.length === 1) ops.eq = single;
-      else {
-        return ok({
-          capture: cp,
-          where: { OR: inner.values.map(v => ({ [meta.name]: { eq: v, ...(ops.author !== undefined ? { author: ops.author } : {}) } })) },
-        });
-      }
+    if (inner.kind === 'symbol') {
+      const ops: WhereOps = presenceOps(meta);
+      if (p.value.author !== undefined) ops.author = p.value.author;
+      return ok({ capture: cp, where: { [meta.name]: ops } });
     }
-    return ok({ capture: cp, where: { [meta.name]: ops } });
+    // a value capture's test implies presence — a `some` beside it would
+    // be declined on the executor (a quantifier may share ops with
+    // `author` only); `{eq:v}`/`{not:v}` on their own already require a
+    // matching link.
+    const single = inner.values.length === 1 ? inner.values[0] : inner.values;
+    if (inner.negated) return ok({ capture: cp, where: { [meta.name]: { not: single, ...(p.value.author !== undefined ? { author: p.value.author } : {}) } } });
+    if (inner.values.length === 1) return ok({ capture: cp, where: { [meta.name]: { eq: single, ...(p.value.author !== undefined ? { author: p.value.author } : {}) } } });
+    return ok({
+      capture: cp,
+      where: { OR: inner.values.map(v => ({ [meta.name]: { eq: v, ...(p.value.author !== undefined ? { author: p.value.author } : {}) } })) },
+    });
   }
 
   // <c:(A|B)> — a capture over a union of fields
@@ -381,7 +397,7 @@ function groupOut(ast: Extract<PatternAst, { kind: 'group' }>, ctx: Ctx): Res<It
     }
     return ok({
       capture: plan(metas),
-      where: { OR: metas.map(m => ({ [m.name]: { some: {} } })) },
+      where: { OR: metas.map(m => ({ [m.name]: presenceOps(m) })) },
     });
   }
 
@@ -394,9 +410,18 @@ function groupOut(ast: Extract<PatternAst, { kind: 'group' }>, ctx: Ctx): Res<It
 function mergeWhere(dst: WhereClause, src: WhereClause): void {
   for (const [k, v] of Object.entries(src)) {
     if (v === undefined) continue;
-    if (k === 'OR' || k === 'AND') {
-      const list = (dst[k] ??= [] as WhereClause[]) as WhereClause[];
+    if (k === 'AND') {
+      const list = (dst.AND ??= [] as WhereClause[]) as WhereClause[];
       (v as WhereClause[]).forEach(b => list.push(b));
+      continue;
+    }
+    if (k === 'OR') {
+      // two `|` groups in one pattern are a conjunction of disjunctions,
+      // `(A|B),(C|D)` — folding the second group's branches into the
+      // first `OR` would answer A|B|C|D. Once an OR is set, each next
+      // group goes into AND as its own clause.
+      if (dst.OR === undefined) dst.OR = v as WhereClause[];
+      else (dst.AND ??= []).push({ OR: v } as WhereClause);
       continue;
     }
     if (k === 'NOT') {
@@ -457,6 +482,11 @@ function rootBranches(ast: PatternAst): PatternAst[] {
 }
 
 // ---- the envelope ----
+//
+// The grammar itself (ORDER/LIMIT/OFFSET/COUNT/FOR + the refusal texts)
+// is `parseEnvelope` in ceptr-binding — shared with the evaluators.
+// What follows maps the parsed form onto the wire: capture keys become
+// property names, FOR clips land on their capture plans.
 
 interface ParsedEnv {
   orders: [string, 'ASC' | 'DESC'][];
@@ -465,99 +495,28 @@ interface ParsedEnv {
   count: boolean;
 }
 
-function parseOrderKey(c: Tree): Res<string> {
-  const key = get(c, S.KEY);
-  if (typeof key !== 'string') return invalid('ENVELOPE/ORDER/KEY', 'ORDER needs a KEY');
-  return ok(key);
-}
-
-function parseOrderDir(c: Tree): Res<'ASC' | 'DESC'> {
-  const dir = get(c, S.DIRECTION);
-  if (dir !== undefined && dir !== 'ascending' && dir !== 'descending') {
-    return invalid('ENVELOPE/ORDER/DIRECTION', `bad direction '${dir}'`);
-  }
-  return ok(dir === 'descending' ? 'DESC' : 'ASC');
-}
-
 function parseEnv(env: Tree | undefined, capNames: string[], plans: CapturePlan[]): Res<ParsedEnv> {
-  const out: ParsedEnv = { orders: [], count: false };
-  if (env === undefined) return ok(out);
-  for (const c of env.children ?? []) {
-    switch (c.symbol) {
-      case S.ORDER: {
-        const keyR = parseOrderKey(c);
-        if (!keyR.ok) return keyR;
-        const dirR = parseOrderDir(c);
-        if (!dirR.ok) return dirR;
-        const key = keyR.value;
-        let prop: string;
-        if (key === 'created') prop = 'createdAt';
-        else if (key === 'updated') prop = 'updatedAt';
-        else if (capNames.includes(key)) {
-          const plan = plans.find(p => p.name === key);
-          if (plan === undefined || plan.kind !== 'fields' || plan.props.length !== 1) {
-            return invalid('ENVELOPE/ORDER/KEY', `no single field behind capture '${key}'`);
-          }
-          prop = plan.props[0];
-        } else {
-          return invalid('ENVELOPE/ORDER/KEY', `no such capture or key '${key}'`);
-        }
-        out.orders.push([prop, dirR.value]);
-        break;
+  const parsed = parseEnvelope(env, capNames);
+  if ('symbol' in parsed) return bad(parsed);
+  const out: ParsedEnv = { orders: [], count: parsed.count };
+  if (parsed.limit !== undefined) out.limit = parsed.limit;
+  if (parsed.offset !== undefined) out.offset = parsed.offset;
+  for (const o of parsed.orders) {
+    let prop: string;
+    if (o.key === 'created') prop = 'createdAt';
+    else if (o.key === 'updated') prop = 'updatedAt';
+    else {
+      const plan = plans.find(p => p.name === o.key);
+      if (plan === undefined || plan.kind !== 'fields' || plan.props.length !== 1) {
+        return invalid('ENVELOPE/ORDER/KEY', `no single field behind capture '${o.key}'`);
       }
-      case S.LIMIT:
-        if (typeof c.value !== 'number' || c.value < 0) {
-          return invalid('ENVELOPE/LIMIT', 'LIMIT needs a non-negative number');
-        }
-        out.limit = c.value;
-        break;
-      case S.OFFSET:
-        if (typeof c.value !== 'number' || c.value < 0) {
-          return invalid('ENVELOPE/OFFSET', 'OFFSET needs a non-negative number');
-        }
-        out.offset = c.value;
-        break;
-      case S.COUNT:
-        out.count = true;
-        break;
-      case S.FOR: {
-        if (typeof c.value !== 'string' || !capNames.includes(c.value)) {
-          return invalid('ENVELOPE/FOR', `no such capture '${String(c.value)}'`);
-        }
-        const clip: NonNullable<CapturePlan['clip']> = { descending: false };
-        for (const f of c.children ?? []) {
-          if (f.symbol === S.ORDER) {
-            const keyR = parseOrderKey(f);
-            if (!keyR.ok) return keyR;
-            if (keyR.value !== 'created' && keyR.value !== 'updated') {
-              return invalid('ENVELOPE/FOR/ORDER/KEY',
-                `FOR orders capture statements by created/updated, not '${keyR.value}'`);
-            }
-            const dirR = parseOrderDir(f);
-            if (!dirR.ok) return dirR;
-            clip.orderKey = keyR.value;
-            clip.descending = dirR.value === 'DESC';
-          } else if (f.symbol === S.LIMIT) {
-            if (typeof f.value !== 'number' || f.value < 0) {
-              return invalid('ENVELOPE/FOR/LIMIT', 'LIMIT needs a non-negative number');
-            }
-            clip.limit = f.value;
-          } else if (f.symbol === S.OFFSET) {
-            if (typeof f.value !== 'number' || f.value < 0) {
-              return invalid('ENVELOPE/FOR/OFFSET', 'OFFSET needs a non-negative number');
-            }
-            clip.offset = f.value;
-          } else {
-            return notSupported(`ENVELOPE/FOR/${f.symbol}`);
-          }
-        }
-        const plan = plans.find(p => p.name === c.value);
-        if (plan !== undefined) plan.clip = clip;
-        break;
-      }
-      default:
-        return notSupported(`ENVELOPE/${c.symbol}`);
+      prop = plan.props[0];
     }
+    out.orders.push([prop, o.descending ? 'DESC' : 'ASC']);
+  }
+  for (const [capName, clip] of parsed.forClips) {
+    const plan = plans.find(p => p.name === capName);
+    if (plan !== undefined) plan.clip = clip;
   }
   return ok(out);
 }
@@ -647,7 +606,14 @@ export function patternToModelQuery(
     }
     const tc = p.value.timeCmp;
     if (tc !== undefined) {
-      where.createdAt = { [tc.op]: tc.time };
+      // the executor's lt/lte/gt/gte are f64; `createdAt` hydrates to an
+      // RFC 3339 string and `to_f64` reaches it — so an `at` test is an
+      // epoch-ms range on the hydrated timestamp.
+      const ms = Date.parse(tc.time);
+      if (Number.isNaN(ms)) {
+        return invalid('PATTERN/at', `at<"${tc.time}"> is not an RFC 3339 timestamp`);
+      }
+      where.createdAt = { [tc.op]: ms };
     }
   }
 
@@ -669,6 +635,22 @@ export function patternToModelQuery(
   for (const test of tests) {
     const meta = resolveField(ctx, test.field);
     if (meta === undefined) return invalid(`PATTERN/${test.field}`, 'no such field');
+    // lt/lte/gt/gte are f64 on the wire and `some`-style quantifiers the
+    // only ops a relation takes — a value test on a relation, or a
+    // non-numeric range operand, would deserialize to nothing the store
+    // can answer and return silence. Refuse instead.
+    if (meta.kind === 'relation') {
+      return notSupported(`PATTERN/${test.op}`,
+        `a '${test.op}' test on relation '${meta.name}' has no ModelQuery mapping`);
+    }
+    if (test.op === '~') {
+      if (typeof test.value !== 'string') {
+        return notSupported('PATTERN/~', `a '~' test needs a string operand, got ${JSON.stringify(test.value)}`);
+      }
+    } else if (typeof test.value !== 'number') {
+      return notSupported(`PATTERN/${test.op}`,
+        `a '${test.op}' range needs a numeric operand — string/time ranges have no ModelQuery form`);
+    }
     mergeWhere(where, { [meta.name]: { [TEST_OP[test.op]]: test.value } });
   }
 
@@ -689,7 +671,18 @@ export function patternToModelQuery(
 
   const query: ModelQueryJson = {};
   if (Object.keys(where).length > 0) query.where = where;
-  if (envRes.value.orders.length > 0) query.order = envRes.value.orders;
+  const orders = envRes.value.orders;
+  if (orders.length === 1 && orders[0][0] === 'updatedAt') {
+    // a single `updatedAt` key sorts in the store — by MIN(?timestamp),
+    // the EARLIEST statement — which is not what `ORDER updated` means.
+    // A second key makes the order non-pushable; the executor then sorts
+    // hydrated rows where `updatedAt` is the LATEST statement time —
+    // the honest spec meaning (model_query/query.rs order_fully_pushable
+    // vs sort_instances).
+    query.order = [['updatedAt', orders[0][1]], ['id', 'ASC']];
+  } else if (orders.length > 0) {
+    query.order = orders;
+  }
   if (envRes.value.limit !== undefined) query.limit = envRes.value.limit;
   if (envRes.value.offset !== undefined) query.offset = envRes.value.offset;
   if (envRes.value.count) query.count = true;

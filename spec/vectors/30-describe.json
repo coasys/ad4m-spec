@@ -303,6 +303,9 @@
                   },
                   {
                     "symbol": "RANGES"
+                  },
+                  {
+                    "symbol": "STRING_RANGES"
                   }
                 ]
               },

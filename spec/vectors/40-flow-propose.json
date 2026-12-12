@@ -272,7 +272,14 @@
                         "symbol": "PROPOSER",
                         "value": "did:test:alice"
                       },
-                      "..."
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "start"
+                      },
+                      {
+                        "symbol": "ID",
+                        "value": "$prop"
+                      }
                     ],
                     "provenance": {
                       "author": "did:test:alice"

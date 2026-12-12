@@ -18,4 +18,10 @@ export {
 
 export { patternToAst, type PatternAst, type ProvTest } from './pattern-ast.js';
 
+export {
+  parseEnvelope, askRecords,
+  type OrderClause, type ForClip, type ParsedEnvelope,
+  type MatchRecord, type MatchCtx, type RecordAccessors, type AskResult,
+} from './postmatch.js';
+
 export type { SemTable } from 'ceptr-js';

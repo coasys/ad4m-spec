@@ -123,7 +123,7 @@ ASK ( PATTERN /RUN/(.*,<t:OPEN_TRANSITION>,.*) )
 
 ## What works today
 
-`npm test` runs 195 checks (185 pass, 10 skipped — the skips are
+`npm test` runs 211 checks (198 pass, 13 skipped — the skips are
 capability-gated: a scope that truthfully doesn't claim a capability
 skips the vectors needing it). The
 **real AD4M executor** column is "not run" everywhere: the adapter is
@@ -134,28 +134,28 @@ translation layer and nothing more.
 | feature | memory scope | AD4M adapter (fake) | real executor | vectors |
 |---|---|---|---|---|
 | shapes: install, properties, relations, `READ`/`WRITABLE_BY` stored | ✅ | ✅ | not run | 01, 30, 55 |
-| instances: create, update SET/ADD/REMOVE, delete | ✅ | ✅ | not run | 02, 14–17 |
+| instances: create, update SET/ADD/REMOVE, delete | ✅ | ⚠️ `REMOVE F="v"` on a scalar has no conditional form → refused `not-supported`; an instance matching two equally specific classes refuses `invalid` rather than guessing | not run | 02, 14–17, 65 |
 | BATCH (atomic) + receipt ids | ✅ | ✅ | not run | 18, 19 |
 | EXPECT (pattern/handle hash pre-condition) | ✅ | ⚠️ pre-check, not atomic (GAPS) | not run | 20, 21 |
-| ASK: value/set/negated tests, `~(...)`, alternation | ✅ | ✅ | not run | 03–07 |
+| ASK: value/set/negated tests, `~(...)`, alternation (incl. OR-groups AND'd) | ✅ | ✅ | not run | 03–07, 64 |
 | ASK: nested relation patterns | ✅ | ✅ | not run | 08 |
 | ASK: repetition `*` | ✅ | ⚠️ star-capture idiom only | not run | 08, 56, 60 |
 | ASK: repetition `+`/`?`, walks `%`, `//` descend | ⚠️ claimed as capability (30), parsed by ceptr-js, no vector exercises them | ❌ no ModelQuery form | not run | — |
 | ASK: `!F`, `#` count tests | ⚠️ `!F` not pinned by a vector; ❌ `#` deferred | ❌ both | not run | — |
 | ASK: captures `<c:F>`, `*<c:X>`, unions | ✅ | ⚠️ star-capture idiom only | not run | 08, 41, 60 |
-| ASK: value tests `~` contains, `<`/`>` ranges | ✅ | ✅ | not run | 33, 34 |
+| ASK: value tests `~` contains, numeric `<`/`>` ranges | ✅ | ✅ — the wire type is f64; string/time ranges refuse `not-supported` (no silent empty answer) | not run | 33, 34, 34b |
 | ASK: provenance `by:$self`/`by:"did"` | ✅ | ✅ | not run | 25, 26, 48 |
 | ASK: provenance `at`, `level`, `by:role`, `by:<cap>` | ❌ deferred (parser accepts) | ❌ | not run | — |
 | ENVELOPE: ORDER/LIMIT/OFFSET/COUNT, FOR per capture | ✅ | ✅ | not run | 09–13 |
 | LIVE ask + CANCEL | ✅ | ✅ | not run | 22–24, 47 |
-| refusals: invalid / not-found / not-allowed / not-supported | ✅ | ✅ | not run | 27–29, 43, 49 |
+| refusals: invalid / not-found / not-allowed / not-supported / unavailable | ✅ | ✅ | not run | 27–29, 43, 49, 65 |
 | coexisting values (per-author SET on one field) | ✅ | ❌ executor `set` clobbers all authors | not run | 56, 57 |
 | reading rules `READ`, `WRITABLE_BY` | ⚠️ stored + DESCRIBE'd, not applied | ⚠️ same | not run | 55 |
 | flows: install, run, propose/accept/reject, consensus + REQUIRES + FROM_ROLE | ✅ | ✅ (guards → ModelQuery, one-way) | not run | 38–46, 48, 49 |
 | transition ACTIONS execute on fire | ✅ | ❌ `EXECUTED_ACTIONS` unclaimed (executor stores them, runs none) | not run | 58, 59, 62 |
 | open transitions (`OPEN_TRANSITION`, role-gated `MAY_ACCEPT`) | ✅ | ✅ derived client-side | not run | 60, 61 |
 | malformed flow actions refused at install | ✅ | ✅ | not run | 63 |
-| DESCRIBE: symbols, shapes, flows, capabilities | ✅ | ✅ — guards/actions surface as stored JSON (one-way) | not run | 30, 38, 55 |
+| DESCRIBE: symbols, shapes, flows, capabilities | ✅ | ✅ — guards/actions surface as stored JSON (one-way) | not run | 30, 30b, 38, 55 |
 | SIGNAL | ✅ | ✅ needs neighbourhood port | not run | 50, 51 |
 | RESOLVE (`mem` language) | ✅ | ✅ needs expression port | not run | 52 |
 | home scope (`/ME`, `/SCOPE`, JOIN/LEAVE) | ✅ | ✅ | not run | 53, 54 |
@@ -193,7 +193,7 @@ Ordered, top first:
 
 - [`spec/draft/`](spec/draft) — working draft 2 (markdown + PDF +
   sources + rendered figures, rebuildable).
-- [`spec/vectors/`](spec/vectors) — 63 conformance vectors, plain JSON,
+- [`spec/vectors/`](spec/vectors) — 68 conformance vectors, plain JSON,
   language-neutral.
 - [`spec/NOTES.md`](spec/NOTES.md) — implementation decisions and
   ambiguities.

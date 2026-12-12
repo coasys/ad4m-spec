@@ -310,6 +310,49 @@ backend) that needs real vocabulary URIs, not `spec://` minted ones:
   `EXECUTED_ACTIONS` marks a scope that actually runs ACTIONS —
   claimed by memory-scope only.
 
+### Open: the order rule of the fold, and actions under re-derivation
+
+*Corrected 12 Dec. An earlier version of this note said AD4M records
+fired edges and does not re-derive. That was wrong.*
+
+AD4M **re-derives** run state too. Read on `origin/dev`,
+`rust-executor/src/perspectives/flow_instance/mod.rs` and `fold/mod.rs`:
+the state "is computed, every time, from the signed links that exist on
+the graph right now". The recorded state is a cache the fold never
+reads. Fired marks (`flowFired`) are a per-replica index for UIs and are
+never an input to the fold (`pass.rs`). Retracting a vote that settled
+an edge moves the flow back; `accept.rs` states this as the semantics.
+
+So memory-scope and AD4M agree on re-derivation. They differ in the
+**order rule**:
+
+- **AD4M:** walk from the first state; out of each state take the
+  declared edge that reached quorum *earliest* (the n-th distinct
+  eligible voter's own timestamp, floored at the walk's arrival in that
+  state). Quorum belongs to an edge, not to a proposal. Where the
+  earliest edge would foreclose another equally settled one, the walk
+  stops and reports the state as contested.
+- **memory-scope today:** folds proposals in creation order.
+
+Observable consequence, reproducible with the vectors' grammar: n=2 on
+`b` and `c`; Alice proposes b, then c; Bob accepts c (state `c`); Bob
+then accepts the older b proposal. memory-scope moves to `b`. Under
+AD4M's rule the edge to `c` settled first and stays taken.
+
+**To do:** change memory-scope to AD4M's earliest-settled-edge rule and
+pin it with vectors.
+
+Still open:
+
+1. **Actions under re-derivation.** memory-scope runs a transition's
+   ACTIONS once per firing (`firedActions`). If a vote is retracted and
+   the state moves back, what an action already wrote stays. AD4M does
+   not run actions yet, so nothing answers this today.
+2. **Guards.** In memory-scope, REQUIRES is re-evaluated at derive
+   time, so an instance edited after the transition can move the state
+   back. How AD4M's fold treats a guard that stops holding was not
+   read.
+
 ### SIGNAL + RESOLVE (memory-scope)
 
 - **Subscribing to a tag is `on('signal:<tag>', listener)`** — the

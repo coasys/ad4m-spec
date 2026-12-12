@@ -108,6 +108,14 @@ export interface SharedFake {
    *  what `joinFromUrl` resolves against. */
   neighbourhoods: Map<string, string>;
   nhCounter: number;
+  /** When true, subscription updates go out as `{ids, upsert,
+   *  totalCount}` diffs — the other wire form LiveQuery.update carries
+   *  (the default is a whole `result` per revision). */
+  diffUpdates?: boolean;
+  /** Fired inside `subscribe` after the subscription is registered but
+   *  before its first result is computed — a test can commit a write
+   *  here to exercise "an update lands while subscribe is in flight". */
+  onBeforeSubscribeResult?: (subscriptionId: string) => void;
 }
 
 export function createSharedFake(): SharedFake {
@@ -155,10 +163,10 @@ const FLOW_PROPOSAL_SHAPE: ShapeJson = {
     { path: 'ad4m://flow/instance', name: 'flowInstance', min_count: 1, max_count: 1 },
     { path: 'ad4m://flow/from_state', name: 'fromState', min_count: 1, max_count: 1 },
     { path: 'ad4m://flow/to_state', name: 'toState', min_count: 1, max_count: 1 },
-    { path: 'ad4m://flow/proposer', name: 'proposer', min_count: 1, max_count: 1 },
+    { path: 'ad4m://flow/proposer', name: 'proposer', min_count: 1, max_count: 1, getter: 'ad4m://getter/self-authorship' },
     { path: 'ad4m://flow/rationale', name: 'rationale' },
     { path: 'ad4m://flow/nonce', name: 'nonce' },
-    { path: 'ad4m://acceptedBy', name: 'acceptedBy', collection: true },
+    { path: 'ad4m://acceptedBy', name: 'acceptedBy', collection: true, getter: 'ad4m://getter/self-authorship' },
   ],
 };
 const FLOW_CLASS_SHAPES: Record<string, ShapeJson> = {
@@ -221,11 +229,27 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return out;
   }
 
+  /** `subjectClassesOf` (subject_classes_of.rs): membership is
+   *  STRUCTURAL and not exclusive — a URI conforms to every class whose
+   *  required triples it carries. Required triples = flags with a fixed
+   *  value + required properties (`min_count >= 1`, no getter); ordering
+   *  is most-specific-first (more required triples), ties alphabetical.
+   *  A URI no registered class matches is absent from the answer. */
   async subjectClassesOf(uris: string[]): Promise<Record<string, string[]>> {
     const out: Record<string, string[]> = {};
+    const classes = [...this.shared.shapeReg.values()]
+      .map(e => ({ name: localName(e.json.target_class), triples: requiredTriples(e.json) }))
+      .filter(c => c.triples !== undefined && c.triples.length > 0);
     for (const u of uris) {
       const inst = this.shared.instances.get(u);
-      if (inst) out[u] = [inst.classIri];
+      if (inst === undefined) continue;
+      const matched = classes.filter(c => c.triples!.every(tr =>
+        tr.value !== undefined
+          ? inst.links.some(l => l.data.predicate === tr.path && l.data.target === tr.value)
+          : inst.links.some(l => l.data.predicate === tr.path && l.data.source === inst.id)));
+      matched.sort((a, b) => b.triples!.length - a.triples!.length
+        || a.name.localeCompare(b.name));
+      if (matched.length > 0) out[u] = matched.map(c => c.name);
     }
     return out;
   }
@@ -254,9 +278,10 @@ export class FakePerspective implements Ad4mPerspectivePort,
     }
     if (query.order !== undefined && query.order.length > 0) {
       const orders = query.order;
+      const post = !(orders.length === 1 && this.orderPushable(names, orders[0][0]));
       list = [...list].sort((a, b) => {
         for (const [key, dir] of orders) {
-          const ka = this.orderKey(a, key), kb = this.orderKey(b, key);
+          const ka = this.orderKey(a, key, post), kb = this.orderKey(b, key, post);
           if (ka === undefined && kb === undefined) continue;
           if (ka === undefined) return 1;
           if (kb === undefined) return -1;
@@ -276,11 +301,16 @@ export class FakePerspective implements Ad4mPerspectivePort,
     };
   }
 
-  private orderKey(inst: FakeInstance, key: string): TreeValue | undefined {
+  /** `order` semantics split two ways on the executor
+   *  (model_query/query.rs `order_fully_pushable`): a SINGLE pushable key
+   *  sorts in the store — `timestamp`/`createdAt`/`updatedAt` all map to
+   *  `MIN(?timestamp)`, the EARLIEST link time — while several keys, or
+   *  one it cannot push, sort the hydrated rows afterwards, where
+   *  `updatedAt` is the LATEST link time. `post` selects which read. */
+  private orderKey(inst: FakeInstance, key: string, post: boolean): TreeValue | undefined {
     switch (key) {
-      case 'createdAt': return this.createdAt(inst);
-      case 'updatedAt': return this.updatedAt(inst);
-      case 'timestamp': return this.createdAt(inst);
+      case 'createdAt': case 'timestamp': return this.createdAt(inst);
+      case 'updatedAt': return post ? this.updatedAt(inst) : this.createdAt(inst);
       case 'author': return this.author(inst);
       case 'id': case 'baseExpression': return inst.id;
       default: {
@@ -291,6 +321,18 @@ export class FakePerspective implements Ad4mPerspectivePort,
         return decodeLiteral(rows[0].data.target);
       }
     }
+  }
+
+  /** Can the store sort by `key` on every queried class? — timestamp
+   *  synonyms and non-collection properties only (query.rs
+   *  `order_fully_pushable`; the `$`-projection and relation-path forms
+   *  the adapter never emits are not mirrored). */
+  private orderPushable(names: string[], key: string): boolean {
+    if (key === 'timestamp' || key === 'createdAt' || key === 'updatedAt') return true;
+    return names.every(n => {
+      const p = this.shared.shapeReg.get(n)?.json.properties.find(p => p.name === key);
+      return p !== undefined && !isCollectionProp(p);
+    });
   }
 
   private propOf(inst: FakeInstance, name: string): PropertyShapeJson | undefined {
@@ -351,43 +393,53 @@ export class FakePerspective implements Ad4mPerspectivePort,
   }
 
   private matchValue(v: TreeValue | undefined, cond: FieldCondition): boolean {
-    if (v === undefined) return false;
     if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
-      const ops = cond as WhereOps;
-      return this.valueOpsSatisfy(v, ops, undefined);
+      // not a valid `WhereOps` (unknown keys or wrong operand types) →
+      // untagged serde falls through to `SubClause`, and a SubClause under
+      // an instance key matches nothing (filtering.rs `matches_condition`).
+      if (!isWhereOpsShape(cond)) return false;
+      if (v === undefined) return false;
+      return this.matchesOps(v, cond as WhereOps);
     }
     const values = Array.isArray(cond) ? cond : [cond];
-    return values.some(x => x === v);
+    return v !== undefined && values.some(x => condValEq(v, x));
   }
 
   /** The ops of a where-field condition hold on ONE link (eq/not/etc on
-   *  the decoded target, author on the link's author, some on the
-   *  target instance). `PropertyCondition` forms a flow `ModelQuery`
-   *  uses — `{equals}`, `{in}`, `{exists}`, `{matches}` — land here
-   *  too. */
+   *  the decoded target, author on the link's author, some/none on the
+   *  target instance). Mirrors the executor's two failure modes the
+   *  adapter must not paper over:
+   *    - a condition object that is not a valid `WhereOps` deserializes
+   *      as `SubClause` and matches NOTHING (filtering.rs:187) — the
+   *      `equals`/`in`/`exists`/`matches` of a flow `PropertyCondition`
+   *      are not `WhereOps` keys and meet that fate here;
+   *    - `some`/`none` compile only for relation properties
+   *      (sparql_builder.rs relation arm); on a scalar property the leaf
+   *      is declined and the post-hydration filter fails closed on the
+   *      quantifier (`matches_ops` L237) — the query returns no rows. */
   private matchProp(inst: FakeInstance, prop: PropertyShapeJson, cond: FieldCondition): boolean {
     const rows = this.linksOf(inst, prop);
     if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
-      const ops = cond as WhereOps & { equals?: unknown; exists?: true; matches?: string };
-      const keys = Object.keys(ops);
-      if (keys.length === 0) return true;
-      if (ops.exists === true) return rows.length > 0;
-      if (ops.matches !== undefined) {
-        return rows.some(l => {
-          const v = decodeLiteral(l.data.target);
-          try {
-            return typeof v === 'string' && new RegExp(String(ops.matches), 'i').test(v);
-          } catch { return false; }
-        });
+      if (!isWhereOpsShape(cond)) return false;
+      const ops = cond as WhereOps;
+      if (ops.some !== undefined || ops.none !== undefined) {
+        // quantifiers exist only on relations; a scalar property carrying
+        // one is declined, and the post-filter then holds no row
+        if (!isRelationProp(prop)) return false;
+        // `some`+`none` has no single reading — declined; a value operator
+        // beside a quantifier would be dropped on the way out — declined
+        if (ops.some !== undefined && ops.none !== undefined) return false;
+        if (ops.not !== undefined || ops.eq !== undefined || ops.contains !== undefined
+            || ops.between !== undefined || ops.lt != null || ops.lte != null
+            || ops.gt != null || ops.gte != null) return false;
+        const inner = (ops.some ?? ops.none) as WhereClause;
+        const hit = rows.some(l => this.linkSatisfies(inst, prop, l, inner, ops));
+        return ops.none !== undefined ? !hit : hit;
       }
-      if (ops.none !== undefined) {
-        return !rows.some(l => this.linkSatisfies(inst, prop, l, ops.none as WhereClause, ops));
-      }
-      const inner = ops.some !== undefined ? ops.some as WhereClause : undefined;
-      return rows.some(l => this.linkSatisfies(inst, prop, l, inner, ops));
+      return rows.some(l => this.linkSatisfies(inst, prop, l, undefined, ops));
     }
     const values = Array.isArray(cond) ? cond : [cond];
-    return rows.some(l => values.some(v => v === decodeLiteral(l.data.target)));
+    return rows.some(l => values.some(v => condValEq(decodeLiteral(l.data.target), v)));
   }
 
   private linkSatisfies(
@@ -396,7 +448,16 @@ export class FakePerspective implements Ad4mPerspectivePort,
   ): boolean {
     if (ops.author !== undefined && !matchAuthor(row.author, ops.author)) return false;
     const value = decodeLiteral(row.data.target);
-    if (!this.valueOpsSatisfy(value, ops, row)) return false;
+    // `author`/`some`/`none` are link/clause conditions, consumed here —
+    // the value ops are what remain (`matches_ops` would fail closed on
+    // the stripped keys, which is why they cannot reach it).
+    const { author: _a, some: _s, none: _n, ...valueOps } = ops;
+    // a scalar property's ops COMPILE into SPARQL (sparql_builder Ops
+    // arm — value ops on `STR(?v)`/`parse_literal(?v)`); a relation's
+    // op leaf declines and the post-hydration filter runs instead. The
+    // two disagree once: `xsd:double` does not read RFC 3339 while the
+    // Rust `to_f64` does.
+    if (!this.matchesOps(value, valueOps as WhereOps, !isRelationProp(prop))) return false;
     if (inner !== undefined) {
       if (Object.keys(inner).length === 0) return true;
       const target = this.shared.instances.get(row.data.target);
@@ -409,39 +470,69 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return true;
   }
 
-  private valueOpsSatisfy(v: TreeValue, ops: WhereOps, _row: FakeLink | undefined): boolean {
-    const o = ops as WhereOps & { equals?: unknown };
-    if (o.equals !== undefined) {
-      const eqs = Array.isArray(o.equals) ? o.equals : [o.equals];
-      if (!eqs.some(x => x === v)) return false;
-    }
+  /** `matches_ops` (filtering.rs L212-409) + the compiled scalar leaf
+   *  (sparql_builder Ops arm L2023-2155). `some`/`none`/`author` fail
+   *  closed post-hydration; `eq` is malformed beside another operator.
+   *  `lt/lte/gt/gte/between` are f64-only on the wire.
+   *
+   *  `compiled` distinguishes whose coercion applies:
+   *   - a compiled scalar leaf compares `STR(?v)` — `contains` is a
+   *     substring test over the value's string form, and numeric ops go
+   *     through `xsd:double`, which reads numeric strings but NOT
+   *     RFC 3339 (a date string under `lt` simply does not bind);
+   *   - a declined leaf / an instance key (`id`, `createdAt`…) falls to
+   *     `matches_ops` — `contains` is substring-on-string only, and the
+   *     value side coerces via `to_f64`, which DOES parse RFC 3339 →
+   *     epoch ms. */
+  private matchesOps(v: TreeValue, ops: WhereOps, compiled: boolean = false): boolean {
+    if (ops.some !== undefined || ops.none !== undefined
+        || ops.author !== undefined) return false;
     if (ops.eq !== undefined) {
-      const eqs = Array.isArray(ops.eq) ? ops.eq : [ops.eq];
-      if (!eqs.some(x => x === v)) return false;
+      const other = ops.not !== undefined || ops.contains !== undefined
+        || ops.between !== undefined || ops.lt != null || ops.lte != null
+        || ops.gt != null || ops.gte != null;
+      if (other) return false;
+      // `eq_normalized` unwraps an ops-shaped operand into the ops
+      // themselves (`{eq:{lt:5}}` ≡ `{lt:5}`); a clause-shaped operand is
+      // a SubClause — matches nothing.
+      const eq = ops.eq as unknown;
+      if (eq !== null && typeof eq === 'object' && !Array.isArray(eq)) {
+        return isWhereOpsShape(eq) ? this.matchesOps(v, eq as WhereOps, compiled) : false;
+      }
+      return (Array.isArray(eq) ? eq : [eq]).some(x => condValEq(v, x));
     }
     if (ops.not !== undefined) {
       const ns = Array.isArray(ops.not) ? ops.not : [ops.not];
-      if (ns.some(x => x === v)) return false;
+      if (ns.some(x => condValEq(v, x as TreeValue))) return false;
     }
-    if (ops.in !== undefined) {
-      if (!ops.in.some(x => x === v)) return false;
+    const numOps = (ops.lt ?? undefined) !== undefined || (ops.lte ?? undefined) !== undefined
+      || (ops.gt ?? undefined) !== undefined || (ops.gte ?? undefined) !== undefined
+      || ops.between !== undefined;
+    // xsd:double reads numeric strings; to_f64 additionally reads RFC 3339
+    const n = compiled ? strictNum(v) : toF64(v);
+    if (n !== undefined) {
+      if (ops.lt != null && !(n < ops.lt)) return false;
+      if (ops.lte != null && !(n <= ops.lte)) return false;
+      if (ops.gt != null && !(n > ops.gt)) return false;
+      if (ops.gte != null && !(n >= ops.gte)) return false;
+      if (ops.between !== undefined && ops.between[0] != null && ops.between[1] != null
+          && !(n >= ops.between[0]! && n <= ops.between[1]!)) return false;
+    } else if (numOps) {
+      // a non-numeric value under a numeric comparator — no match
+      return false;
     }
-    if (v === null) return false;
-    if (ops.between !== undefined) {
-      const [lo, hi] = ops.between;
-      if (lo == null || hi == null || !(v >= lo && v <= hi)) return false;
-    }
-    if (ops.lt != null && !(v < ops.lt)) return false;
-    if (ops.lte != null && !(v <= ops.lte)) return false;
-    if (ops.gt != null && !(v > ops.gt)) return false;
-    if (ops.gte != null && !(v >= ops.gte)) return false;
     if (ops.contains !== undefined) {
-      // executor semantics: string contains, ignoring case
-      if (!(typeof v === 'string' && typeof ops.contains === 'string'
-        && v.toLowerCase().includes(ops.contains.toLowerCase()))) return false;
-    }
-    if (ops.some !== undefined && Object.keys(ops.some).length > 0) {
-      // handled in linkSatisfies
+      const c = ops.contains;
+      const needle = (typeof c === 'string' ? c : JSON.stringify(c)).toLowerCase();
+      if (compiled) {
+        // CONTAINS(LCASE(STR(?v))) — the value's string form, whatever
+        // its type (number 5 → "5"); an absent link never binds ?v.
+        const str = typeof v === 'string' ? v : JSON.stringify(v);
+        return (str ?? 'null').toLowerCase().includes(needle);
+      }
+      if (typeof v === 'string') return v.toLowerCase().includes(needle);
+      if (Array.isArray(v)) return v.some(item => item === c);
+      return false;
     }
     return true;
   }
@@ -461,8 +552,11 @@ export class FakePerspective implements Ad4mPerspectivePort,
     const links: Record<string, FakeLink[]> = {};
     for (const p of shape?.properties ?? []) {
       if (p.name === undefined) continue;
-      const rows = this.linksOf(inst, p);
-      if (linkProps?.includes(p.name)) links[p.name] = rows;
+      const raw = this.linksOf(inst, p);
+      if (linkProps?.includes(p.name)) links[p.name] = raw;
+      // the hydrated VALUE goes through the property's getter
+      // (`__links` is the raw decorated rows — links.rs);
+      const rows = getterRows(raw, p.getter);
       const vals = rows.map(r => decodeLiteral(r.data.target));
       if (vals.length === 0) continue;
       out[p.name] = p.collection === true ? vals : vals.length === 1 ? vals[0] : vals;
@@ -575,9 +669,9 @@ export class FakePerspective implements Ad4mPerspectivePort,
       proof: { key: 'fake', signature: 'fake', valid: true, invalid: false },
       status: null,
     });
-    const isCollection = (p: PropertyShapeJson) => p.collection === true || (p.max_count ?? 0) !== 1;
-
-    // executor order: set, then remove, then add
+    // executor order: set, then remove, then add (mut.rs L951-1089).
+    // `remove`/`add` go through `collection_targets` — collections only;
+    // on a scalar property the op errors instead of writing anything.
     for (const [name, v] of Object.entries(op.set ?? {})) {
       const p = propNamed(name);
       inst.links = inst.links.filter(l => l.data.predicate !== p.path);
@@ -586,17 +680,22 @@ export class FakePerspective implements Ad4mPerspectivePort,
     }
     for (const [name, vs] of Object.entries(op.remove ?? {})) {
       const p = propNamed(name);
+      if (!isCollectionProp(p)) {
+        throw new PortError(
+          { kind: 'notCollection', class_name: op.class, property: name },
+          `remove on non-collection property ${name}`);
+      }
       inst.links = inst.links.filter(l =>
         !(l.data.predicate === p.path && vs.some(v => encodeTarget(v) === l.data.target)));
     }
     for (const [name, vs] of Object.entries(op.add ?? {})) {
       const p = propNamed(name);
-      if (!isCollection(p)) {
-        inst.links = inst.links.filter(l => l.data.predicate !== p.path);
-        if (vs.length > 0) inst.links.push(newLink(p, vs[vs.length - 1]));
-      } else {
-        for (const v of vs) inst.links.push(newLink(p, v));
+      if (!isCollectionProp(p)) {
+        throw new PortError(
+          { kind: 'notCollection', class_name: op.class, property: name },
+          `add on non-collection property ${name}`);
       }
+      for (const v of vs) inst.links.push(newLink(p, v));
     }
     const errors: unknown[] = [];
     for (const p of shape.properties) {
@@ -637,6 +736,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     this.ensureFlowShapes(Array.isArray(query.className) ? query.className : [query.className]);
     const subscriptionId = `sub-${++this.shared.subCounter}`;
     this.shared.subs.set(subscriptionId, { query, revision: 0 });
+    this.shared.onBeforeSubscribeResult?.(subscriptionId);
     const result = await this.modelQuery(query.className, query.queryJson);
     return { subscriptionId, result, revision: 0 };
   }
@@ -662,7 +762,14 @@ export class FakePerspective implements Ad4mPerspectivePort,
       void this.modelQuery(sub.query.className, sub.query.queryJson)
         .then(result => {
           sub.revision += 1;
-          const update: QueryUpdate = { subscriptionId: id, revision: sub.revision, result };
+          const update: QueryUpdate = this.shared.diffUpdates
+            ? {
+              subscriptionId: id, revision: sub.revision,
+              ids: result.instances.map((i: { id: string }) => i.id),
+              upsert: result.instances,
+              totalCount: result.totalCount,
+            }
+            : { subscriptionId: id, revision: sub.revision, result };
           for (const l of this.shared.updateListeners) l(update);
         });
     }
@@ -798,22 +905,24 @@ export class FakePerspective implements Ad4mPerspectivePort,
   private propLinkValue(inst: FakeInstance, name: string): string | undefined {
     const p = this.propOf(inst, name);
     if (p === undefined) return undefined;
-    const rows = this.linksOf(inst, p);
+    const rows = getterRows(this.linksOf(inst, p), p.getter);
     if (rows.length === 0) return undefined;
     const v = decodeLiteral(rows[0].data.target);
     return typeof v === 'string' ? v : undefined;
   }
 
   /** Distinct voters: the proposer plus every `ad4m://acceptedBy` link
-   *  whose author is the DID it names (the self-authorship rule). */
+   *  the getter admits — signed by the DID it names, `proof.valid`
+   *  (atom/mod.rs L266: `author == did || person == did`; the
+   *  device-signed `person` case has no fake key layer to mirror). */
   private votersOf(proposal: FakeInstance): string[] {
     const voters: string[] = [];
     const proposer = this.propLinkValue(proposal, 'proposer');
     if (proposer !== undefined) voters.push(proposer);
     const p = this.propOf(proposal, 'acceptedBy');
-    for (const l of p !== undefined ? this.linksOf(proposal, p) : []) {
+    for (const l of getterRows(p !== undefined ? this.linksOf(proposal, p) : [], p?.getter)) {
       const did = decodeLiteral(l.data.target);
-      if (l.author === did && typeof did === 'string' && !voters.includes(did)) {
+      if (typeof did === 'string' && !voters.includes(did)) {
         voters.push(did);
       }
     }
@@ -838,7 +947,8 @@ export class FakePerspective implements Ad4mPerspectivePort,
     };
     const where: WhereClause = {};
     for (const [k, v] of Object.entries(mq.where ?? {})) {
-      where[k] = substitute(v) as FieldCondition;
+      const c = propertyConditionToWhere(v);
+      where[k] = (typeof c === 'string' ? substitute(c) : c) as FieldCondition;
     }
     const iri = this.shared.shapeReg.get(mq.className)?.json.target_class;
     if (iri === undefined) return [];
@@ -882,17 +992,24 @@ export class FakePerspective implements Ad4mPerspectivePort,
 
   /** The executor's fold: proposals in creation order; one fires when
    *  its FROM_STATE is current, the target state's REQUIRES holds, and
-   *  the target's consensusRule counts enough distinct qualifying DIDs. */
-  private deriveState(inst: FakeInstance): string {
+   *  the target's consensusRule counts enough distinct qualifying DIDs.
+   *  `fired` marks that at least one proposal moved the run — a mint
+   *  whose fold consumed nothing has never been derived, which
+   *  `flowStates` reports as `currentState: null` ("stands at the first
+   *  state"). `undefined` means the run's flow cannot be read here —
+   *  the engine would not have derived this instance either, so
+   *  `flowStates` omits the entry rather than inventing a state. */
+  private deriveState(inst: FakeInstance): { state: string; fired: boolean } | undefined {
     const flowUri = this.runFlowUri(inst);
     const stored = flowUri !== undefined ? this.flowOfUri(flowUri) : undefined;
-    if (stored === undefined) return '';
+    if (stored === undefined) return undefined;
     const def = stored.def;
-    if (def.states.length === 0) return '';
+    if (def.states.length === 0) return undefined;
     const initial = [...def.states].sort(
       (a, b) => a.value - b.value || (a.name < b.name ? -1 : 1))[0].name;
     const base = this.runSubject(inst);
     let current = initial;
+    let fired = false;
     for (const p of this.proposalsOf(inst)) {
       const from = this.propLinkValue(p, 'fromState');
       const to = this.propLinkValue(p, 'toState');
@@ -902,8 +1019,9 @@ export class FakePerspective implements Ad4mPerspectivePort,
       if (!this.stateRequiresMet(stored, to, base, inst.id)) continue;
       if (!this.consensusMet(stored, toDef.consensus, this.votersOf(p), base, inst.id)) continue;
       current = to;
+      fired = true;
     }
-    return current;
+    return { state: current, fired };
   }
 
   /** The REQUIRES JSON stored on a state URI (decoded off the def tree:
@@ -951,7 +1069,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     if (stored === undefined) {
       throw this.flowRefusal({ kind: 'no-instance', instance: instanceUri });
     }
-    const current = this.deriveState(inst);
+    const current = this.deriveState(inst)?.state ?? '';
     if (!stored.def.transitions.some(tr => tr.fromState === current && tr.toState === toState)) {
       throw this.flowRefusal({ kind: 'not-reachable', from: current, to: toState });
     }
@@ -1008,7 +1126,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     if (!this.consensusMet(stored, toDef?.consensus, this.votersOf(proposal), base, inst.id)) {
       return undefined;
     }
-    if (this.deriveState(inst) !== to) return undefined;
+    if (this.deriveState(inst)?.state !== to) return undefined;
     return {
       instanceUri: inst.id, fromState: from, toState: to,
       voters: this.votersOf(proposal), contributingProposalUris: [proposalUri],
@@ -1081,8 +1199,17 @@ export class FakePerspective implements Ad4mPerspectivePort,
       .filter(i => instances === undefined || instances.includes(i.id));
     const out: FlowStateEntry[] = [];
     for (const inst of rows) {
-      const s = this.deriveState(inst);
-      out.push({ instance: inst.id, currentState: s === '' ? null : s, derivedAt: this.now() });
+      const d = this.deriveState(inst);
+      // FlowStateEntry.currentState (PerspectiveProxy.ts L452): null =
+      // seeded at mint, not derived yet — the run stands at its flow's
+      // first state. A flow this agent cannot read was never derived
+      // here — the entry is missing, the same signal.
+      if (d === undefined) continue;
+      out.push({
+        instance: inst.id,
+        currentState: d.fired ? d.state : null,
+        derivedAt: this.now(),
+      });
     }
     return out;
   }
@@ -1180,15 +1307,176 @@ function matchAuthor(author: string | undefined, cond: unknown): boolean {
   if (typeof cond === 'string') return author === cond;
   if (Array.isArray(cond)) return cond.includes(author);
   if (cond !== null && typeof cond === 'object') {
-    const c = cond as { not?: string | string[]; contains?: string };
+    // link_author.rs L241-288: an author condition is `{not}` or
+    // `{contains}` — anything else the leaf cannot answer and the
+    // post-hydration filter fails closed on (`matches_ops`: author → false)
+    const c = cond as Record<string, unknown>;
+    const keys = Object.keys(c);
+    if (keys.length === 0 || keys.some(k => k !== 'not' && k !== 'contains')) return false;
     if (c.not !== undefined) {
       const ns = Array.isArray(c.not) ? c.not : [c.not];
+      if (!ns.every(x => typeof x === 'string')) return false;
       if (author !== undefined && ns.includes(author)) return false;
     }
-    if (c.contains !== undefined && !(author?.includes(c.contains) ?? false)) return false;
+    if (c.contains !== undefined) {
+      if (typeof c.contains !== 'string') return false;
+      if (!(author?.includes(c.contains) ?? false)) return false;
+    }
     return true;
   }
   return false;
+}
+
+// ---- the executor's where evaluation, mirrored ----
+
+/** `WhereOps`'s serde surface (model_query/types.rs L28-65):
+ *  `deny_unknown_fields` + typed operands — `lt/lte/gt/gte` f64-or-null,
+ *  `between` exactly `[f64,f64]`-or-null, `some`/`none` clause-objects-or-
+ *  null, `not`/`contains`/`eq`/`author` any JSON. A condition object that
+ *  fails any of these falls through to `SubClause` — which under a
+ *  property or an instance key matches nothing. */
+function isWhereOpsShape(cond: unknown): boolean {
+  if (cond === null || typeof cond !== 'object' || Array.isArray(cond)) return false;
+  for (const [k, v] of Object.entries(cond)) {
+    switch (k) {
+      case 'not': case 'contains': case 'eq': case 'author':
+        break;
+      case 'lt': case 'lte': case 'gt': case 'gte':
+        if (v !== null && typeof v !== 'number') return false;
+        break;
+      case 'between':
+        if (v !== null && !(Array.isArray(v) && v.length === 2
+          && typeof v[0] === 'number' && typeof v[1] === 'number')) return false;
+        break;
+      case 'some': case 'none':
+        if (v !== null && (typeof v !== 'object' || Array.isArray(v))) return false;
+        break;
+      default:
+        return false;
+    }
+  }
+  return true;
+}
+
+/** `to_f64` (utils.rs L280): numbers; numeric strings (strict — the
+ *  whole string parses, like Rust's `f64::from_str`); RFC 3339 strings
+ *  to epoch ms. Everything else is not a number. */
+function toF64(v: TreeValue | undefined): number | undefined {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string' || v.trim() === '') return undefined;
+  const n = Number(v);
+  if (!Number.isNaN(n)) return n;
+  if (/^\d{4}-\d{2}-\d{2}[Tt ]/.test(v)) {
+    const ms = Date.parse(v);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return undefined;
+}
+
+/** `xsd:double` — the compiled leaf's coercion: numbers and numeric
+ *  strings only. RFC 3339 does NOT cast (an ISO string under a numeric
+ *  op leaves the value unbound — the row drops). */
+function strictNum(v: TreeValue | undefined): number | undefined {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string' || v.trim() === '') return undefined;
+  const n = Number(v);
+  return Number.isNaN(n) ? undefined : n;
+}
+
+/** Typed equality the executor's value arms use: strings compare as
+ *  strings, numbers through `to_f64` (which also reaches ISO strings and
+ *  numeric-looking strings — the timestamp-vs-epoch-ms crossing), bools
+ *  and null strictly. */
+function condValEq(v: TreeValue | undefined, c: TreeValue | undefined): boolean {
+  if (typeof v === 'string' && typeof c === 'string') return v === c;
+  if (typeof c === 'number') {
+    const n = toF64(v);
+    return n !== undefined && Math.abs(n - c) < Number.EPSILON;
+  }
+  return v === c;
+}
+
+/** A link-typed property (`is_relation`, shape.rs L283): declared with
+ *  `relationKind`, a `class`, or a `targetClassName`. Quantifiers and
+ *  relation hydration exist only on these. */
+function isRelationProp(p: PropertyShapeJson): boolean {
+  return p.relation_kind !== undefined || p.class !== undefined || p.target_class_name !== undefined;
+}
+
+/** `is_collection` (shape.rs L299): every relation, plus a scalar marked
+ *  `CollectionShape` — the only props `add`/`remove` may target. */
+function isCollectionProp(p: PropertyShapeJson): boolean {
+  return isRelationProp(p) || p.collection === true;
+}
+
+/** A flow `ModelQuery`'s `PropertyCondition` (SHACLFlow.ts L32-39):
+ *  shorthand / `{equals}` / `{in: one_of}` — substituted into the where
+ *  the evaluator compiles. `{exists}`/`{matches}` BAIL at
+ *  `where_condition` (flow_evaluator.rs L596 — "not supported by
+ *  model_query"), so a guard carrying them errors rather than
+ *  mis-answering; anything else malformed bails the same way. */
+function propertyConditionToWhere(cond: unknown): unknown {
+  if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
+    const keys = Object.keys(cond);
+    const o = cond as Record<string, unknown>;
+    if (keys.length === 1 && 'equals' in o) return o.equals;
+    if (keys.length === 1 && 'in' in o) return o.in;
+    throw new PortError(
+      { kind: 'invalidQuery' },
+      'PropertyCondition supports equals/in/shorthand only (exists/matches are not supported by model_query)');
+  }
+  return cond;
+}
+
+/** `required_triples` (subject_classes_of.rs L170): a flag with a fixed
+ *  value contributes `(predicate, value)`; a required non-getter
+ *  property contributes `(predicate, presence)`. Abstract shapes are
+ *  not subject classes; a class with no required triples matches every
+ *  URI — the executor drops it as "the absence of an answer". */
+function requiredTriples(json: ShapeJson): { path: string; value?: string }[] | undefined {
+  if (json.abstract === true) return undefined;
+  const out: { path: string; value?: string }[] = [];
+  for (const p of json.properties) {
+    if (p.has_value !== undefined && (p.min_count ?? 0) >= 1) {
+      out.push({ path: p.path, value: p.has_value });
+    } else if ((p.min_count ?? 0) >= 1 && p.getter === undefined) {
+      out.push({ path: p.path });
+    }
+  }
+  return out;
+}
+
+/** The flow classes' `acceptedBy`/`proposer` getters
+ *  (FlowModels.ts L34-44): a link on the predicate counts only when it
+ *  is signed by the DID it names — `author == target && proof.valid`.
+ *  The hydrated VALUE is getter-filtered; the `__links` rows are not —
+ *  a forged self-naming vote reads back in `__links` exactly as on the
+ *  executor. */
+const SELF_AUTHORSHIP_GETTER = 'ad4m://getter/self-authorship';
+function getterRows(rows: FakeLink[], getter: string | undefined): FakeLink[] {
+  if (getter !== SELF_AUTHORSHIP_GETTER) return rows;
+  return rows.filter(l =>
+    l.proof.valid === true && l.author === decodeLiteral(l.data.target));
+}
+
+/** Test helper: write a link the regular calls could not produce —
+ *  e.g. a vote naming a DID its author does not control, or a link
+ *  whose signature the store judged invalid. `__links` surfaces it
+ *  raw; the getters and the adapter must gate on it. */
+export function injectLink(
+  shared: SharedFake, instanceId: string, predicate: string,
+  author: string, target: string,
+  opts?: { valid?: boolean; timestamp?: string },
+): void {
+  const inst = shared.instances.get(instanceId);
+  if (inst === undefined) throw new Error(`no instance ${instanceId}`);
+  const valid = opts?.valid ?? true;
+  inst.links.push({
+    author, timestamp: opts?.timestamp ?? new Date().toISOString(),
+    data: { source: instanceId, predicate, target },
+    proof: { key: 'fake', signature: 'fake', valid, invalid: !valid },
+    status: null,
+  });
 }
 
 function stableHash(s: string): string {
