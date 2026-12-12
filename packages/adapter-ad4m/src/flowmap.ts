@@ -323,7 +323,7 @@ export interface ProposalRow {
   proposer: string;
   rationale?: string;
   createdAt?: string;
-  __links?: { acceptedBy?: Array<{ author: string; timestamp: string; data: { target: string } }> };
+  __links?: { acceptedBy?: Array<{ author: string; timestamp: string; data: { target: string }; proof?: { valid?: boolean | null }; person?: string }> };
 }
 
 /**
@@ -349,11 +349,20 @@ export function runRowToTree(
     const pkids: Tree[] = [
       t(SD.TO_STATE, p.toState),
       t(SD.PROPOSER, p.proposer),
-      ...(p.__links?.acceptedBy ?? []).map(a => ({
-        symbol: SD.ACCEPTED_BY,
-        value: decodeLiteral(a.data.target) as string,
-        provenance: { author: a.author, time: a.timestamp },
-      })),
+      // a vote counts only when it is signed by the DID it names (or by
+      // a device mapped to that person) and the signature verified —
+      // atom/mod.rs L266: `proof.valid && (author == did || person ==
+      // did)`, bots never. `__links` rows are the raw decorated links —
+      // forged self-naming votes arrive here and must be filtered out.
+      ...(p.__links?.acceptedBy ?? [])
+        .filter(a => a.proof?.valid === true
+          && (a.author === decodeLiteral(a.data.target)
+            || a.person === decodeLiteral(a.data.target)))
+        .map(a => ({
+          symbol: SD.ACCEPTED_BY,
+          value: decodeLiteral(a.data.target) as string,
+          provenance: { author: a.author, time: a.timestamp },
+        })),
       t(SD.FROM_STATE, p.fromState),
       t(S.ID, p.id),
     ];
