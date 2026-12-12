@@ -15,28 +15,28 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | ASK `/SHAPE` | `modelQuery(className, queryJson)` | fits | — |
 | `A|B` union at root (bare) | `className: string[]` → `class_names` wire | fits | — |
 | `F=v` / `F={a,b}` / `F!=v` | `where.F` eq / array (IN) / `{not}` | fits | — |
-| bare `F` (child present) | `where.F = {some:{}}` (EXISTS any link) | fits | — |
-| `~(.*,F)` (child absent) | `NOT` clause / `none` | fits | — |
+| bare `F` (child present) | relation: `{some:{}}`; scalar: `{contains:''}` | awkward | `some` compiles for relations only (sparql_builder relation arm; the operator arm declines it and the fallback fails closed) — on a scalar it returned silence, so scalars use `{contains:''}`: the value triple must exist and `CONTAINS(v,'')` holds for any value (post-filter fails closed on absent `Null`) |
+| `~(.*,F)` (child absent) | relation: `{none:{}}`; scalar: `not` of the presence op | awkward | same scalar/relation split as bare `F` |
 | `F | G` at field level | `where.OR` | fits | — |
 | `F/(<inner>)` on a relation | `{some: <inner where>}` — inner keys resolve on the **target** class | fits | executor resolves inner names against the linked instance's shape; adapter needs the target shape registered or it cannot check field names (it refuses only when it can see the field is wrong — GAPS note below) |
 | `F{by:$self}` / `F{by:"did"}` | per-link `author` inside the field's ops | fits | — |
 | `/SHAPE{by:did}` | `where.author` (instance author = earliest link) | fits | — |
-| `/SHAPE{at<"T"}` | `where.createdAt` `{lt/lte/gt/gte}` | fits | — |
+| `/SHAPE{at<"T"}` | `where.createdAt` `{op: epoch-ms}` — the RFC 3339 timestamp parsed to a number | fits | `to_f64` reaches the hydrated ISO string; the compiled numeric arm (xsd:double) would not — the numeric operand keeps the where on the post-filter path. A malformed `at` refuses `invalid` |
 | `<c:F>` capture | `query.links=[f]` → `__links.f[]` rows → capture children w/ per-link author+timestamp+proof | fits | — |
 | `<c:(A\|B)>` union capture | `links` per prop + `where.OR` | fits | — |
 | `*<c:X>` star-capture | `links` + no where (capture only) | awkward | the idiom is normalized `(<c:X>\|.)*` then special-cased; general repetition is missing |
-| ORDER/LIMIT/OFFSET/COUNT | `order:[[key,dir]]`, `limit`, `offset`, `count` | fits | `created`/`updated` keys map to `createdAt`/`updatedAt`; capture names map through the capture plan |
-| LIVE ask | `client.subscribe` → `Subscribed{result}` + `onQueryUpdate` | fits w/ caveat | updates arrive as `{ids,upsert,totalCount}` diffs OR a full `result`; adapter re-runs the query on diffs (round trip) — see below |
+| ORDER/LIMIT/OFFSET/COUNT | `order:[[key,dir]]`, `limit`, `offset`, `count` | awkward | `created`/`updated` keys map to `createdAt`/`updatedAt`; capture names map through the capture plan. `updated` specifically: a lone `updatedAt` key is pushable and the store sorts it by `MIN(?timestamp)` — the EARLIEST statement — so the adapter emits `[updatedAt, id ASC]`, making the order non-pushable and getting hydrated-row sort where `updatedAt` is the LATEST time (model_query/query.rs `order_fully_pushable` vs `sort_instances`) |
+| LIVE ask | `client.subscribe` → `Subscribed{result}` + `onQueryUpdate` | fits | the listener goes up before `subscribe` (mid-flight updates buffer per subscriptionId); updates apply serialised per ask; the answer is built from the update's own payload — `{result}` replaces the mirror, `{ids,upsert}` merges into it, a gap or an unknown id resyncs — see below |
 | CANCEL | `disposeQuerySubscription`; `resyncSubscription` after `lagged` | fits | — |
 | EMIT CREATE instance | `mutate {op:create, class, id?, values}` | fits | `values` keyed by field name, raw scalars (executor encodes `literal:`) |
 | EMIT UPDATE SET/ADD/REMOVE | `{op:update, set/add/remove}`, order set→remove→add | fits | spec order is set→add→remove per UPDATE — AD4M's canonical order differs; fields are independent so the observable result agrees |
-| EMIT DELETE | `{op:delete}` + `subjectClassesOf` to resolve the class | fits | — |
-| EMIT BATCH | one `mutate` call — validated then committed atomically | fits | batch semantics match exactly |
+| EMIT DELETE | `{op:delete}` + `subjectClassesOf` to resolve the class | awkward | membership is structural and NOT exclusive — the pick refuses `invalid` when the top two classes tie on required-triple count (alphabetical order is not a preference) or the specificity cannot be reproduced locally; same pick on UPDATE/CREATE RUN/PROPOSE |
+| EMIT BATCH | one `mutate` call — validated then committed atomically | awkward | the ops inside one `mutate` are atomic, but flow calls are NOT part of it: a batch carrying `CREATE RUN`/`PROPOSE`/`ACCEPT` does the `mutate` first and the flow calls after — a failure between them leaves the instance ops committed. Nothing on either side makes them one transaction |
 | EMIT CREATE SHAPE | `registerShapes([shape])` | awkward | not inside the mutate batch — see below |
 | EXPECT (PATTERN/HANDLE+HASH) | nothing: pre-check + separate mutate | awkward | see EXPECT below |
 | RECEIPT ids | `mutate.ids` — one id per op, in order | fits | — |
 | `SET F` (clear) | `set.F=null` | fits | — |
-| `REMOVE F=v` on a **scalar** | `set.F=null` unconditional | awkward | `remove` items exist for collections only; "delete F if F==v" cannot be said — the write clears v-or-not |
+| `REMOVE F=v` on a **scalar** | refused `not-supported UPDATE/REMOVE` | missing | `remove` items are collections-only at the executor (`collection_targets` errors on scalars) and no conditional scalar delete exists — previously the adapter emitted `set.F=null` which cleared whatever was there, v-or-not. Plain `REMOVE F` still clears the field |
 | `REMOVE F` (whole field) | `set.F=null` / `[]` | fits | — |
 | scalar `ADD F=v` | `set.F=v` (no add slot on a non-collection) | fits | — |
 | coexisting values: SET/ADD by a second author on the same field | `set`/`add` on a scalar clobbers **every** author's link on that predicate; on a collection `add` appends but `set` still wipes | missing | spec 8.17: "single" means one value *per author* — per-author statements need new executor semantics (the open question for Josh in 9.3). Vectors 56–57 need `COEXISTING_VALUES`, which this adapter does not claim |
@@ -44,7 +44,8 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | `!F` symbol negation | no "predicate ≠ p" condition | missing | spec could drop `!`, or the executor gains a `notSome` op |
 | `#` count tests | no count-aggregation in `where` | missing | projections (`$count`) exist on the query but not inside `where`; spec could allow a projection-backed form |
 | `F~"s"` (contains, ignoring case) | `where.F = {contains:"s"}` — executor compares `to_lowercase` on both sides | fits | spec's `~` is a plain substring test, not a glob — the executor's `contains` is exactly it |
-| `F<"v"`, `F>"v"`, `F<=`, `F>=` value comparisons | `where.F = {lt/lte/gt/gte}` | fits | numbers numerically, strings lexicographically (executor + memory-scope agree) |
+| `F<v`, `F>v`, `F<=`, `F>=` on a scalar, numeric operand | `where.F = {lt/lte/gt/gte: number}` | fits | the wire type is f64 — a non-numeric operand never deserializes to Ops (falls to SubClause, matches nothing), so the adapter refuses `not-supported` instead of shipping silence. String ranges need a spec-level decision or a new capability (`STRING_RANGES`, claimed by memory-scope — see vectors 34/34b) |
+| any value test on a relation / `~` on a non-string | refused `not-supported` | missing | relations take only the quantifier ops; `~` is a string-substring test |
 | `*`/`+`/`?` repetition (general) | nothing | missing | — |
 | `%` walks | nothing in ModelQuery (SPARQL path could) | missing | `subscribe` accepts `{sparql}` — an adapter could ship SPARQL for walks at the cost of leaving the model layer |
 | `//` descend-at-depth inside patterns | nothing | missing | — |
@@ -55,7 +56,7 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | EMIT CREATE RUN | `FlowInstance` instance (`ad4m://flow/flow_uri` + `ad4m://flow/base`) — `FlowInstance.start` semantics | awkward | idempotent per (flow, base): the adapter queries for an existing instance first (the executor's `start` does the same fold); two racing starts still double-mint — the dedupe window is client-side |
 | EMIT PROPOSE | `proposeFlowTransition(run, toState, rationale?, outputs?)` | fits | receipt ID = `proposalUri`; `FlowRefusal` `data.kind` maps `no-instance`/`no-proposal`→`not-found`, the move refusals→`not-allowed`; a `TO_STATE` the flow never declares is `invalid` — the adapter pre-checks the stored def (only it can tell unknown-state from no-edge) |
 | EMIT ACCEPT/REJECT | `acceptFlowProposal`/`rejectFlowProposal` | fits | REJECT deletes the proposal when the agent proposed, retracts its `acceptedBy` vote otherwise, `not-your-proposal` when neither — exactly the spec's semantics |
-| ASK `/RUN(…)` | no query — run trees are derived | awkward | adapter folds `FlowInstance` rows + proposal `__links.acceptedBy` + `flowStates` into the spec's RUN tree and matches client-side (`candidates.ts`); state comes from `flowStates` (the executor's derived fold), never stored |
+| ASK `/RUN(…)` | no query — run trees are derived | awkward | adapter folds `FlowInstance` rows + proposal `__links.acceptedBy` + `flowStates` into the spec's RUN tree and matches client-side (`candidates.ts`); state comes from `flowStates` (the executor's derived fold), never stored. A `flowStates` failure — or a run whose flow def is unreadable — is a REFUSAL `unavailable`, not an empty state. `__links.acceptedBy` rows are raw: a vote counts only when `proof.valid && (author == named || person == named)` — forged self-naming votes are filtered adapter-side |
 | LIVE `/RUN` | subscribe on `FlowInstance` + `FlowTransitionProposal`, re-derive per commit | fits | any run or proposal commit re-answers every live run ask — noisier than a per-run channel but correct |
 | FLOW guards: `REQUIRES` pattern | `ad4m://requires` holds `ModelQuery[]` JSON — `where.id = "$flow.base"` binds the run's instance | awkward | **one-way**: a semtrex pattern cannot be recovered from a ModelQuery — DESCRIBE hands the stored JSON back verbatim; patterns that have no ModelQuery form refuse `not-supported` |
 | FLOW `CONSENSUS_RULE(N, ?FROM_ROLE)` | `ad4m://consensusRule` JSON `{n, fromRole?}` | awkward | FROM_ROLE maps to Shape 1 (`{className, didProperty, where?}`) — the pattern must carry exactly one `<name:FIELD>` capture naming the DID carrier; `$did`-templated Shape 2 has no spec spelling yet |
@@ -169,11 +170,14 @@ instances — a clean fit.
 
 `perspective.subscribe` replies with the first result embedded; updates
 then arrive through `onQueryUpdate` as either a whole `result` or a diff
-`{ids, upsert, totalCount, added?, removed?}`. The adapter pushes a full
-re-answer on `result`, and on a diff **re-runs the query** (one round
-trip per update — simple and correct). `LiveQuery.applyUpdate` /
-`resyncSubscription` exist client-side for a smarter integration: keep a
-materialized view and merge diffs. `QueryLagged` → resync is wired.
+`{ids, upsert, totalCount, added?, removed?}`. The adapter keeps a
+per-ask mirror (`LiveQuery.applyUpdate`'s shape): `{result}` replaces
+it, `{ids, upsert}` merges into it, `{added, removed}` or a revision gap
+resyncs through `resyncSubscription`, `QueryLagged` resyncs every ask.
+Updates apply serialised per ask and the listener is installed before
+`subscribe` — an update landing while subscribe is in flight is buffered
+per subscriptionId and drained on register, so an early update is not
+lost and a stale answer is never pushed after a newer one.
 
 Also: live answers re-answer *by handle* only when content changes
 (contentHash), like memory-scope — AD4M delivers an update per revision
@@ -193,12 +197,23 @@ the same edge cases.
 
 ## What the fake hides
 
-`test/fake-perspective.ts` mimics the *surface* faithfully: per-class
+`test/fake-perspective.ts` mimics the *surface* faithfully and — where
+the reviewer caught it over-accepting — now **fails closed** the way
+the executor does: the `WhereOps` serde shape decides Ops-vs-SubClause
+(typed operands, unknown fields rejected), quantifiers are
+relation-only, ranges take numbers only, `remove`/`add` are
+collections-only, `subjectClassesOf` is structural (required triples,
+most-specific-first), `flowStates` reports null for minted-but-unfired
+runs and omits underivable entries, getter-decorated props
+(`proposer`/`acceptedBy`) surface a value only when the link's proof
+is valid and self-authored, and flow `PropertyCondition`s accept only
+`equals`/`in`. Otherwise: per-class
 store, the `where` subset (scalars, IN, `not`, comparisons, `contains`,
 `author`, `some`/`none`, `OR`/`AND`/`NOT`, instance keys, and the
 `PropertyCondition` ops a flow `ModelQuery` carries), `order`/`limit`/
 `offset`/`count`, `links` → `__links`, atomic `mutate`, subscribe +
-updates; the flow calls run the executor's fold (proposals in creation
+updates (full-result or `{ids, upsert}` diffs via `shared.diffUpdates`);
+the flow calls run the executor's fold (proposals in creation
 order fire when FROM_STATE is current, the target's REQUIRES
 ModelQueries hold with `$flow.base` bound, and its consensusRule's
 distinct-DID count is met through `didProperty`), `sendSignalU`/
