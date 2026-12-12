@@ -1,0 +1,344 @@
+{
+  "name": "describe",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "comments"
+                      },
+                      {
+                        "symbol": "MODEL",
+                        "value": "Comment"
+                      },
+                      {
+                        "symbol": "MANY"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Comment"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "body"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "DESCRIBE"
+      },
+      "expect": {
+        "symbol": "DESCRIPTION",
+        "children": [
+          {
+            "symbol": "SOCIAL_DNA",
+            "children": [
+              {
+                "symbol": "SYMBOL_TABLE",
+                "children": [
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "TASK"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "TITLE"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "STATUS"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "PRIORITY"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "COMMENTS"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "COMMENT"
+                  },
+                  {
+                    "symbol": "SYMBOL",
+                    "value": "BODY"
+                  }
+                ]
+              },
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "comments"
+                      },
+                      {
+                        "symbol": "MODEL",
+                        "value": "Comment"
+                      },
+                      {
+                        "symbol": "MANY"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Comment"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "body"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "symbol": "CAPABILITIES",
+            "children": [
+              {
+                "symbol": "PATTERN",
+                "children": [
+                  {
+                    "symbol": "SEQUENCE"
+                  },
+                  {
+                    "symbol": "ALTERNATION"
+                  },
+                  {
+                    "symbol": "REPETITION"
+                  },
+                  {
+                    "symbol": "NEGATION"
+                  },
+                  {
+                    "symbol": "ANY"
+                  },
+                  {
+                    "symbol": "WALK"
+                  },
+                  {
+                    "symbol": "VALUE_SET"
+                  },
+                  {
+                    "symbol": "CAPTURES"
+                  },
+                  {
+                    "symbol": "PROVENANCE"
+                  }
+                ]
+              },
+              {
+                "symbol": "ENVELOPE",
+                "children": [
+                  {
+                    "symbol": "ORDER"
+                  },
+                  {
+                    "symbol": "LIMIT"
+                  },
+                  {
+                    "symbol": "OFFSET"
+                  },
+                  {
+                    "symbol": "COUNT"
+                  },
+                  {
+                    "symbol": "ORDER_KEYS",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "symbol": "LIVE"
+              },
+              {
+                "symbol": "EXPECT"
+              },
+              {
+                "symbol": "LEVELS",
+                "children": [
+                  {
+                    "symbol": "UNSIGNED"
+                  }
+                ]
+              },
+              {
+                "symbol": "ENFORCEMENT",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

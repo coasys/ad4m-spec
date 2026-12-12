@@ -1,0 +1,105 @@
+{
+  "name": "create-and-read",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  { "symbol": "NAME", "value": "Task" },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "title" },
+                      { "symbol": "TYPE", "value": "string" },
+                      { "symbol": "REQUIRED" }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      { "symbol": "NAME", "value": "status" },
+                      { "symbol": "TYPE", "value": "string" }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": { "symbol": "RECEIPT" }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              { "symbol": "MODEL", "value": "Task" },
+              { "symbol": "TITLE", "value": "Write spec" },
+              { "symbol": "STATUS", "value": "todo" }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [{ "symbol": "ID", "value": "$task1" }]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [{ "symbol": "PATTERN", "value": "/TASK" }]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$task1" },
+              { "symbol": "MODEL", "value": "Task" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [{ "symbol": "PATTERN", "value": "/TASK(*<title:TITLE>)" }]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              { "symbol": "RECORD", "value": "$task1" },
+              { "symbol": "MODEL", "value": "Task" },
+              {
+                "symbol": "title",
+                "children": [
+                  {
+                    "symbol": "TITLE",
+                    "value": "Write spec",
+                    "provenance": { "author": "did:test:alice", "time": "*" }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "name": "by-other",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "comments"
+                      },
+                      {
+                        "symbol": "MODEL",
+                        "value": "Comment"
+                      },
+                      {
+                        "symbol": "MANY"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "A"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t1"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK{by:\"did:test:bob\"}"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": []
+      }
+    }
+  ]
+}

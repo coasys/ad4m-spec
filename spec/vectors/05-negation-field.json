@@ -1,0 +1,229 @@
+{
+  "name": "negation-field",
+  "agent": "did:test:alice",
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "status"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "priority"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "integer"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "RELATION",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "comments"
+                      },
+                      {
+                        "symbol": "MODEL",
+                        "value": "Comment"
+                      },
+                      {
+                        "symbol": "MANY"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "A"
+              },
+              {
+                "symbol": "STATUS",
+                "value": "done"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t1"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "B"
+              },
+              {
+                "symbol": "STATUS",
+                "value": "todo"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t2"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "C"
+              },
+              {
+                "symbol": "PRIORITY",
+                "value": 3
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$t3"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/TASK(~(.*,PRIORITY))"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "RECORD",
+                "value": "$t1"
+              },
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              }
+            ]
+          },
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "RECORD",
+                "value": "$t2"
+              },
+              {
+                "symbol": "MODEL",
+                "value": "Task"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
