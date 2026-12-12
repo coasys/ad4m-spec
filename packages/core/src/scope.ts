@@ -13,4 +13,12 @@ import { type Tree } from './tree.js';
 export interface Scope {
   send(signal: Tree): Promise<Tree>;
   on(handle: string, listener: (answer: Tree) => void): () => void;
+  /**
+   * A view of this scope that emits as `agentId` on the same store —
+   * how a scope that hosts a group is exercised by more than one
+   * agent. Optional: a scope without it cannot offer other-agent
+   * views (the conformance suite gates `as` steps behind the
+   * MULTI_AGENT capability).
+   */
+  as?(agentId: string): Scope;
 }

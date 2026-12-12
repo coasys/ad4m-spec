@@ -7,7 +7,7 @@
  * record root symbol TASK, property "title" -> field symbol TITLE.
  */
 
-import { type Tree, t, child, children, get } from './tree.js';
+import { type Tree, t, child, children, get, cloneTree } from './tree.js';
 
 export const SD = {
   SOCIAL_DNA: 'SOCIAL_DNA', SYMBOL_TABLE: 'SYMBOL_TABLE',
@@ -15,6 +15,14 @@ export const SD = {
   NAME: 'NAME', PROPERTY: 'PROPERTY', TYPE: 'TYPE', REQUIRED: 'REQUIRED',
   RESOLVE_VIA: 'RESOLVE_VIA', RELATION: 'RELATION', MANY: 'MANY',
   INTERPRETATION_HINT: 'INTERPRETATION_HINT',
+  // flow definition vocabulary (spec: AD4M's own names in upper case)
+  INPUT_TYPES: 'INPUT_TYPES', STATE: 'STATE', TRANSITION: 'TRANSITION',
+  ACTION_NAME: 'ACTION_NAME', FROM_STATE: 'FROM_STATE', TO_STATE: 'TO_STATE',
+  ACTIONS: 'ACTIONS', REQUIRES: 'REQUIRES',
+  CONSENSUS_RULE: 'CONSENSUS_RULE', N: 'N', FROM_ROLE: 'FROM_ROLE',
+  // run vocabulary (the derived /RUN tree)
+  RUN: 'RUN', PROPOSAL: 'PROPOSAL', PROPOSER: 'PROPOSER',
+  ACCEPTED_BY: 'ACCEPTED_BY', RATIONALE: 'RATIONALE', OUTPUTS: 'OUTPUTS',
 } as const;
 
 export type FieldType = 'string' | 'integer' | 'float' | 'boolean' | 'address';
@@ -112,7 +120,121 @@ export function requiredFields(def: Tree): string[] {
   return propertiesOf(def).filter(p => p.required).map(p => symbolName(p.name));
 }
 
-// ---- FLOW / VIEW: types only (no behaviour in this step) ----
+// ---- FLOW ----
 
 export type FlowTree = Tree;
 export type ViewTree = Tree;
+
+export interface FlowStateDef {
+  name: string;
+  value: number;
+  /** Guard: a pattern string; the state can be entered only when it
+   *  matches the run's record. */
+  requires?: string;
+  /** How many DISTINCT authors (proposer + accepters) the move needs,
+   *  and which role pattern they must be members of, if any. */
+  consensus?: { n: number; fromRole?: string };
+}
+
+export interface FlowTransitionDef {
+  actionName: string;
+  fromState: string;
+  toState: string;
+  /** Write trees kept for the mapping layer (Part 7 of the design
+   *  draft); the reference scope does not execute them. */
+  actions?: Tree[];
+}
+
+export interface FlowDef {
+  name: string;
+  inputTypes: string[];
+  states: FlowStateDef[];
+  transitions: FlowTransitionDef[];
+}
+
+export interface FlowDefError {
+  what: string;
+  message: string;
+}
+
+/**
+ * Read a `FLOW` definition tree. Structural reading only — a scope
+ * turns the error into its REFUSAL. `INPUT_TYPES` children are read
+ * by value (any symbol); `REQUIRES` / `FROM_ROLE` carry pattern
+ * strings as their values.
+ */
+export function readFlowDef(tree: Tree): { def: FlowDef } | { error: FlowDefError } {
+  const err = (what: string, message: string): { error: FlowDefError } => ({ error: { what, message } });
+  const name = get(tree, SD.NAME);
+  if (typeof name !== 'string') return err('FLOW/NAME', 'FLOW definition needs a NAME');
+
+  const inputTypes: string[] = [];
+  for (const it of children(tree, SD.INPUT_TYPES)) {
+    if (typeof it.value === 'string') inputTypes.push(it.value);
+    for (const c of it.children ?? []) {
+      if (typeof c.value === 'string') inputTypes.push(c.value);
+    }
+  }
+
+  const states: FlowStateDef[] = [];
+  for (const s of children(tree, SD.STATE)) {
+    const sn = get(s, SD.NAME);
+    const v = get(s, 'VALUE');
+    if (typeof sn !== 'string') return err('FLOW/STATE/NAME', 'STATE needs a NAME');
+    if (typeof v !== 'number') return err('FLOW/STATE/VALUE', `STATE '${sn}' needs a number VALUE`);
+    const st: FlowStateDef = { name: sn, value: v };
+    const req = child(s, SD.REQUIRES);
+    if (req !== undefined) {
+      if (typeof req.value !== 'string') {
+        return err('FLOW/STATE/REQUIRES', `REQUIRES on '${sn}' needs a pattern value`);
+      }
+      st.requires = req.value;
+    }
+    const cons = child(s, SD.CONSENSUS_RULE);
+    if (cons !== undefined) {
+      const n = get(cons, SD.N);
+      if (typeof n !== 'number' || n < 1) {
+        return err('FLOW/STATE/CONSENSUS_RULE', `CONSENSUS_RULE on '${sn}' needs N >= 1`);
+      }
+      const role = child(cons, SD.FROM_ROLE);
+      if (role !== undefined && typeof role.value !== 'string') {
+        return err('FLOW/STATE/CONSENSUS_RULE', `FROM_ROLE on '${sn}' needs a pattern value`);
+      }
+      st.consensus = { n, ...(role !== undefined ? { fromRole: role.value as string } : {}) };
+    }
+    states.push(st);
+  }
+
+  const transitions: FlowTransitionDef[] = [];
+  for (const tr of children(tree, SD.TRANSITION)) {
+    const action = get(tr, SD.ACTION_NAME);
+    const from = get(tr, SD.FROM_STATE);
+    const to = get(tr, SD.TO_STATE);
+    if (typeof action !== 'string' || typeof from !== 'string' || typeof to !== 'string') {
+      return err('FLOW/TRANSITION', 'TRANSITION needs ACTION_NAME, FROM_STATE and TO_STATE');
+    }
+    const actions = children(tr, SD.ACTIONS);
+    transitions.push({
+      actionName: action, fromState: from, toState: to,
+      ...(actions.length > 0 ? { actions: actions.map(cloneTree) } : {}),
+    });
+  }
+  return { def: { name, inputTypes, states, transitions } };
+}
+
+/** The state a run starts in: the lowest VALUE, name-asc on ties
+ *  (AD4M sorts states ascending by value). */
+export function initialFlowState(def: FlowDef): string | undefined {
+  if (def.states.length === 0) return undefined;
+  const sorted = [...def.states].sort((a, b) => a.value - b.value || (a.name < b.name ? -1 : 1));
+  return sorted[0].name;
+}
+
+export function flowStateOf(def: FlowDef, name: string): FlowStateDef | undefined {
+  return def.states.find(s => s.name === name);
+}
+
+/** The transition that lets `from` reach `to`, if the flow declares one. */
+export function flowTransition(def: FlowDef, from: string, to: string): FlowTransitionDef | undefined {
+  return def.transitions.find(tr => tr.fromState === from && tr.toState === to);
+}

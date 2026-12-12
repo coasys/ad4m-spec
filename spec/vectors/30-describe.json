@@ -336,6 +336,12 @@
                 "symbol": "EXPECT"
               },
               {
+                "symbol": "FLOW"
+              },
+              {
+                "symbol": "MULTI_AGENT"
+              },
+              {
                 "symbol": "LEVELS",
                 "children": [
                   {

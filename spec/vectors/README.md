@@ -34,10 +34,14 @@ Each `*.json` file is one vector:
 ## Steps
 
 ```json
-{ "send": <signal tree>, "expect": <tree pattern> }
+{ "send": <signal tree>, "expect": <tree pattern>, "by"?: "did:test:bob" }
 ```
 
 Send the signal, match the synchronous answer against the pattern.
+`by` is optional: when present the signal goes through the scope's
+view for that agent (`scope.as(agentId)` — one store, another author)
+instead of the scope itself. Vectors using it should require
+`MULTI_AGENT`; scopes without multi-agent views skip them.
 
 ```json
 { "expectLive": { "handle": "$h", "expect": <tree pattern> } }

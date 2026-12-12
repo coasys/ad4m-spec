@@ -103,11 +103,12 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     kinds; the in-process scope never produces them itself).
 
 15. **`not-supported` set** for this scope: whole signals `SIGNAL`,
-    `RESOLVE`; `EMIT` ops `PROPOSE`, `FLOW`, `GRANT`, `REVOKE`,
-    `RETRACT`; pattern `#` count captures and value tests *inside
-    nested groups* (`COMMENTS/(BODY~"x")` — the test would apply to
-    the linked record, not this one). Anything else unknown under a
-    known signal → `invalid` (it is malformed, not unimplemented).
+    `RESOLVE`; `EMIT` ops `GRANT`, `REVOKE`, `RETRACT`, `JOIN`,
+    `LEAVE`, `PUBLISH` (the home scope's verbs); pattern `#` count
+    captures and value tests *inside nested groups*
+    (`COMMENTS/(BODY~"x")` — the test would apply to the linked
+    record, not this one). Anything else unknown under a known signal
+    → `invalid` (it is malformed, not unimplemented).
 
 16. **Addresses.** `mem://<n>` sequential. `CREATE` may carry
     `ID <addr>` to pin the address.
@@ -181,11 +182,56 @@ not need a count).
 - Unknown symbol in a pattern throws `SemtrexParseError` → mapped to
   `REFUSAL invalid / PATTERN`.
 
+### Flows (memory-scope)
+
+- **Install**: `EMIT CREATE(FLOW <def>)` — `NAME`, `INPUT_TYPES`,
+  `STATE(NAME, VALUE, ?REQUIRES <pattern>, ?CONSENSUS_RULE(N, ?FROM_ROLE
+  <pattern>))`, `TRANSITION(ACTION_NAME, FROM_STATE, TO_STATE)`. A flow
+  with no states is refused `invalid / FLOW`; a re-install of the same
+  name → `already-exists`. Definitions surface in `DESCRIBE` →
+  `SOCIAL_DNA`.
+- **Run**: `EMIT CREATE(RUN(FLOW "n", RECORD <addr>))` starts a run —
+  `mem://run-N`. The record must exist and its model must be one of the
+  flow's INPUT_TYPES. Re-creating the same `(flow, record)` run returns
+  the existing address (the AD4M "start an instance" habit).
+- **Move**: `EMIT PROPOSE(RUN <addr>, TO_STATE "s", ?RATIONALE …)` mints
+  a proposal id (`mem://p-N`); `ACCEPT(PROPOSAL <id>)` joins the
+  voter set; `REJECT(PROPOSAL <id>)` lets the proposer withdraw the
+  proposal or an accepter withdraw their own vote (everyone else →
+  `not-allowed`). PROPOSE checks, at send time: the run exists
+  (`not-found`), the state exists (`invalid`), a transition reaches it
+  from the CURRENT derived state (`not-allowed`), and the target's
+  REQUIRES still matches the record (`not-allowed`).
+- **State is derived, never stored**: folding the run's proposals in
+  creation order; a proposal fires when its recorded FROM_STATE is the
+  current state, the target's REQUIRES matches the record *right now*,
+  and its CONSENSUS_RULE counts enough **distinct authors** — proposer
+  plus accepters, filtered through FROM_ROLE when the rule names one.
+  No CONSENSUS_RULE → the proposer alone fires it. FROM_ROLE members
+  are the agents captured as `<did:`/`<agent:` by the role pattern over
+  the scope's records (plus `AGENT` children, plus the injectable
+  `hasRole`). Because guards are re-evaluated at derive time, a
+  retracted vote or a record edit can *un-fire* a transition — a run
+  can move backwards. Chosen over event-sourcing state because the spec
+  says "computed, not stored".
+- **`ASK /RUN(…)`**: runs are virtual records scanned alongside stored
+  ones; the derived tree is
+  `RUN(FLOW "n", STATE "s", RECORD <addr>, PROPOSAL(TO_STATE, PROPOSER,
+  ACCEPTED_BY*, FROM_STATE, ID, ?RATIONALE, ?OUTPUTS)*)`. RUN/PROPOSAL/
+  ACCEPTED_BY carry provenance of the statement that made them; the
+  derived MODEL name in a MATCH is `"RUN"`. Live asks re-answer on
+  every accept/reject (vector `flow-live-ask`).
+- **`scope.as(agentId)`** returns a view that emits and asks as another
+  agent on the SAME store — handles and live asks are shared. The
+  vector format gained a `by` field on send steps for this
+  (`requires: ["MULTI_AGENT"]`, the capability `MULTI_AGENT` is
+  advertised alongside `FLOW`).
+
 ## Deferred to later steps
 
 - `SIGNAL`, `RESOLVE` entirely (pub/sub bus + CAS resolve).
 - Pattern `#` count captures; value tests inside nested groups.
-- FLOW / VIEW / INTERPRETATION_HINT semantics (types exist in core).
+- VIEW / INTERPRETATION_HINT semantics (types exist in core).
 - Provenance `level>=`, `@ROLE`, `at<T>` enforcement (parser accepts
   them; the scope always reports level UNSIGNED and has no roles —
   `hasRole` is injectable).

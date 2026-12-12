@@ -31,4 +31,6 @@ export {
   modelName, modelHint, propertiesOf, relationsOf, fieldSymbols, requiredFields,
   type PropertyDef, type RelationDef,
   type FlowTree, type ViewTree,
+  type FlowDef, type FlowStateDef, type FlowTransitionDef, type FlowDefError,
+  readFlowDef, initialFlowState, flowStateOf, flowTransition,
 } from './social-dna.js';

@@ -17,6 +17,11 @@ export { matchPattern, substitute, type TreePattern } from './matcher.js';
 export interface VectorStepSend {
   send: Tree;
   expect: TreePattern;
+  /** Optional: send through `scope.as(agentId)` instead of the scope
+   *  itself — how multi-agent steps are written. Vectors using it must
+   *  require MULTI_AGENT (scopes without `as` run them as the base
+   *  agent — wrong authors — so they should not claim the cap). */
+  by?: string;
 }
 
 export interface VectorStepLive {
@@ -90,7 +95,8 @@ export function runConformance(
           stepNo++;
           if ('send' in step) {
             const signal = substitute(step.send, bindings) as Tree;
-            const answer = await scope.send(signal);
+            const view = step.by !== undefined ? (scope.as?.(step.by) ?? scope) : scope;
+            const answer = await view.send(signal);
             const res = matchPattern(answer, step.expect, bindings);
             for (const h of res.handles) subscribe(h.value);
             expect(
