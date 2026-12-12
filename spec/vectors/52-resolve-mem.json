@@ -1,0 +1,181 @@
+{
+  "name": "resolve-mem",
+  "agent": "did:test:alice",
+  "requires": [
+    "RESOLVE"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "GET",
+            "value": "mem:0000"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-found"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "RESOLVE/GET"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "PUT",
+            "children": [
+              {
+                "symbol": "KIND",
+                "value": "mem"
+              },
+              {
+                "symbol": "VALUE",
+                "children": [
+                  {
+                    "symbol": "NOTE",
+                    "value": "hi"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "GET",
+            "value": "$a"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "NOTE",
+        "value": "hi",
+        "provenance": {
+          "author": "did:test:alice",
+          "time": "*"
+        }
+      }
+    },
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "PUT",
+            "children": [
+              {
+                "symbol": "KIND",
+                "value": "mem"
+              },
+              {
+                "symbol": "VALUE",
+                "children": [
+                  {
+                    "symbol": "NOTE",
+                    "value": "hi"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$a"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "PUT",
+            "children": [
+              {
+                "symbol": "KIND",
+                "value": "ipfs"
+              },
+              {
+                "symbol": "VALUE",
+                "children": [
+                  {
+                    "symbol": "NOTE",
+                    "value": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-supported"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "RESOLVE/PUT/KIND"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "RESOLVE",
+        "children": [
+          {
+            "symbol": "GET",
+            "value": "ipfs:Qm123"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-supported"
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

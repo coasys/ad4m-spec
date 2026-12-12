@@ -1,0 +1,65 @@
+{
+  "name": "signal-broadcast",
+  "agent": "did:test:alice",
+  "requires": [
+    "SIGNAL",
+    "MULTI_AGENT"
+  ],
+  "steps": [
+    {
+      "subscribe": {
+        "key": "q-alice",
+        "handle": "signal:presence"
+      }
+    },
+    {
+      "subscribe": {
+        "key": "q-bob",
+        "handle": "signal:presence",
+        "by": "did:test:bob"
+      }
+    },
+    {
+      "send": {
+        "symbol": "SIGNAL",
+        "children": [
+          {
+            "symbol": "TAG",
+            "value": "presence"
+          },
+          {
+            "symbol": "PAYLOAD",
+            "children": [
+              {
+                "symbol": "ONLINE",
+                "value": "true"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "q-alice",
+        "none": true
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "q-bob",
+        "expect": {
+          "symbol": "ONLINE",
+          "value": "true",
+          "provenance": {
+            "author": "did:test:alice",
+            "via": "*"
+          }
+        }
+      }
+    }
+  ]
+}

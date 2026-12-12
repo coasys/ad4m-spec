@@ -57,6 +57,16 @@ Assert that *no* answer arrives on `handle` within a short settle
 window (the TypeScript runner uses 30 ms; a live answer, when
 expected, may wait up to 150 ms).
 
+```json
+{ "subscribe": { "key": "q-bob", "handle": "signal:presence", "by"?: "did:test:bob" } }
+```
+
+Subscribe through `on(handle, listener)` and collect pushed answers
+under `key`, which later `expectLive` steps reference. `handle` is
+whatever the scope's `on()` takes — a live-ask handle for ASK pushes,
+or `signal:<tag>` for SIGNAL delivery (memory-scope convention).
+`by` routes through `scope.as(agentId)` like on send steps.
+
 ## Tree patterns (in `expect`)
 
 A pattern is a JSON object matching structurally:

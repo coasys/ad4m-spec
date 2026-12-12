@@ -32,7 +32,18 @@ export interface VectorStepLive {
   };
 }
 
-export type VectorStep = VectorStepSend | VectorStepLive;
+export interface VectorStepSubscribe {
+  subscribe: {
+    /** The queue key later `expectLive` steps refer to. */
+    key: string;
+    /** The handle passed to `scope.on()` — `signal:<tag>` for signals. */
+    handle: string;
+    /** Optional: subscribe through `scope.as(agentId)`. */
+    by?: string;
+  };
+}
+
+export type VectorStep = VectorStepSend | VectorStepLive | VectorStepSubscribe;
 
 export interface Vector {
   name: string;
@@ -103,6 +114,11 @@ export function runConformance(
               res.ok,
               `${file} step ${stepNo}: ${res.error}\nsent:     ${JSON.stringify(signal)}\nanswer:   ${JSON.stringify(answer)}`,
             ).toBe(true);
+          } else if ('subscribe' in step) {
+            const s = step.subscribe;
+            const view = s.by !== undefined ? (scope.as?.(s.by) ?? scope) : scope;
+            if (!queues.has(s.key)) queues.set(s.key, []);
+            view.on(s.handle, a => queues.get(s.key)!.push(a));
           } else if ('expectLive' in step) {
             const el = step.expectLive;
             const handle = resolveVar(el.handle, bindings);

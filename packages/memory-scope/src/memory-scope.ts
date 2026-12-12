@@ -5,9 +5,11 @@
  * post-filters, envelope order/limit/offset/count, per-capture FOR,
  * LIVE re-answers), EMIT (model installs, flow installs, CREATE/
  * UPDATE/DELETE records, RUN starts, PROPOSE/ACCEPT/REJECT, BATCH
- * all-or-nothing, EXPECT), DESCRIBE and CANCEL. Everything else the
- * spec names — `#` counts, nested value tests, SIGNAL, RESOLVE — is
- * refused `not-supported` with WHAT, never dropped silently.
+ * all-or-nothing, EXPECT), DESCRIBE, CANCEL, SIGNAL (tag fan-out to
+ * other views, TO-directed or broadcast) and RESOLVE (an in-memory
+ * content-addressed `mem:` language). Everything else the spec names
+ * — `#` counts, nested value tests, the home-scope verbs — is refused
+ * `not-supported` with WHAT, never dropped silently.
  *
  * One agent per view: a signal whose provenance names an author other
  * than the view's agent is refused `not-allowed`. `scope.as(agentId)`
@@ -113,6 +115,12 @@ export interface ScopeStore {
   runs: Map<string, StoredRun>;
   live: Map<string, LiveAsk>;
   listeners: Map<string, Set<(answer: Tree) => void>>;
+  /** Signal listeners per viewing agent: agent -> tag -> listeners.
+   *  `view.on('signal:<tag>', l)` registers here; a SIGNAL is delivered
+   *  to every OTHER agent's subscription on its tag (or TO-directed). */
+  signalSubs: Map<string, Map<string, Set<(answer: Tree) => void>>>;
+  /** RESOLVE store: `mem:` language blobs, content-addressed. */
+  blobs: Map<string, { tree: Tree; prov: Provenance }>;
   recordCounter: number;
   handleCounter: number;
   seqCounter: number;
@@ -129,6 +137,8 @@ function newStore(): ScopeStore {
     runs: new Map(),
     live: new Map(),
     listeners: new Map(),
+    signalSubs: new Map(),
+    blobs: new Map(),
     recordCounter: 0,
     handleCounter: 0,
     seqCounter: 0,
@@ -181,6 +191,22 @@ class MemoryScope implements Scope {
   }
 
   on(handle: string, listener: (answer: Tree) => void): () => void {
+    // `signal:<tag>` handles subscribe this view's agent to a tag's
+    // signals; every other handle is a live-ask channel (store-wide).
+    if (handle.startsWith('signal:')) {
+      let byTag = this.store.signalSubs.get(this.agent);
+      if (!byTag) {
+        byTag = new Map();
+        this.store.signalSubs.set(this.agent, byTag);
+      }
+      let set = byTag.get(handle.slice('signal:'.length));
+      if (!set) {
+        set = new Set();
+        byTag.set(handle.slice('signal:'.length), set);
+      }
+      set.add(listener);
+      return () => set!.delete(listener);
+    }
     let set = this.store.listeners.get(handle);
     if (!set) {
       set = new Set();
@@ -207,8 +233,8 @@ class MemoryScope implements Scope {
       case S.EMIT: return this.onEmit(signal);
       case S.DESCRIBE: return this.onDescribe(signal);
       case S.CANCEL: return this.onCancel(signal);
-      case S.SIGNAL: return refusal('not-supported', 'SIGNAL');
-      case S.RESOLVE: return refusal('not-supported', 'RESOLVE');
+      case S.SIGNAL: return this.onSignal(signal);
+      case S.RESOLVE: return this.onResolve(signal);
       default:
         return refusal('invalid', 'SIGNAL', `unknown signal ${signal.symbol}`);
     }
@@ -1121,6 +1147,104 @@ class MemoryScope implements Scope {
     return t(S.RECEIPT, undefined, t(S.HANDLE, handle.value));
   }
 
+  // ---- SIGNAL ----
+  //
+  // `SIGNAL ( ?SCOPE, TAG "t", ?TO <agent>, PAYLOAD (…tree…) )` — a
+  // short-lived push to the other views of this scope; never stored.
+  // A view subscribes with `on('signal:<tag>', listener)`; the pushed
+  // tree is the PAYLOAD itself stamped `{author: <emitter>, via:
+  // <scope address>}` — the spec's level `hosted` (no proof). The
+  // sender's own views are not echoed. TO limits delivery to views of
+  // that agent. Answer: a bare RECEIPT ("nothing" that still says it
+  // went out).
+
+  private onSignal(signal: Tree): Tree {
+    const badScope = this.checkScope(signal);
+    if (badScope) return badScope;
+    const tag = get(signal, S.TAG);
+    if (typeof tag !== 'string') {
+      return refusal('invalid', 'SIGNAL/TAG', 'SIGNAL needs a TAG');
+    }
+    const payload = child(signal, S.PAYLOAD);
+    const payloadTree = payload?.children?.[0] ?? payload;
+    if (payloadTree === undefined) {
+      return refusal('invalid', 'SIGNAL/PAYLOAD', 'SIGNAL needs a PAYLOAD');
+    }
+    const to = get(signal, S.TO);
+    if (to !== undefined && typeof to !== 'string') {
+      return refusal('invalid', 'SIGNAL/TO', 'TO takes an agent id');
+    }
+    const emitter = signal.provenance?.author ?? this.agent;
+    const received: Tree = {
+      ...cloneTree(payloadTree),
+      provenance: { author: emitter, time: this.clock(), via: this.address },
+    };
+    for (const [agent, byTag] of this.store.signalSubs) {
+      if (agent === emitter) continue;
+      if (to !== undefined && agent !== to) continue;
+      for (const l of byTag.get(tag) ?? []) l(cloneTree(received));
+    }
+    return receipt();
+  }
+
+  // ---- RESOLVE ----
+  //
+  // `RESOLVE ( GET <address> )` → the tree behind it (with the
+  // provenance of the PUT that stored it); `RESOLVE ( PUT ( KIND "mem",
+  //   VALUE (…tree…) ) )` → `RECEIPT ( ID "mem:<hash>" )`. The in-memory
+  // `mem` language is content-addressed (FNV-1a of the canonical tree,
+  // like AD4M's `literal:`): putting the same value returns the same
+  // address. Other languages are refused `not-supported` — honest caps
+  // advertise only `MEM`.
+
+  private onResolve(signal: Tree): Tree {
+    for (const c of signal.children ?? []) {
+      if (c.symbol !== S.GET && c.symbol !== S.PUT) {
+        return refusal('invalid', `RESOLVE/${c.symbol}`, 'expected GET or PUT');
+      }
+    }
+    const getNode = child(signal, S.GET);
+    const putNode = child(signal, S.PUT);
+    const emitter = signal.provenance?.author ?? this.agent;
+    if (getNode !== undefined) {
+      const addr = getNode.value;
+      if (typeof addr !== 'string') {
+        return refusal('invalid', 'RESOLVE/GET', 'GET needs an address value');
+      }
+      if (!addr.startsWith('mem:')) {
+        return refusal('not-supported', `RESOLVE/${addr.split(':')[0]}`,
+          'only the mem: language is hosted here');
+      }
+      const blob = this.store.blobs.get(addr);
+      if (blob === undefined) {
+        return refusal('not-found', 'RESOLVE/GET', `nothing at ${addr}`);
+      }
+      return { ...cloneTree(blob.tree), provenance: { ...blob.prov } };
+    }
+    if (putNode !== undefined) {
+      const kind = get(putNode, 'KIND');
+      if (kind !== 'mem') {
+        return refusal('not-supported', 'RESOLVE/PUT/KIND',
+          `language '${String(kind)}' is not hosted here (only 'mem')`);
+      }
+      const value = child(putNode, S.VALUE);
+      const payload = value?.children?.[0]
+        ?? (value !== undefined ? { symbol: S.VALUE, value: value.value } : undefined);
+      if (payload === undefined) {
+        return refusal('invalid', 'RESOLVE/PUT/VALUE', 'PUT needs a VALUE');
+      }
+      const addr = `mem:${answerHash(payload)}`;
+      if (!this.store.blobs.has(addr)) {
+        this.store.blobs.set(addr, {
+          tree: cloneTree(payload),
+          prov: { author: emitter, time: this.clock() },
+        });
+      }
+      return receipt(addr);
+    }
+    return refusal('invalid', 'RESOLVE', 'RESOLVE takes a GET or a PUT');
+  }
+
   // ---- DESCRIBE ----
 
   private onDescribe(signal: Tree): Tree {
@@ -1147,6 +1271,7 @@ class MemoryScope implements Scope {
         t('MULTI_ORDER'), t('PER_CAPTURE')),
       t(S.LIVE), t(S.EXPECT),
       t('FLOW'), t('MULTI_AGENT'),
+      t(S.SIGNAL), t(S.RESOLVE, undefined, t('MEM')),
       t('LEVELS', undefined, t('UNSIGNED')),
       t('ENFORCEMENT', 'none'));
     return t(S.DESCRIPTION, undefined, dna, caps);

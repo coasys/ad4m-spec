@@ -133,56 +133,6 @@
           "..."
         ]
       }
-    },
-    {
-      "send": {
-        "symbol": "SIGNAL",
-        "children": [
-          {
-            "symbol": "TAG",
-            "value": "presence"
-          }
-        ]
-      },
-      "expect": {
-        "symbol": "REFUSAL",
-        "children": [
-          {
-            "symbol": "KIND",
-            "value": "not-supported"
-          },
-          {
-            "symbol": "WHAT",
-            "value": "SIGNAL"
-          },
-          "..."
-        ]
-      }
-    },
-    {
-      "send": {
-        "symbol": "RESOLVE",
-        "children": [
-          {
-            "symbol": "GET",
-            "value": "mem://1"
-          }
-        ]
-      },
-      "expect": {
-        "symbol": "REFUSAL",
-        "children": [
-          {
-            "symbol": "KIND",
-            "value": "not-supported"
-          },
-          {
-            "symbol": "WHAT",
-            "value": "RESOLVE"
-          },
-          "..."
-        ]
-      }
     }
   ]
 }

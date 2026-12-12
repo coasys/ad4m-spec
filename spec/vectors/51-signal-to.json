@@ -1,0 +1,122 @@
+{
+  "name": "signal-to",
+  "agent": "did:test:alice",
+  "requires": [
+    "SIGNAL",
+    "MULTI_AGENT"
+  ],
+  "steps": [
+    {
+      "subscribe": {
+        "key": "q-bob",
+        "handle": "signal:dm",
+        "by": "did:test:bob"
+      }
+    },
+    {
+      "subscribe": {
+        "key": "q-carol",
+        "handle": "signal:dm",
+        "by": "did:test:carol"
+      }
+    },
+    {
+      "send": {
+        "symbol": "SIGNAL",
+        "children": [
+          {
+            "symbol": "TAG",
+            "value": "dm"
+          },
+          {
+            "symbol": "TO",
+            "value": "did:test:carol"
+          },
+          {
+            "symbol": "PAYLOAD",
+            "children": [
+              {
+                "symbol": "PING"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "q-bob",
+        "none": true
+      }
+    },
+    {
+      "expectLive": {
+        "handle": "q-carol",
+        "expect": {
+          "symbol": "PING",
+          "provenance": {
+            "author": "did:test:alice",
+            "via": "*"
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "symbol": "SIGNAL",
+        "children": [
+          {
+            "symbol": "PAYLOAD",
+            "children": [
+              {
+                "symbol": "X"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "SIGNAL/TAG"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "SIGNAL",
+        "children": [
+          {
+            "symbol": "TAG",
+            "value": "dm"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "SIGNAL/PAYLOAD"
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

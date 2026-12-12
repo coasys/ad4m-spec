@@ -342,6 +342,13 @@
                 "symbol": "MULTI_AGENT"
               },
               {
+                "symbol": "SIGNAL"
+              },
+              {
+                "symbol": "RESOLVE",
+                "children": [{ "symbol": "MEM" }]
+              },
+              {
                 "symbol": "LEVELS",
                 "children": [
                   {

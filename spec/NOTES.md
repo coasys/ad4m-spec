@@ -102,9 +102,9 @@ limits found in `ceptr-js` (branch `agent-centric`). Nothing in
     service could not be reached / did not answer — transport-level
     kinds; the in-process scope never produces them itself).
 
-15. **`not-supported` set** for this scope: whole signals `SIGNAL`,
-    `RESOLVE`; `EMIT` ops `GRANT`, `REVOKE`, `RETRACT`, `JOIN`,
-    `LEAVE`, `PUBLISH` (the home scope's verbs); pattern `#` count
+15. **`not-supported` set** for this scope: `EMIT` ops `GRANT`,
+    `REVOKE`, `RETRACT`, `JOIN`, `LEAVE`, `PUBLISH` (the home scope's
+    verbs); RESOLVE languages other than `mem`; pattern `#` count
     captures and value tests *inside nested groups*
     (`COMMENTS/(BODY~"x")` — the test would apply to the linked
     record, not this one). Anything else unknown under a known signal
@@ -227,9 +227,31 @@ not need a count).
   (`requires: ["MULTI_AGENT"]`, the capability `MULTI_AGENT` is
   advertised alongside `FLOW`).
 
+### SIGNAL + RESOLVE (memory-scope)
+
+- **Subscribing to a tag is `on('signal:<tag>', listener)`** — the
+  smallest fit to the `Scope` interface (a listener on a named
+  channel). Live-ask handles and signal handles share `on()`; the
+  `signal:` prefix keeps the two namespaces apart. Subscription is
+  per-VIEW (keyed by the view's agent); a `SIGNAL` is pushed to every
+  *other* agent's listeners on the tag — the sender is not echoed —
+  and `TO <agent>` limits delivery to that agent's views.
+- **Received form**: the PAYLOAD tree itself with provenance
+  `{author: <sender>, via: <scope address>, time: <host clock>}` and
+  no proof — level `hosted`. The `via` names the hosting scope.
+  Synchronous answer to the sender is a bare `RECEIPT` — the spec's
+  "nothing", materialised so `send` still returns a tree.
+- **RESOLVE hosts one language, `mem`**, an in-memory
+  content-addressed store: `PUT(KIND "mem", VALUE(…tree…))` →
+  `RECEIPT(ID "mem:<fnv1a>")`; the same value always resolves to the
+  same address (like AD4M's `literal:`). `GET <addr>` returns the
+  tree with the storing PUT's `{author, time}`; unknown address →
+  `not-found RESOLVE/GET`; other languages → `not-supported`. PUTs
+  carry no scope check and no batching — RESOLVE is a lookup, not an
+  EMIT.
+
 ## Deferred to later steps
 
-- `SIGNAL`, `RESOLVE` entirely (pub/sub bus + CAS resolve).
 - Pattern `#` count captures; value tests inside nested groups.
 - VIEW / INTERPRETATION_HINT semantics (types exist in core).
 - Provenance `level>=`, `@ROLE`, `at<T>` enforcement (parser accepts
