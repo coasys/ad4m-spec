@@ -812,7 +812,9 @@ export class FakePerspective implements Ad4mPerspectivePort,
 
   async sendSignalU(remoteAgentDid: string, payload: PerspectiveUnsignedInput): Promise<boolean> {
     const expr: PerspectiveExpressionLike = {
-      author: this.agent, timestamp: this.now(), data: payload,
+      author: this.agent, timestamp: this.now(),
+      // As the executor delivers them: link expressions, not plain links.
+      data: { links: payload.links.map(l => ({ author: this.agent, timestamp: this.now(), data: l })) } as unknown as PerspectiveUnsignedInput,
       proof: { key: 'fake', signature: 'fake', valid: true },
     };
     for (const l of this.shared.signalBus.get(remoteAgentDid) ?? []) l(expr);
@@ -823,7 +825,9 @@ export class FakePerspective implements Ad4mPerspectivePort,
     payload: PerspectiveUnsignedInput, loopback = false,
   ): Promise<boolean> {
     const expr: PerspectiveExpressionLike = {
-      author: this.agent, timestamp: this.now(), data: payload,
+      author: this.agent, timestamp: this.now(),
+      // As the executor delivers them: link expressions, not plain links.
+      data: { links: payload.links.map(l => ({ author: this.agent, timestamp: this.now(), data: l })) } as unknown as PerspectiveUnsignedInput,
       proof: { key: 'fake', signature: 'fake', valid: true },
     };
     for (const [did, handlers] of this.shared.signalBus) {

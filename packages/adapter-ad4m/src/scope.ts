@@ -35,7 +35,7 @@ import {
   splitValueTests, parsePattern, patternToAst,
 } from '@ad4m-spec/ceptr-binding';
 import {
-  type Ad4mPerspectivePort, type Ad4mNeighbourhoodPort,
+  type Ad4mPerspectivePort, type Ad4mNeighbourhoodPort, type Ad4mLink,
   type Ad4mExpressionPort, type QueryUpdate, type QueryLagged,
   type FlowOutputRef, type SHACLFlowLike, type Ad4mShapeAction,
   type FlowStateEntry,
@@ -1246,7 +1246,10 @@ class Ad4mScope implements Scope {
   private ensureSignalHandler(): void {
     if (this.neighbourhood === undefined || this.signalHandler !== undefined) return;
     this.signalHandler = (expr) => {
-      const link = expr.data.links.find(l => typeof l.predicate === 'string'
+      // The executor delivers link expressions (`{author, data: {source,
+      // predicate, target}}`); a plain link is accepted too.
+      const links = expr.data.links.map(l => ((l as { data?: Ad4mLink }).data ?? l) as Ad4mLink);
+      const link = links.find(l => typeof l.predicate === 'string'
         && l.predicate.startsWith('ad4m://signal/'));
       if (link === undefined) return;
       const tag = decodeURIComponent(link.predicate!.slice('ad4m://signal/'.length));
