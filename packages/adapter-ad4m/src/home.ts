@@ -24,8 +24,9 @@
  *   EMIT JOIN(ADDRESS url)    -> `neighbourhoods.joinFromUrl`
  *   EMIT LEAVE(ADDRESS)       -> `perspectives.remove` on the handle
  *                     with that LOCAL or shared address
- *   EMIT PROFILE(ENTRY…)      -> `agent.updatePublicPerspective` with
- *                     exactly these links (the whole profile)
+ *   EMIT PROFILE(ENTRY…)      -> the public perspective becomes exactly
+ *                     these links: `agent.mutatePublicPerspective` with the
+ *                     diff (else `updatePublicPerspective`)
  *   RESOLVE GET/PUT           -> `expression.get`/`expression.create`
  *   LIVE /SCOPE    -> kept in-process: the perspective list has no
  *                     subscription port, so the home re-evaluates after
@@ -341,7 +342,7 @@ class Ad4mHomeScope implements Scope {
         return undefined;
       }
       case 'PROFILE': {
-        if (this.ports.agent.updatePublicPerspective === undefined) {
+        if (this.ports.agent.mutatePublicPerspective === undefined && this.ports.agent.updatePublicPerspective === undefined) {
           return refusal('not-supported', 'EMIT/PROFILE', 'this client cannot write the public profile');
         }
         const links: Ad4mLink[] = [];
@@ -353,7 +354,20 @@ class Ad4mHomeScope implements Scope {
           }
           links.push({ source, predicate: key, target: value });
         }
-        await this.ports.agent.updatePublicPerspective({ links });
+        if (this.ports.agent.mutatePublicPerspective !== undefined) {
+          // The diff against what is published: kept links stay as they were signed.
+          const key = (l: Ad4mLink) => JSON.stringify([l.source, l.predicate ?? '', l.target]);
+          const current = (await this.ports.agent.me()).perspective?.links ?? [];
+          const want = new Set(links.map(key));
+          const have = new Set(current.map(l => key(l.data)));
+          const removals = current.filter(l => !want.has(key(l.data)));
+          const additions = links.filter(l => !have.has(key(l)));
+          if (removals.length || additions.length) {
+            await this.ports.agent.mutatePublicPerspective({ additions, removals });
+          }
+        } else {
+          await this.ports.agent.updatePublicPerspective!({ links });
+        }
         ids.push(`profile:${await this.me()}`);
         return undefined;
       }

@@ -346,8 +346,11 @@ export interface Ad4mAgentPort {
   /** `agent.byDID(did)` — another agent's public perspective. Absent:
    *  the home answers only its own agent's PROFILE. */
   byDID?(did: string): Promise<{ did?: string; perspective?: { links: { data: Ad4mLink }[] } | null } | null>;
-  /** `agent.updatePublicPerspective` — the whole new link set. Absent:
-   *  a PROFILE write is refused not-supported. */
+  /** `agent.mutatePublicPerspective` — links added, link expressions
+   *  removed. Preferred for a PROFILE write. */
+  mutatePublicPerspective?(mutations: { additions: Ad4mLink[]; removals: { data: Ad4mLink }[] }): Promise<unknown>;
+  /** `agent.updatePublicPerspective` — the whole new link set (a fake's
+   *  form). Absent with no mutate: a PROFILE write is refused. */
   updatePublicPerspective?(perspective: { links: Ad4mLink[] }): Promise<unknown>;
 }
 
