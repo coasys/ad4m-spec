@@ -17,8 +17,9 @@
  *   EMIT CREATE(SCOPE ?NAME ?LOCAL) -> `perspectives.add`; without
  *                     LOCAL also published (as PUBLISH) — the receipt ID
  *                     is the URL, with LOCAL the local address
- *   EMIT PUBLISH(ADDRESS, ?LANGUAGE) -> a link language (LANGUAGE, else
- *                     `linkLanguageFor(name)`, else `linkLanguage`) +
+ *   EMIT PUBLISH(ADDRESS, ?LANGUAGE) -> a link language
+ *                     (`linkLanguageFor(name, LANGUAGE-as-template)`, else
+ *                     LANGUAGE, else `linkLanguage`) +
  *                     `neighbourhoods.publishFromPerspective`; ID = URL
  *   EMIT JOIN(ADDRESS url)    -> `neighbourhoods.joinFromUrl`
  *   EMIT LEAVE(ADDRESS)       -> `perspectives.remove` on the handle
@@ -68,7 +69,7 @@ export interface Ad4mHomeOptions {
    *  real executor `languages.applyTemplateAndPublish(template,
    *  {uid, name})`, so every neighbourhood has its own network. Wins
    *  over `linkLanguage`. */
-  linkLanguageFor?: (name: string) => Promise<string>;
+  linkLanguageFor?: (name: string, template?: string) => Promise<string>;
   /** Expression client for RESOLVE (files, profile images). */
   expressions?: Ad4mExpressionPort;
 }
@@ -248,9 +249,13 @@ class Ad4mHomeScope implements Scope {
     return all.find(h => localOf(h.uuid) === addr || (h.sharedUrl !== undefined && h.sharedUrl === addr));
   }
 
+  /** LANGUAGE names a link-language template when `linkLanguageFor`
+   *  is wired (it applies the template); otherwise the link language
+   *  itself. */
   private async publish(h: PerspectiveHandleLike, language: string | undefined): Promise<string> {
-    const lang = language
-      ?? (this.ports.linkLanguageFor !== undefined ? await this.ports.linkLanguageFor(h.name ?? '') : this.linkLanguage);
+    const lang = this.ports.linkLanguageFor !== undefined
+      ? await this.ports.linkLanguageFor(h.name ?? '', language)
+      : language ?? this.linkLanguage;
     return this.ports.neighbourhoods.publishFromPerspective(h.uuid, lang, this.meta);
   }
 
