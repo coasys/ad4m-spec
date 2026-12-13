@@ -26,9 +26,9 @@
  */
 
 import {
-  type Tree, type TreeValue, type Scope, t, child, get,
-  S, SD, refusal, receipt, matchNode, answerHash, symbolName,
-  readFlowDef, flowStateOf, initialFlowState,
+  type Tree, type Scope, t, child, get,
+  S, SD, refusal, receipt, answerHash, symbolName,
+  readFlowDef, flowStateOf, initialFlowState, type FlowDef,
 } from '@ad4m-spec/core';
 import {
   type SemTable, createBindingTable, ensureSymbol, installShapeSymbols,
@@ -46,17 +46,23 @@ import {
 } from './shapes.js';
 import type { ShapeJson } from './port.js';
 import {
-  patternToModelQuery, type TranslatedQuery, type CapturePlan,
-  type WhereClause,
+  patternToModelQuery, type CapturePlan,
 } from './query.js';
-import { emitToOps, type FlowOp } from './emit.js';
+import { emitToOps, type FlowOp, type ShapeInstall } from './emit.js';
 import { rowsToMatches } from './rows.js';
-import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
+import { capabilitiesTree } from './capabilities.js';
 import {
   flowDefToFlow, linksToFlowTree, runRowToTree, transitionActionsToAd4m,
   type FlowGuardMap, type ModelQueryJson, type ProposalRow,
 } from './flowmap.js';
 import { askCandidates, type Candidate } from './candidates.js';
+import { errorKind, errorMessage, mutateRetrying } from './errors.js';
+import { expressionContent, expressionTree } from './expressions.js';
+import { flowDefOf, flowInputTypes, patternToFlowQuery } from './flowguards.js';
+
+// Kept importable from scope.js (they were defined here before the split).
+export { mutateRetrying } from './errors.js';
+export { expressionContent, expressionTree } from './expressions.js';
 
 /** The hard-wired flow classes (executor SDNA, `FlowModels.ts`): the
  *  on-graph class names are `FlowInstance` / `FlowTransitionProposal`. */
@@ -121,6 +127,20 @@ export function createAd4mScope(opts: Ad4mScopeOptions): Scope {
   return new Ad4mScope(opts);
 }
 
+/**
+ * The perspective scope. Reading order (sections are marked `// ---- X ----`):
+ *
+ *   send()                  author check, then dispatch by signal symbol
+ *   shapes                  ensureShapes (one `shapes()` load), pickClass
+ *   ASK                     onAsk → modelQuery / subscribe; onRunAsk →
+ *                           runCandidates (derived RUN trees)
+ *   live updates            onQueryUpdate → per-ask serialised apply/resync
+ *   EMIT                    onEmit: translate → installs → mutate → flow ops
+ *   EMIT flow ops           installFlow, createRun, flowOp, flowPropose
+ *   EXPECT, CANCEL, SIGNAL, RESOLVE, DESCRIBE
+ *
+ * MAP.md lists every spec operation with its method and AD4M calls.
+ */
 class Ad4mScope implements Scope {
   private readonly perspective: Ad4mPerspectivePort;
   private readonly agent: string;
@@ -225,6 +245,8 @@ class Ad4mScope implements Scope {
     }
   }
 
+  // ---- shapes, scope address, class pick ----
+
   private checkScope(tree: Tree): Tree | undefined {
     const scope = child(tree, S.SCOPE);
     if (scope !== undefined && scope.value !== this.address) {
@@ -233,7 +255,6 @@ class Ad4mScope implements Scope {
     return undefined;
   }
 
-  /** Load registered shapes into the catalog once. */
   /** Load the perspective's shapes once. Concurrent callers wait for the
    *  same load: a flag set before the await let parallel ASKs parse
    *  against an empty symbol table ("Unknown symbol"). */
@@ -441,18 +462,7 @@ class Ad4mScope implements Scope {
       proposals = { instances: [] };
     }
 
-    const uriToName = new Map<string, string>();
-    const uriToDef = new Map<string, import('@ad4m-spec/core').FlowDef>();
-    for (const name of await this.perspective.sdnaFlows()) {
-      try {
-        const f = await this.perspective.getFlow(name);
-        if (f !== null) {
-          uriToName.set(f.flowUri, name);
-          const def = flowDefOf(f);
-          if (def !== undefined) uriToDef.set(f.flowUri, def);
-        }
-      } catch { /* a flow that reads back broken still leaves its runs */ }
-    }
+    const { uriToName, uriToDef } = await this.installedFlowsByUri();
     const ids = runs.instances.map((r: { id: string }) => r.id);
     const states = new Map<string, FlowStateEntry>();
     try {
@@ -466,15 +476,7 @@ class Ad4mScope implements Scope {
       };
     }
 
-    const byRun = new Map<string, ProposalRow[]>();
-    for (const p of proposals.instances as ProposalRow[]) {
-      const list = byRun.get(p.flowInstance) ?? [];
-      list.push(p);
-      byRun.set(p.flowInstance, list);
-    }
-    for (const list of byRun.values()) {
-      list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
-    }
+    const byRun = proposalsByRun(proposals.instances as ProposalRow[]);
 
     const rows = runs.instances as Array<{
       id: string; flowUri: string; subject: string; author?: string; createdAt?: string;
@@ -512,13 +514,33 @@ class Ad4mScope implements Scope {
     return { ok: true, candidates: out };
   }
 
+  /** Every installed flow, keyed by its flow URI: the name it was
+   *  installed under and (when its links read back) its spec def. */
+  private async installedFlowsByUri(): Promise<{
+    uriToName: Map<string, string>; uriToDef: Map<string, FlowDef>;
+  }> {
+    const uriToName = new Map<string, string>();
+    const uriToDef = new Map<string, FlowDef>();
+    for (const name of await this.perspective.sdnaFlows()) {
+      try {
+        const f = await this.perspective.getFlow(name);
+        if (f !== null) {
+          uriToName.set(f.flowUri, name);
+          const def = flowDefOf(f);
+          if (def !== undefined) uriToDef.set(f.flowUri, def);
+        }
+      } catch { /* a flow that reads back broken still leaves its runs */ }
+    }
+    return { uriToName, uriToDef };
+  }
+
   /** The OPEN_TRANSITION children of a run's derived tree — one per
    *  transition whose FROM_STATE is the current state (the same answer
    *  the executor's `flow_actions` tool gives). `MAY_ACCEPT` is set
    *  when this agent satisfies the target state's fromRole (no role:
    *  anyone may). */
   private async openTransitions(
-    def: import('@ad4m-spec/core').FlowDef | undefined, current: string,
+    def: FlowDef | undefined, current: string,
   ): Promise<Tree[]> {
     if (def === undefined) return [];
     const out: Tree[] = [];
@@ -539,7 +561,7 @@ class Ad4mScope implements Scope {
    *  verbatim): the DID set it yields decides MAY_ACCEPT for this
    *  agent. No rule or no role → open to all. */
   private async mayAcceptRole(
-    def: import('@ad4m-spec/core').FlowDef, toState: string,
+    def: FlowDef, toState: string,
   ): Promise<boolean> {
     const rule = def.states.find(s => s.name === toState)?.consensus?.fromRole;
     if (rule === undefined) return true;
@@ -751,17 +773,7 @@ class Ad4mScope implements Scope {
     const badScope = this.checkScope(signal);
     if (badScope) return badScope;
 
-    const opTrees: Tree[] = [];
-    const expects: Tree[] = [];
-    const peel = (nodes: Tree[]): void => {
-      for (const c of nodes) {
-        if (c.symbol === S.SCOPE) continue;
-        if (c.symbol === S.EXPECT) { expects.push(c); continue; }
-        if (c.symbol === S.BATCH) { peel(c.children ?? []); continue; }
-        opTrees.push(c);
-      }
-    };
-    peel(signal.children ?? []);
+    const { opTrees, expects } = splitEmitChildren(signal.children ?? []);
 
     await this.ensureShapes();
 
@@ -771,36 +783,13 @@ class Ad4mScope implements Scope {
       if (r) return r;
     }
 
-    const resolveClass = async (uri: string) => {
-      let classes: string[] = [];
-      try {
-        classes = (await this.perspective.subjectClassesOf([uri]))[uri] ?? [];
-      } catch (e) {
-        return { ok: false as const, refusal: this.portError('EMIT/INSTANCE', e) };
-      }
-      if (classes.length === 0) return { ok: true as const, value: undefined };
-      const pick = this.pickClass(uri, classes, 'EMIT/INSTANCE');
-      if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
-      return { ok: true as const, value: pick.name };
-    };
-    const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace, this.readOrder);
+    // Translate first: nothing is written until the whole EMIT maps.
+    const plan = await emitToOps(opTrees, this.catalog, this.resolveClass, this.namespace, this.readOrder);
     if (!plan.ok) return plan.refusal;
 
-    // installs first — they do NOT ride the mutate's atomicity (GAPS.md)
-    if (plan.value.installs.length > 0) {
-      try {
-        await this.perspective.registerShapes(
-          plan.value.installs.map(i => ({ toJSON: () => i.shape })),
-        );
-      } catch (e) {
-        return this.portError('EMIT/CREATE/SHAPE', e);
-      }
-      for (const i of plan.value.installs) {
-        this.catalog.addDef(i.def);
-        this.shapeJsons.set(symbolName(get(i.def, SD.NAME) as string), i.shape);
-        installShapeSymbols(this.sem, i.def);
-      }
-    }
+    // Phase 1 — installs. They do NOT ride the mutate's atomicity (GAPS.md).
+    const shapeRefusal = await this.installShapes(plan.value.installs);
+    if (shapeRefusal) return shapeRefusal;
     // flow installs ride the same phase — `addFlow` is its own write
     const flowIds = new Array<string | undefined>(plan.value.flowOps.length);
     for (let i = 0; i < plan.value.flowOps.length; i++) {
@@ -810,6 +799,7 @@ class Ad4mScope implements Scope {
       if (r) return r;
     }
 
+    // Phase 2 — every instance op in ONE `mutate` (atomic executor-side).
     let mutIds: string[] = [];
     if (plan.value.ops.length > 0) {
       let result;
@@ -821,7 +811,8 @@ class Ad4mScope implements Scope {
       mutIds = result.ids;
     }
 
-    // the remaining flow ops, in EMIT order
+    // Phase 3 — the remaining flow ops (runs, proposals, votes), in EMIT
+    // order. Each is its own executor call, outside the mutate (GAPS.md).
     for (let i = 0; i < plan.value.flowOps.length; i++) {
       const op = plan.value.flowOps[i];
       if (op.kind === 'install-flow') continue;
@@ -830,12 +821,45 @@ class Ad4mScope implements Scope {
       flowIds[i] = r.id;
     }
 
+    // RECEIPT ids in the EMIT's op order, gathered from both id sources.
     const ids: string[] = [];
     for (const slot of plan.value.receipt) {
       const id = slot.src === 'mut' ? mutIds[slot.i] : flowIds[slot.i];
       if (id !== undefined) ids.push(id);
     }
     return receipt(...ids);
+  }
+
+  /** `ResolveClass` for emitToOps: an instance URI → its class, via
+   *  `subjectClassesOf` + the most-specific pick. */
+  private readonly resolveClass = async (uri: string) => {
+    let classes: string[] = [];
+    try {
+      classes = (await this.perspective.subjectClassesOf([uri]))[uri] ?? [];
+    } catch (e) {
+      return { ok: false as const, refusal: this.portError('EMIT/INSTANCE', e) };
+    }
+    if (classes.length === 0) return { ok: true as const, value: undefined };
+    const pick = this.pickClass(uri, classes, 'EMIT/INSTANCE');
+    if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
+    return { ok: true as const, value: pick.name };
+  };
+
+  /** `CREATE ( SHAPE … )` → one `registerShapes` call, then the local
+   *  catalog + symbol table learn the new shapes. */
+  private async installShapes(installs: ShapeInstall[]): Promise<Tree | undefined> {
+    if (installs.length === 0) return undefined;
+    try {
+      await this.perspective.registerShapes(installs.map(i => ({ toJSON: () => i.shape })));
+    } catch (e) {
+      return this.portError('EMIT/CREATE/SHAPE', e);
+    }
+    for (const i of installs) {
+      this.catalog.addDef(i.def);
+      this.shapeJsons.set(symbolName(get(i.def, SD.NAME) as string), i.shape);
+      installShapeSymbols(this.sem, i.def);
+    }
+    return undefined;
   }
 
   // ---- EMIT flow ops ----
@@ -861,12 +885,12 @@ class Ad4mScope implements Scope {
     const guards: FlowGuardMap = { requires: new Map(), roles: new Map() };
     for (const st of def.states) {
       if (st.requires !== undefined) {
-        const mq = this.patternToFlowQuery(st.requires, 'requires');
+        const mq = patternToFlowQuery(this.sem, this.catalog, this.agent, st.requires, 'requires');
         if (!mq.ok) return mq.refusal;
         guards.requires!.set(st.name, [mq.value]);
       }
       if (st.consensus?.fromRole !== undefined) {
-        const mq = this.patternToFlowQuery(st.consensus.fromRole, 'role');
+        const mq = patternToFlowQuery(this.sem, this.catalog, this.agent, st.consensus.fromRole, 'role');
         if (!mq.ok) return mq.refusal;
         guards.roles!.set(st.name, mq.value);
       }
@@ -904,72 +928,6 @@ class Ad4mScope implements Scope {
     return undefined;
   }
 
-  /**
-   * A spec REQUIRES/FROM_ROLE pattern → the executor's `ModelQuery`.
-   * REQUIRES patterns bind to the run's instance: `where.id =
-   * "$flow.base"` — the executor substitutes the token against the
-   * instance. FROM_ROLE needs exactly one captured field — the
-   * `didProperty` the engine reads the member DID from.
-   */
-  private patternToFlowQuery(
-    pattern: string, kind: 'requires' | 'role',
-  ): { ok: true; value: ModelQueryJson } | { ok: false; refusal: Tree } {
-    const what = kind === 'requires' ? 'CREATE/FLOW/REQUIRES' : 'CREATE/FLOW/FROM_ROLE';
-    const tq = patternToModelQuery(this.sem, this.catalog, pattern, undefined, { agent: this.agent });
-    if (!tq.ok) {
-      return { ok: false, refusal: refusal('not-supported', what, stripPrefix(tq.refusal)) };
-    }
-    if (tq.value.classNames.length !== 1) {
-      return {
-        ok: false,
-        refusal: refusal('not-supported', what, 'a multi-class pattern has no ModelQuery form'),
-      };
-    }
-    // role: exactly one captured field names the DID carrier — the
-    // executor reads `didProperty` off the hydrated row; the capture's
-    // own presence condition is not a where constraint (and has no
-    // PropertyCondition form). Drop exactly the bare-presence ops the
-    // capture emitted; a real test on the field (`<d:DID="x">`) stays.
-    const roleWhere: WhereClause = { ...(tq.value.query.where ?? {}) };
-    if (kind === 'role') {
-      const caps = tq.value.captures.filter(c => c.kind === 'fields' && c.props.length === 1);
-      if (caps.length === 1) {
-        const cond = roleWhere[caps[0].props[0]];
-        if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
-          const keys = Object.keys(cond);
-          if (keys.length === 1
-            && ((cond as { contains?: string }).contains === ''
-              || ((cond as { some?: object }).some !== undefined
-                && Object.keys((cond as { some: object }).some).length === 0))) {
-            delete roleWhere[caps[0].props[0]];
-          }
-        }
-      }
-    }
-    const where = conditionsToModelQuery(roleWhere);
-    if (where === null) {
-      return {
-        ok: false,
-        refusal: refusal('not-supported', what, 'the pattern conditions have no ModelQuery form'),
-      };
-    }
-    const mq: ModelQueryJson = { className: tq.value.classNames[0] };
-    if (kind === 'requires') {
-      mq.where = { ...where, id: '$flow.base' };
-      return { ok: true, value: mq };
-    }
-    const caps = tq.value.captures.filter(c => c.kind === 'fields' && c.props.length === 1);
-    if (caps.length !== 1 || tq.value.captures.length !== 1) {
-      return {
-        ok: false,
-        refusal: refusal('not-supported', what,
-          'a FROM_ROLE pattern needs exactly one <name:FIELD> capture'),
-      };
-    }
-    mq.didProperty = caps[0].props[0];
-    if (Object.keys(where).length > 0) mq.where = where;
-    return { ok: true, value: mq };
-  }
 
   /** `CREATE ( RUN ( FLOW "n", INSTANCE <addr> ) )` → a `FlowInstance`
    *  instance — `FlowInstance.start`: an existing run on the same
@@ -1131,6 +1089,11 @@ class Ad4mScope implements Scope {
     return undefined;
   }
 
+  // ---- EXPECT ----
+
+  /** `EXPECT ( PATTERN|HANDLE, HASH )` → re-answer now and compare
+   *  hashes. A PRE-check: AD4M has no conditional write, so the answer
+   *  can still move between this check and the `mutate` (GAPS.md). */
   private async checkExpect(e: Tree): Promise<Tree | undefined> {
     const hashNode = child(e, S.HASH);
     if (hashNode === undefined || typeof hashNode.value !== 'string') {
@@ -1362,6 +1325,38 @@ class Ad4mScope implements Scope {
   }
 }
 
+/** Split an EMIT's children: EXPECTs (checked first), op trees (BATCH
+ *  flattened — a batch is just more ops in the same `mutate`); SCOPE
+ *  was already checked and is skipped. */
+function splitEmitChildren(nodes: Tree[]): { opTrees: Tree[]; expects: Tree[] } {
+  const opTrees: Tree[] = [];
+  const expects: Tree[] = [];
+  const peel = (list: Tree[]): void => {
+    for (const c of list) {
+      if (c.symbol === S.SCOPE) continue;
+      if (c.symbol === S.EXPECT) { expects.push(c); continue; }
+      if (c.symbol === S.BATCH) { peel(c.children ?? []); continue; }
+      opTrees.push(c);
+    }
+  };
+  peel(nodes);
+  return { opTrees, expects };
+}
+
+/** Proposal rows grouped by their run, oldest first per run. */
+function proposalsByRun(rows: ProposalRow[]): Map<string, ProposalRow[]> {
+  const byRun = new Map<string, ProposalRow[]>();
+  for (const p of rows) {
+    const list = byRun.get(p.flowInstance) ?? [];
+    list.push(p);
+    byRun.set(p.flowInstance, list);
+  }
+  for (const list of byRun.values()) {
+    list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
+  }
+  return byRun;
+}
+
 /** The `as()` answer when no second-agent wiring exists — a scope
  *  whose every send refuses `not-allowed` (the executor can only sign
  *  as its own agent). */
@@ -1373,96 +1368,6 @@ function refuseScope(agent: string): Scope {
     ),
     on: () => () => undefined,
   };
-}
-
-/** The `inputTypes` a stored SHACLFlow declares (`addFlow` wrote them
- *  as one JSON literal). */
-function flowInputTypes(flow: SHACLFlowLike): string[] {
-  for (const l of flow.toLinks()) {
-    if (l.predicate === 'ad4m://inputTypes') {
-      try {
-        const v = JSON.parse(decodeLiteral(l.target) as string) as string[];
-        return Array.isArray(v) ? v : [];
-      } catch { return []; }
-    }
-  }
-  return [];
-}
-
-/** Rebuild a `FlowDef` from stored SHACLFlow links (only the fields
- *  the adapter's own checks need: state names). */
-function flowDefOf(flow: SHACLFlowLike): import('@ad4m-spec/core').FlowDef | undefined {
-  const tree = linksToFlowTree(flow.flowUri, flow.toLinks());
-  const r = readFlowDef(tree);
-  return 'error' in r ? undefined : r.def;
-}
-
-/** Executor `data.kind` → REFUSAL kind; anything unknown is `invalid`
- *  with the executor's own kind left in the message. The flow refusal
- *  union (`FlowRefusal` — core/src/generated/api/FlowRefusal.ts)
- *  lands here: `no-instance`/`no-proposal` are `not-found`, the move
- *  refusals are `not-allowed`. */
-function errorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
-  const k = (e as { data?: { kind?: string } })?.data?.kind;
-  switch (k) {
-    case 'notFound': case 'no-instance': case 'no-proposal': case 'not-found':
-    case 'expressionNotFound':
-      return 'not-found';
-    case 'alreadyExists': case 'already-exists':
-      return 'already-exists';
-    case 'timeout': return 'timeout';
-    case 'unavailable': case 'offline': return 'unavailable';
-    case 'notAllowed': case 'unauthorized': case 'forbidden':
-    // the FlowRefusal move refusals:
-    case 'not-reachable': case 'guard-unmet': case 'contested':
-    case 'not-terminal': case 'different-outputs': case 'stale-proposal':
-    case 'not-engine-visible': case 'evidence-unreproducible':
-    case 'not-your-proposal': case 'output-not-instance':
-    case 'outputs-uncommitted': case 'outputs-mismatch':
-      return 'not-allowed';
-    case 'notSupported': case 'not-supported':
-    case 'unknownLanguage': case 'languageNotInstalled': case 'unsupportedUrl':
-      return 'not-supported';
-    default: return 'invalid';
-  }
-}
-
-/** Adapter where-ops → the `PropertyCondition` subset a flow
- *  `ModelQuery` declares — SHACLFlow.ts L32-39 lists
- *  shorthand/`equals`/`in`/`exists`/`matches`, but the executor bails
- *  on `exists`/`matches` at `where_condition` (flow_evaluator.rs L596):
- *  a guard carrying them errors, it does not mis-answer. The adapter
- *  therefore refuses what it cannot say — `{some:{}}` presence,
- *  `{contains:""}` scalar presence and every other ops form return
- *  null → `not-supported`. */
-function conditionsToModelQuery(where: WhereClause): Record<string, unknown> | null {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(where)) {
-    if (v === undefined) continue;
-    if (k === 'OR' || k === 'AND' || k === 'NOT') {
-      const inner = Array.isArray(v)
-        ? (v as WhereClause[]).map(conditionsToModelQuery)
-        : [conditionsToModelQuery(v as WhereClause)];
-      if (inner.some(x => x === null)) return null;
-      out[k] = inner;
-      continue;
-    }
-    if (k === 'author' || k === 'producedByFlow') return null;
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
-      const ops = v as Record<string, unknown>;
-      const keys = Object.keys(ops);
-      if (keys.length === 1 && 'eq' in ops) { out[k] = { equals: ops.eq }; continue; }
-      if (keys.length === 1 && 'in' in ops) { out[k] = { in: ops.in }; continue; }
-      return null;
-    }
-    out[k] = Array.isArray(v) ? { in: v } : v;
-  }
-  return out;
-}
-
-/** The message part of a REFUSAL tree (for rewrapping). */
-function stripPrefix(refusalTree: Tree): string {
-  return (get(refusalTree, 'MESSAGE') as string) ?? '';
 }
 
 /** The provenance a received signal drops — the wire's author+time
@@ -1477,52 +1382,3 @@ function contentHash(kids: Tree[]): string {
   return answerHash(t(S.MATCHES, undefined, ...kids));
 }
 
-function errorMessage(e: unknown): string {
-  const err = e as { data?: { kind?: string }; message?: string };
-  const kind = err?.data?.kind;
-  return kind !== undefined ? `${kind}: ${err.message ?? ''}` : (err?.message ?? String(e));
-}
-
-/** What `expression.create` is handed for a PUT payload: a `JSON <text>`
- *  node is the language's own content (a file-storage language reads
- *  `{data_base64, name, file_type}`, not a tree), any other tree is
- *  stored as its JSON. */
-export function expressionContent(payload: Tree): string {
-  if (payload.symbol === 'JSON' && typeof payload.value === 'string'
-      && (payload.children ?? []).length === 0) return payload.value;
-  return JSON.stringify(payload);
-}
-
-/** An expression's data back as a tree: stored trees come back as they
- *  were; any other content rides a `JSON <text>` node. */
-export function expressionTree(data: unknown): Tree {
-  let text = typeof data === 'string' ? data : JSON.stringify(data ?? null);
-  try {
-    let parsed = JSON.parse(text) as unknown;
-    // A language that stores text (`literal`) hands it back JSON-encoded once more.
-    if (typeof parsed === 'string') {
-      text = parsed;
-      try { parsed = JSON.parse(parsed) as unknown; } catch { return { symbol: 'JSON', value: text }; }
-    }
-    if (parsed !== null && typeof parsed === 'object' && typeof (parsed as Tree).symbol === 'string') {
-      return parsed as Tree;
-    }
-  } catch { /* not JSON: carried as text */ }
-  return { symbol: 'JSON', value: text };
-}
-
-/** The executor's `concurrentWrite` (409): another write changed links a
- *  `set` replaced while the call ran, and nothing was written. The call
- *  says to send it again; an EMIT is not conditional (EXPECT was checked
- *  before), so it is sent again, a few times, with a growing pause. */
-export async function mutateRetrying<R>(call: () => Promise<R>, tries = 5): Promise<R> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await call();
-    } catch (e) {
-      const text = `${(e as { data?: { kind?: string } })?.data?.kind ?? ''} ${(e as Error)?.message ?? ''}`;
-      if (attempt >= tries || !/concurrentWrite|Another write changed/.test(text)) throw e;
-      await new Promise(r => setTimeout(r, 40 * 2 ** attempt + Math.random() * 40));
-    }
-  }
-}
