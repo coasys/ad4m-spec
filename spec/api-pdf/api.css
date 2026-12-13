@@ -1,0 +1,28 @@
+@page{size:A4;margin:13mm 13mm}
+body{font-family:Inter,"DejaVu Sans",sans-serif;font-size:10pt;line-height:1.42;color:#1d2a44;margin:0}
+section{break-after:page}
+section:last-child{break-after:auto}
+h1{font-size:22pt;margin:0 0 4px;color:#13213f}
+.sub{color:#5b6b88;margin:2px 0 10px}
+.bigmap svg{width:100%;height:auto;display:block}
+.legend{display:flex;flex-direction:column;gap:5px;margin-top:12px;font-size:9.5pt}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:8px;vertical-align:-2px}
+.legend i.dash{border:2px dashed #7a869e;background:#fff;box-sizing:border-box}
+.head{display:flex;gap:12px;align-items:flex-start}
+.ht{flex:1;min-width:0}
+.crumb{font-size:9pt;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+h2{font-size:17pt;margin:2px 0 4px;color:#13213f}
+h2 span{color:var(--c)}
+.status{font-size:8.5pt;color:#5b6b88}
+.mini{width:68mm;flex:none;border:1px solid #dbe4f6;border-radius:8px;padding:4px;background:#fbfcff}
+.mini svg{width:100%;height:auto;display:block}
+.here{font-size:8pt;color:#e0453a;text-align:right;margin-top:2px}
+h4{font-size:9pt;text-transform:uppercase;letter-spacing:.07em;color:#5b6b88;margin:12px 0 4px}
+.meaning p{margin:0;font-size:10.5pt}
+.trees{display:flex;align-items:flex-start;gap:10px;border:1px solid #dbe4f6;border-radius:10px;padding:10px;background:#fbfcff;break-inside:avoid}
+.tc{flex:1;min-width:0}
+.cap{font-size:8pt;color:#5b6b88;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+.arrow{font-size:20pt;color:#9aa6bd;align-self:center}
+pre{background:#f2f5fb;border-radius:8px;padding:7px 9px;font-family:"DejaVu Sans Mono",monospace;font-size:7.3pt;line-height:1.35;white-space:pre-wrap;word-break:break-word;margin:0;break-inside:avoid}
+.example{border-left:4px solid var(--c);background:#f7f9fd;border-radius:4px;padding:2px 12px 8px;margin-top:12px}
+.example p{margin:0}
