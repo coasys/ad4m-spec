@@ -8,16 +8,17 @@
  * is derived by folding the run's proposals (spec: "the state of a
  * flow run is computed, not stored").
  *
- * The fold: proposals in creation order; a proposal fires when its
- * recorded FROM_STATE is the current state, the target state's
- * REQUIRES pattern still matches the instance, and the target's
- * CONSENSUS_RULE counts enough distinct authors — proposer plus
- * ACCEPT authors, filtered through the FROM_ROLE pattern when the
- * rule names one. After a fire the scan continues from the next
- * proposal (a run can hop several states in one fold).
+ * The fold follows AD4M's order rule: walk from the first state and,
+ * out of each state, take the declared edge that reached its
+ * CONSENSUS_RULE earliest — the n-th distinct eligible author
+ * (proposer plus ACCEPT authors, filtered through FROM_ROLE), timed
+ * by each author's own statement, floored at the walk's arrival.
+ * The target's REQUIRES must also match the instance now. See
+ * `foldRun` and @ad4m-spec/core `flow-fold.ts`.
  */
 
-import { type Tree, type TreeValue, t, cloneTree, SD, initialFlowState, flowStateOf, flowTransition } from '@ad4m-spec/core';
+import { type Tree, type TreeValue, t, cloneTree, SD, initialFlowState, flowStateOf, flowTransition, foldFlowRun } from '@ad4m-spec/core';
+import type { FoldAtom } from '@ad4m-spec/core';
 import type { FlowDef, FlowStateDef, FlowTransitionDef } from '@ad4m-spec/core';
 
 export interface StoredFlow {
@@ -94,11 +95,15 @@ export interface RunFold {
 
 /**
  * Fold the run's proposals → current state name + the transitions
- * that fired getting there. Single left-to-right pass: a proposal
- * fires when, reached in creation order, its FROM_STATE is the
- * current state and the target's guard + consensus hold right now.
- * Unfired proposals stay open — a later re-derive (new votes) can
- * pick them up.
+ * that fired getting there. AD4M's order rule (`foldFlowRun` in
+ * @ad4m-spec/core, mirrored from the executor's
+ * `flow_instance/fold/mod.rs`): walk from the first state; out of each
+ * state take the declared edge whose quorum settled EARLIEST by the
+ * voters' own timestamps; quorum belongs to the edge, pooled over its
+ * proposals. Creation order of proposals plays no part. memory-scope
+ * adds one gate the executor's fold lacks: the target's REQUIRES must
+ * hold now. Where the earliest edge would foreclose another settled
+ * one, the walk stops (contention) and the state stays put.
  */
 export function foldRun(
   run: StoredRun,
@@ -106,19 +111,39 @@ export function foldRun(
   requiresOk: (pattern: string) => boolean,
   roleOk: (author: string, rolePattern: string) => boolean,
 ): RunFold {
-  let current = initialFlowState(flow.def) ?? '';
+  const genesis = initialFlowState(flow.def) ?? '';
+  const atoms: FoldAtom[] = run.proposals.map(p => {
+    const role = flowStateOf(flow.def, p.toState)?.consensus?.fromRole;
+    const votes = [{ did: p.proposer, at: p.time },
+      ...p.acceptedBy.map(a => ({ did: a.author, at: a.time }))];
+    return {
+      uri: p.id, fromState: p.fromState, toState: p.toState,
+      votes: role === undefined ? votes : votes.filter(v => roleOk(v.did, role)),
+    };
+  });
+  const result = foldFlowRun({
+    genesis,
+    transitions: flow.def.transitions,
+    atoms,
+    ruleFor: to => {
+      const st = flowStateOf(flow.def, to);
+      return { n: st?.consensus?.n ?? 1 };
+    },
+    edgeOpen: (_from, to) => {
+      const st = flowStateOf(flow.def, to);
+      if (st === undefined) return false;
+      return st.requires === undefined || requiresOk(st.requires);
+    },
+  });
   const fired: FiredTransition[] = [];
-  for (const p of run.proposals) {
-    if (p.fromState !== current) continue;
-    const toState = flowStateOf(flow.def, p.toState);
-    if (toState === undefined) continue;
-    if (toState.requires !== undefined && !requiresOk(toState.requires)) continue;
-    if (!consensusMet(toState, proposalVoters(p), roleOk)) continue;
-    const tr = flowTransition(flow.def, current, p.toState);
-    if (tr !== undefined) fired.push({ transition: tr, proposal: p });
-    current = p.toState;
+  for (const e of result.settled) {
+    const tr = flowTransition(flow.def, e.fromState, e.toState);
+    // the firing proposal (whose proposer signs ACTION writes): the
+    // first of the edge's counted atoms, by the fold's own sort.
+    const proposal = run.proposals.find(p => p.id === e.atomUris[0]);
+    if (tr !== undefined && proposal !== undefined) fired.push({ transition: tr, proposal });
   }
-  return { state: current, fired };
+  return { state: result.state, fired };
 }
 
 export function deriveRunState(

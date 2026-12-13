@@ -154,7 +154,7 @@ export class MemoryScope implements Scope {
   constructor(opts: MemoryScopeOptions) {
     this.agent = opts.agent;
     this.address = opts.address ?? 'mem://scope';
-    this.clock = opts.clock ?? (() => new Date().toISOString());
+    this.clock = opts.clock ?? monotonicClock();
     this.hasRole = opts.hasRole;
     this.store = opts.store ?? newStore();
   }
@@ -1232,4 +1232,16 @@ function readRuleError(prop: Tree): string | undefined {
     }
   }
   return undefined;
+}
+
+/** Host clock, strictly increasing per scope (+1 ms on a collision).
+ *  The flow fold orders votes by their own timestamps, so two
+ *  statements must not share one by accident; statements in ONE EMIT
+ *  still share their `now`. */
+function monotonicClock(): () => string {
+  let last = 0;
+  return () => {
+    last = Math.max(Date.now(), last + 1);
+    return new Date(last).toISOString();
+  };
 }

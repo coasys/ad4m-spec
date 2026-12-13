@@ -35,3 +35,8 @@ export {
   type FlowDef, type FlowStateDef, type FlowTransitionDef, type FlowDefError,
   readFlowDef, initialFlowState, flowStateOf, flowTransition, actionOpOf,
 } from './social-dna.js';
+
+export {
+  type FoldVote, type FoldAtom, type FoldRule, type FoldSettledEdge,
+  type FoldContention, type FoldResult, type FoldInput, foldFlowRun,
+} from './flow-fold.js';
