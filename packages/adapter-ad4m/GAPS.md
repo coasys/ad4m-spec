@@ -64,9 +64,9 @@ refused `not-supported`/`not-allowed`; something must change on one side.
 | FLOW `CONSENSUS_RULE(N, ?FROM_ROLE)` | `ad4m://consensusRule` JSON `{n, fromRole?}` | awkward | FROM_ROLE maps to Shape 1 (`{className, didProperty, where?}`) — the pattern must carry exactly one `<name:FIELD>` capture naming the DID carrier; `$did`-templated Shape 2 has no spec spelling yet |
 | TRANSITION `ACTIONS` | `ad4m://transitionActions` holds `AD4MAction[]` JSON | awkward | `ACTION(UPDATE(INSTANCE "this", SET/ADD/REMOVE …))` maps to `setSingleTarget`/`addLink`/`removeLink` with `source:"this"`; `CREATE`/`DELETE` and foreign instances have no AD4MAction form → `invalid FLOW/TRANSITION/ACTION*` at install. Nothing executes them — the executor stores the field but no code found that runs it — so vectors 58/59/62 gate on `EXECUTED_ACTIONS`, which this adapter does not claim |
 | `OPEN_TRANSITION` on `/RUN` | derived client-side from the flow def + `flowStates` (the executor's `flow_actions` tool answers the same question) | fits | `MAY_ACCEPT` re-runs the target state's `fromRole` ModelQuery and checks the asker's DID — the row's `didProperty` prop must read back decoded |
-| SIGNAL | `sendBroadcastU`/`sendSignalU` on a neighbourhood port | awkward | payloads are `PerspectiveUnsignedInput` link-sets: the payload tree travels as ONE JSON literal on `ad4m://signal/<tag>` — no native tree type; received provenance = `expr.author` + `via` the scope address, level hosted (unsigned `U` calls, no proof) |
-| RESOLVE | `expression.get`/`expression.create` | fits | trees serialize to JSON under the `mem` language; any other language errors `unknownLanguage`→`not-supported` — on a real executor the language must exist and the URL form is the language's |
-| HOME scope | `agent.me` + `perspectives.all` + `neighbourhoods.joinFromUrl`/`publishFromPerspective` | awkward | `/SCOPE` = handles carrying `sharedUrl`; CREATE(SCOPE) = `add` + `publish` (needs a real link-language address on a real executor); LIVE /SCOPE re-evaluates after each mutating EMIT — `perspective.all` is a mirror `Live` but the port exposes no update channel |
+| SIGNAL | `sendBroadcastU`/`sendSignalU` on a neighbourhood port; received via `addSignalHandler` | awkward | payloads are `PerspectiveUnsignedInput` link-sets: the payload tree travels as ONE JSON literal on `ad4m://signal/<tag>` — no native tree type. The executor delivers the links as link expressions (`{author, data: {…}}`); the handler reads both forms. Received provenance = `expr.author` + `via` the scope address, level hosted (unsigned `U` calls). A send before the neighbourhood's link language is installed fails (RPC 500 "no link language installed"), refused `invalid` |
+| RESOLVE | `expression.get`/`expression.create` (dataset scope and home) | fits | a `JSON <text>` payload is handed to `expression.create` as the language's own content (a file-storage language reads `{data_base64, name, file_type}`), any other tree as its JSON; GET gives a stored tree back, or the content on a `JSON` node. The fake hosts the `mem` language only |
+| HOME scope | `agent.me`/`byDID`/`mutatePublicPerspective` + `perspectives.all`/`add`/`remove` + `neighbourhoods.joinFromUrl`/`publishFromPerspective`/`otherAgents` + `expression` | awkward | `/SCOPE` = every perspective: `SCOPE(ADDRESS, LOCAL ad4m://perspective/<uuid>, ?SHARED, ?NAME, ?STATE, MEMBER…)`; `CREATE(SCOPE(NAME, LOCAL))` = `add`; `CREATE(SCOPE)` / `PUBLISH(ADDRESS, ?LANGUAGE)` = a link language from `linkLanguageFor(name, template)` (else the fixed `linkLanguage`) + `publishFromPerspective`; MEMBER = `otherAgents`, only when the pattern names it; `/PROFILE(AGENT=…)` = the public perspective as `ENTRY(SOURCE, KEY, VALUE)`; `EMIT PROFILE` = `mutatePublicPerspective` with the diff. LIVE `/SCOPE` only re-answers after this home's own EMITs |
 | DESCRIBE SHAPES from existing SDNA | `shapes()` → shapeJsonToShapeDef | awkward | lossy: getters, `in` lists, transforms, conformance conditions, polymorphism have no spec spelling — dropped, not invented |
 | DESCRIBE FLOWS | `sdnaFlows()` + `getFlow` → `toLinks()` → FLOW def tree | awkward | REQUIRES/FROM_ROLE surface as the stored ModelQuery JSON verbatim (the one-way guard translation above); non-empty `transitionActions` surface as the stored `AD4MAction[]` JSON on an `ACTIONS` node |
 | AUTHOR ≠ scope agent | `not-allowed` client-side | fits | executor signs only as its own agent anyway |
@@ -115,13 +115,28 @@ is what the spec vectors exercise. `KIND` passes through as
 `languageAddress` — unknown languages refuse `not-supported`.
 
 The home scope (`createAd4mHome`) answers `/ME` from `agent.me()`,
-`/SCOPE` from `perspectives.all()` filtered to `sharedUrl`, CREATE(SCOPE)
-as `perspectives.add` + `publishFromPerspective` (a real deployment must
-wire a link-language address and meta), JOIN/LEAVE as
-`joinFromUrl`/`perspectives.remove`. LIVE `/SCOPE` re-evaluates after
-each mutating EMIT — `perspective.all` is a mirror `Live` in the SDK
-but the port exposes no update hook, so pushes arrive only for changes
-made *through* this home.
+`/SCOPE` from `perspectives.all()` (every perspective; LOCAL =
+`ad4m://perspective/<uuid>` never changes, ADDRESS is the `sharedUrl`
+once there is one), `/PROFILE(AGENT="did")` from `agent.me()`/`byDID`.
+`CREATE(SCOPE(NAME, LOCAL))` is `perspectives.add`; `CREATE(SCOPE)` and
+`PUBLISH(ADDRESS, ?LANGUAGE)` publish with a link language
+`linkLanguageFor(name, template)` returns — on a real executor
+`languages.applyTemplateAndPublish(template, {uid, name, …})`, so every
+neighbourhood has its own network (one fixed `linkLanguage` would put
+every neighbourhood on one). JOIN/LEAVE are `joinFromUrl`/
+`perspectives.remove` and take either address. `EMIT PROFILE(ENTRY…)`
+becomes `mutatePublicPerspective` with the diff against the published
+links (`updatePublicPerspective` wants signed expressions). RESOLVE runs
+on the expression client. LIVE `/SCOPE` re-evaluates after each mutating
+EMIT — `perspective.all` is a mirror `Live` in the SDK but the port
+exposes no update hook, so pushes arrive only for changes made *through*
+this home.
+
+Two executor behaviours the adapter absorbs: a `mutate` refused with
+`concurrentWrite` (409: another write changed links a `set` replaced,
+nothing written) is sent again, up to five times; and a fresh scope
+loads the perspective's shapes once before any ASK parses (parallel asks
+used to parse against an empty symbol table).
 
 ## The four you asked about, in prose
 
