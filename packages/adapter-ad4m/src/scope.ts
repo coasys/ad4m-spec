@@ -28,7 +28,7 @@
 import {
   type Tree, type Scope, t, child, get,
   S, SD, refusal, receipt, answerHash, symbolName,
-  readFlowDef, flowStateOf, initialFlowState,
+  readFlowDef, flowStateOf, initialFlowState, type FlowDef,
 } from '@ad4m-spec/core';
 import {
   type SemTable, createBindingTable, ensureSymbol, installShapeSymbols,
@@ -48,7 +48,7 @@ import type { ShapeJson } from './port.js';
 import {
   patternToModelQuery, type CapturePlan,
 } from './query.js';
-import { emitToOps, type FlowOp } from './emit.js';
+import { emitToOps, type FlowOp, type ShapeInstall } from './emit.js';
 import { rowsToMatches } from './rows.js';
 import { capabilitiesTree } from './capabilities.js';
 import {
@@ -127,6 +127,20 @@ export function createAd4mScope(opts: Ad4mScopeOptions): Scope {
   return new Ad4mScope(opts);
 }
 
+/**
+ * The perspective scope. Reading order (sections are marked `// ---- X ----`):
+ *
+ *   send()                  author check, then dispatch by signal symbol
+ *   shapes                  ensureShapes (one `shapes()` load), pickClass
+ *   ASK                     onAsk → modelQuery / subscribe; onRunAsk →
+ *                           runCandidates (derived RUN trees)
+ *   live updates            onQueryUpdate → per-ask serialised apply/resync
+ *   EMIT                    onEmit: translate → installs → mutate → flow ops
+ *   EMIT flow ops           installFlow, createRun, flowOp, flowPropose
+ *   EXPECT, CANCEL, SIGNAL, RESOLVE, DESCRIBE
+ *
+ * MAP.md lists every spec operation with its method and AD4M calls.
+ */
 class Ad4mScope implements Scope {
   private readonly perspective: Ad4mPerspectivePort;
   private readonly agent: string;
@@ -230,6 +244,8 @@ class Ad4mScope implements Scope {
       return refusal('invalid', signal.symbol, errorMessage(e));
     }
   }
+
+  // ---- shapes, scope address, class pick ----
 
   private checkScope(tree: Tree): Tree | undefined {
     const scope = child(tree, S.SCOPE);
@@ -446,18 +462,7 @@ class Ad4mScope implements Scope {
       proposals = { instances: [] };
     }
 
-    const uriToName = new Map<string, string>();
-    const uriToDef = new Map<string, import('@ad4m-spec/core').FlowDef>();
-    for (const name of await this.perspective.sdnaFlows()) {
-      try {
-        const f = await this.perspective.getFlow(name);
-        if (f !== null) {
-          uriToName.set(f.flowUri, name);
-          const def = flowDefOf(f);
-          if (def !== undefined) uriToDef.set(f.flowUri, def);
-        }
-      } catch { /* a flow that reads back broken still leaves its runs */ }
-    }
+    const { uriToName, uriToDef } = await this.installedFlowsByUri();
     const ids = runs.instances.map((r: { id: string }) => r.id);
     const states = new Map<string, FlowStateEntry>();
     try {
@@ -471,15 +476,7 @@ class Ad4mScope implements Scope {
       };
     }
 
-    const byRun = new Map<string, ProposalRow[]>();
-    for (const p of proposals.instances as ProposalRow[]) {
-      const list = byRun.get(p.flowInstance) ?? [];
-      list.push(p);
-      byRun.set(p.flowInstance, list);
-    }
-    for (const list of byRun.values()) {
-      list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
-    }
+    const byRun = proposalsByRun(proposals.instances as ProposalRow[]);
 
     const rows = runs.instances as Array<{
       id: string; flowUri: string; subject: string; author?: string; createdAt?: string;
@@ -517,13 +514,33 @@ class Ad4mScope implements Scope {
     return { ok: true, candidates: out };
   }
 
+  /** Every installed flow, keyed by its flow URI: the name it was
+   *  installed under and (when its links read back) its spec def. */
+  private async installedFlowsByUri(): Promise<{
+    uriToName: Map<string, string>; uriToDef: Map<string, FlowDef>;
+  }> {
+    const uriToName = new Map<string, string>();
+    const uriToDef = new Map<string, FlowDef>();
+    for (const name of await this.perspective.sdnaFlows()) {
+      try {
+        const f = await this.perspective.getFlow(name);
+        if (f !== null) {
+          uriToName.set(f.flowUri, name);
+          const def = flowDefOf(f);
+          if (def !== undefined) uriToDef.set(f.flowUri, def);
+        }
+      } catch { /* a flow that reads back broken still leaves its runs */ }
+    }
+    return { uriToName, uriToDef };
+  }
+
   /** The OPEN_TRANSITION children of a run's derived tree — one per
    *  transition whose FROM_STATE is the current state (the same answer
    *  the executor's `flow_actions` tool gives). `MAY_ACCEPT` is set
    *  when this agent satisfies the target state's fromRole (no role:
    *  anyone may). */
   private async openTransitions(
-    def: import('@ad4m-spec/core').FlowDef | undefined, current: string,
+    def: FlowDef | undefined, current: string,
   ): Promise<Tree[]> {
     if (def === undefined) return [];
     const out: Tree[] = [];
@@ -544,7 +561,7 @@ class Ad4mScope implements Scope {
    *  verbatim): the DID set it yields decides MAY_ACCEPT for this
    *  agent. No rule or no role → open to all. */
   private async mayAcceptRole(
-    def: import('@ad4m-spec/core').FlowDef, toState: string,
+    def: FlowDef, toState: string,
   ): Promise<boolean> {
     const rule = def.states.find(s => s.name === toState)?.consensus?.fromRole;
     if (rule === undefined) return true;
@@ -756,17 +773,7 @@ class Ad4mScope implements Scope {
     const badScope = this.checkScope(signal);
     if (badScope) return badScope;
 
-    const opTrees: Tree[] = [];
-    const expects: Tree[] = [];
-    const peel = (nodes: Tree[]): void => {
-      for (const c of nodes) {
-        if (c.symbol === S.SCOPE) continue;
-        if (c.symbol === S.EXPECT) { expects.push(c); continue; }
-        if (c.symbol === S.BATCH) { peel(c.children ?? []); continue; }
-        opTrees.push(c);
-      }
-    };
-    peel(signal.children ?? []);
+    const { opTrees, expects } = splitEmitChildren(signal.children ?? []);
 
     await this.ensureShapes();
 
@@ -776,36 +783,13 @@ class Ad4mScope implements Scope {
       if (r) return r;
     }
 
-    const resolveClass = async (uri: string) => {
-      let classes: string[] = [];
-      try {
-        classes = (await this.perspective.subjectClassesOf([uri]))[uri] ?? [];
-      } catch (e) {
-        return { ok: false as const, refusal: this.portError('EMIT/INSTANCE', e) };
-      }
-      if (classes.length === 0) return { ok: true as const, value: undefined };
-      const pick = this.pickClass(uri, classes, 'EMIT/INSTANCE');
-      if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
-      return { ok: true as const, value: pick.name };
-    };
-    const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace, this.readOrder);
+    // Translate first: nothing is written until the whole EMIT maps.
+    const plan = await emitToOps(opTrees, this.catalog, this.resolveClass, this.namespace, this.readOrder);
     if (!plan.ok) return plan.refusal;
 
-    // installs first — they do NOT ride the mutate's atomicity (GAPS.md)
-    if (plan.value.installs.length > 0) {
-      try {
-        await this.perspective.registerShapes(
-          plan.value.installs.map(i => ({ toJSON: () => i.shape })),
-        );
-      } catch (e) {
-        return this.portError('EMIT/CREATE/SHAPE', e);
-      }
-      for (const i of plan.value.installs) {
-        this.catalog.addDef(i.def);
-        this.shapeJsons.set(symbolName(get(i.def, SD.NAME) as string), i.shape);
-        installShapeSymbols(this.sem, i.def);
-      }
-    }
+    // Phase 1 — installs. They do NOT ride the mutate's atomicity (GAPS.md).
+    const shapeRefusal = await this.installShapes(plan.value.installs);
+    if (shapeRefusal) return shapeRefusal;
     // flow installs ride the same phase — `addFlow` is its own write
     const flowIds = new Array<string | undefined>(plan.value.flowOps.length);
     for (let i = 0; i < plan.value.flowOps.length; i++) {
@@ -815,6 +799,7 @@ class Ad4mScope implements Scope {
       if (r) return r;
     }
 
+    // Phase 2 — every instance op in ONE `mutate` (atomic executor-side).
     let mutIds: string[] = [];
     if (plan.value.ops.length > 0) {
       let result;
@@ -826,7 +811,8 @@ class Ad4mScope implements Scope {
       mutIds = result.ids;
     }
 
-    // the remaining flow ops, in EMIT order
+    // Phase 3 — the remaining flow ops (runs, proposals, votes), in EMIT
+    // order. Each is its own executor call, outside the mutate (GAPS.md).
     for (let i = 0; i < plan.value.flowOps.length; i++) {
       const op = plan.value.flowOps[i];
       if (op.kind === 'install-flow') continue;
@@ -835,12 +821,45 @@ class Ad4mScope implements Scope {
       flowIds[i] = r.id;
     }
 
+    // RECEIPT ids in the EMIT's op order, gathered from both id sources.
     const ids: string[] = [];
     for (const slot of plan.value.receipt) {
       const id = slot.src === 'mut' ? mutIds[slot.i] : flowIds[slot.i];
       if (id !== undefined) ids.push(id);
     }
     return receipt(...ids);
+  }
+
+  /** `ResolveClass` for emitToOps: an instance URI → its class, via
+   *  `subjectClassesOf` + the most-specific pick. */
+  private readonly resolveClass = async (uri: string) => {
+    let classes: string[] = [];
+    try {
+      classes = (await this.perspective.subjectClassesOf([uri]))[uri] ?? [];
+    } catch (e) {
+      return { ok: false as const, refusal: this.portError('EMIT/INSTANCE', e) };
+    }
+    if (classes.length === 0) return { ok: true as const, value: undefined };
+    const pick = this.pickClass(uri, classes, 'EMIT/INSTANCE');
+    if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
+    return { ok: true as const, value: pick.name };
+  };
+
+  /** `CREATE ( SHAPE … )` → one `registerShapes` call, then the local
+   *  catalog + symbol table learn the new shapes. */
+  private async installShapes(installs: ShapeInstall[]): Promise<Tree | undefined> {
+    if (installs.length === 0) return undefined;
+    try {
+      await this.perspective.registerShapes(installs.map(i => ({ toJSON: () => i.shape })));
+    } catch (e) {
+      return this.portError('EMIT/CREATE/SHAPE', e);
+    }
+    for (const i of installs) {
+      this.catalog.addDef(i.def);
+      this.shapeJsons.set(symbolName(get(i.def, SD.NAME) as string), i.shape);
+      installShapeSymbols(this.sem, i.def);
+    }
+    return undefined;
   }
 
   // ---- EMIT flow ops ----
@@ -1070,6 +1089,11 @@ class Ad4mScope implements Scope {
     return undefined;
   }
 
+  // ---- EXPECT ----
+
+  /** `EXPECT ( PATTERN|HANDLE, HASH )` → re-answer now and compare
+   *  hashes. A PRE-check: AD4M has no conditional write, so the answer
+   *  can still move between this check and the `mutate` (GAPS.md). */
   private async checkExpect(e: Tree): Promise<Tree | undefined> {
     const hashNode = child(e, S.HASH);
     if (hashNode === undefined || typeof hashNode.value !== 'string') {
@@ -1299,6 +1323,38 @@ class Ad4mScope implements Scope {
   private portError(what: string, e: unknown): Tree {
     return refusal(errorKind(e), what, errorMessage(e));
   }
+}
+
+/** Split an EMIT's children: EXPECTs (checked first), op trees (BATCH
+ *  flattened — a batch is just more ops in the same `mutate`); SCOPE
+ *  was already checked and is skipped. */
+function splitEmitChildren(nodes: Tree[]): { opTrees: Tree[]; expects: Tree[] } {
+  const opTrees: Tree[] = [];
+  const expects: Tree[] = [];
+  const peel = (list: Tree[]): void => {
+    for (const c of list) {
+      if (c.symbol === S.SCOPE) continue;
+      if (c.symbol === S.EXPECT) { expects.push(c); continue; }
+      if (c.symbol === S.BATCH) { peel(c.children ?? []); continue; }
+      opTrees.push(c);
+    }
+  };
+  peel(nodes);
+  return { opTrees, expects };
+}
+
+/** Proposal rows grouped by their run, oldest first per run. */
+function proposalsByRun(rows: ProposalRow[]): Map<string, ProposalRow[]> {
+  const byRun = new Map<string, ProposalRow[]>();
+  for (const p of rows) {
+    const list = byRun.get(p.flowInstance) ?? [];
+    list.push(p);
+    byRun.set(p.flowInstance, list);
+  }
+  for (const list of byRun.values()) {
+    list.sort((a, b) => (a.createdAt ?? '') < (b.createdAt ?? '') ? -1 : 1);
+  }
+  return byRun;
 }
 
 /** The `as()` answer when no second-agent wiring exists — a scope
