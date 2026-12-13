@@ -300,3 +300,64 @@ describe('class naming (executor shacl_parser rule)', () => {
     }) }])).rejects.toThrow(/must end with rootShape/);
   });
 });
+
+describe('ORDERED relations', () => {
+  const list = (ordered: boolean): Tree => ({ symbol: 'SHAPE', children: [
+    { symbol: 'NAME', value: 'List' },
+    { symbol: 'RELATION', children: [
+      { symbol: 'NAME', value: 'items' }, { symbol: 'MANY' },
+      ...(ordered ? [{ symbol: 'ORDERED' }] : [])] },
+  ] });
+  const items = async (scope: ReturnType<typeof createAd4mScope>, id: string): Promise<string[]> => {
+    const m = await send(scope, ask('/LIST(*<i:ITEMS>)'));
+    const match = kids(m).find(x => kids(x).some(c => c.symbol === 'INSTANCE' && c.value === id))
+      ?? kids(m).find(x => x.value === id);
+    const cap = kids(match!).find(c => c.symbol === 'i');
+    return kids(cap!).map(c => String(c.value));
+  };
+  const members = ['x://k3', 'x://k1', 'x://k2'];
+
+  test('ORDERED installs a hidden order statement and round-trips through DESCRIBE', async () => {
+    const { scope, fake } = setup();
+    await send(scope, emit(create(list(true))));
+    const json = (await fake.shapes())[0].shape.toJSON();
+    expect(json.properties.map(p => p.name)).toContain('items__order');
+    const other = createAd4mScope({ perspective: fake, agent: 'did:test:alice' });
+    expect(JSON.stringify(await send(other, { symbol: 'DESCRIBE' }))).toContain('{"symbol":"ORDERED"}');
+  });
+
+  test('an ORDERED relation reads back in written order, on create and on a whole-list set', async () => {
+    const { scope, fake } = setup();
+    await send(scope, emit(create(list(true))));
+    const id = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'List' },
+      ...members.map(m => ({ symbol: 'ITEMS', value: m }))))));
+    expect(await items(scope, id)).toEqual(members);
+    await send(scope, emit({ symbol: 'UPDATE', children: [{ symbol: 'INSTANCE', value: id },
+      { symbol: 'REMOVE', children: [{ symbol: 'ITEMS' }] },
+      { symbol: 'ADD', children: ['x://k2', 'x://k3', 'x://k1'].map(m => ({ symbol: 'ITEMS', value: m })) }] }));
+    expect(await items(scope, id)).toEqual(['x://k2', 'x://k3', 'x://k1']);
+    // ADD appends, REMOVE drops, over the stored order
+    await send(scope, emit({ symbol: 'UPDATE', children: [{ symbol: 'INSTANCE', value: id },
+      { symbol: 'REMOVE', children: [{ symbol: 'ITEMS', value: 'x://k3' }] },
+      { symbol: 'ADD', children: [{ symbol: 'ITEMS', value: 'x://k0' }] }] }));
+    expect(await items(scope, id)).toEqual(['x://k2', 'x://k1', 'x://k0']);
+    const d = JSON.stringify(await send(scope, { symbol: 'DESCRIBE' }));
+    expect(d).not.toContain('items__order');
+  });
+
+  test('without ORDERED, members written together have no written order (the fake sorts ties)', async () => {
+    const { scope, fake } = setup();
+    await send(scope, emit(create(list(false))));
+    const id = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'List' },
+      ...members.map(m => ({ symbol: 'ITEMS', value: m }))))));
+    expect(await items(scope, id)).toEqual(['x://k1', 'x://k2', 'x://k3']);
+  });
+
+  test('ORDERED without MANY is refused', async () => {
+    const { scope } = setup();
+    const r = await send(scope, emit(create({ symbol: 'SHAPE', children: [
+      { symbol: 'NAME', value: 'One' },
+      { symbol: 'RELATION', children: [{ symbol: 'NAME', value: 'it' }, { symbol: 'ORDERED' }] }] })));
+    expect(JSON.stringify(r)).toContain('ORDERED needs MANY');
+  });
+});

@@ -27,7 +27,7 @@ import {
   type Tree, type TreeValue, child, get, refusal, S, SD, symbolName, FIELD_TYPES,
 } from '@ad4m-spec/core';
 import type { ShapeCatalog, ShapeEntry, FieldMeta } from './shapes.js';
-import { shapeDefToShapeJson, entryFromDef, shapeUri } from './shapes.js';
+import { shapeDefToShapeJson, entryFromDef, shapeUri, orderPropName } from './shapes.js';
 import type { MutateOp, ShapeJson } from './port.js';
 
 export interface ShapeInstall {
@@ -107,12 +107,23 @@ function fieldTypeBad(meta: FieldMeta, node: Tree): Tree | undefined {
  * EMIT children → installs + mutate ops. `catalog` is consulted only;
  * installs are applied by the caller after `registerShapes` succeeds.
  */
+/** The stored members of an ORDERED relation, in stored order — read
+ *  before an UPDATE that ADDs to or REMOVEs from it, so the order
+ *  statement can be rewritten. */
+export type ReadOrder = (id: string, wireClass: string, relation: string) => Promise<string[]>;
+
+/** Order state of ORDERED relations inside one EMIT: the store does not
+ *  see earlier ops of the same EMIT yet. Key `id \0 relation`. */
+interface OrderCtx { read?: ReadOrder; pending: Map<string, string[]> }
+
 export async function emitToOps(
   emitChildren: Tree[],
   catalog: ShapeCatalog,
   resolveClass: ResolveClass,
   namespace: string,
+  readOrder?: ReadOrder,
 ): Promise<Res<EmitPlan>> {
+  const orders: OrderCtx = { read: readOrder, pending: new Map() };
   const plan: EmitPlan = { installs: [], ops: [], flowOps: [], receipt: [] };
   // shapes defined by this EMIT itself (registered before the mutate lands)
   const installed = new Map<string, ShapeEntry>();
@@ -150,12 +161,12 @@ export async function emitToOps(
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
       case S.CREATE: {
-        const r = await createOp(op, shapeOf, plan, installed, catalog, namespace, resolveClass, minted);
+        const r = await createOp(op, shapeOf, plan, installed, catalog, namespace, resolveClass, minted, orders);
         if (!r.ok) return r;
         break;
       }
       case S.UPDATE: {
-        const r = await updateOp(op, shapeOf, resolve);
+        const r = await updateOp(op, shapeOf, resolve, orders);
         if (!r.ok) return r;
         plan.ops.push(r.value);
         break;
@@ -207,6 +218,7 @@ async function createOp(
   namespace: string,
   resolveClass: ResolveClass,
   minted: Map<string, string>,
+  orders: OrderCtx,
 ): Promise<Res<void>> {
   const first = op.children?.[0];
   if (first === undefined) return invalid('CREATE', 'CREATE needs a SHAPE child');
@@ -243,7 +255,7 @@ async function createOp(
     installed.set(e.symbol, e);
     return ok(undefined);
   }
-  return createInstance(op, first, shapeOf, plan, resolveClass, minted);
+  return createInstance(op, first, shapeOf, plan, resolveClass, minted, orders);
 }
 
 async function createInstance(
@@ -253,6 +265,7 @@ async function createInstance(
   plan: EmitPlan,
   resolveClass: ResolveClass,
   minted: Map<string, string>,
+  orders: OrderCtx,
 ): Promise<Res<void>> {
   if (typeof shapeNode.value !== 'string') {
     return invalid('CREATE/SHAPE', 'SHAPE needs a name value');
@@ -301,6 +314,12 @@ async function createInstance(
       return kind('already-exists')('CREATE/ID', `duplicate address ${id}`);
     }
   }
+  for (const meta of shape.fields.values()) {
+    if (meta.ordered !== true) continue;
+    const list = ((values[meta.name] as unknown[] | undefined) ?? []).map(String);
+    if (list.length > 0) values[orderPropName(meta.name)] = JSON.stringify(list);
+    if (id !== undefined) orders.pending.set(`${id}\0${meta.name}`, list);
+  }
   plan.receipt.push({ src: 'mut', i: plan.ops.length });
   plan.ops.push({ op: 'create', class: shape.wireName, ...(id !== undefined ? { id } : {}), values });
   if (id !== undefined) minted.set(id, shape.name);
@@ -333,6 +352,7 @@ async function updateOp(
   op: Tree,
   shapeOf: (n: string) => ShapeEntry | undefined,
   resolveClass: ResolveClass,
+  orders: OrderCtx,
 ): Promise<Res<MutateOp>> {
   const instNode = op.children?.[0];
   if (instNode === undefined || instNode.symbol !== S.INSTANCE || typeof instNode.value !== 'string') {
@@ -401,6 +421,34 @@ async function updateOp(
     if (v === null || (Array.isArray(v) && v.length === 0)) {
       return invalid(`UPDATE/${req}`, `missing required field ${req}`);
     }
+  }
+  // REMOVE(REL) + ADD(REL a, b, …) is a whole-list write: one `set` with
+  // the members in order, so an ordered collection's entries follow it.
+  for (const [n, members] of Object.entries(add)) {
+    const cur = set[n];
+    if (Array.isArray(cur) && cur.length === 0 && remove[n] === undefined) {
+      set[n] = members;
+      delete add[n];
+    }
+  }
+  // ORDERED relations: rewrite the order statement. A whole-list set is
+  // its own order; an ADD appends, a REMOVE drops — over the stored order.
+  for (const meta of shape.fields.values()) {
+    if (meta.ordered !== true) continue;
+    const n = meta.name;
+    if (set[n] === undefined && add[n] === undefined && remove[n] === undefined) continue;
+    const key = `${addr}\0${n}`;
+    let list: string[];
+    if (Array.isArray(set[n])) {
+      list = (set[n] as unknown[]).filter(v => v !== null).map(String);
+    } else {
+      list = orders.pending.get(key) ?? (orders.read ? await orders.read(addr, shape.wireName, n) : []);
+    }
+    const gone = new Set(remove[n] ?? []);
+    list = list.filter(m => !gone.has(m));
+    for (const m of add[n] ?? []) if (!list.includes(m)) list.push(m);
+    orders.pending.set(key, list);
+    set[orderPropName(n)] = list.length > 0 ? JSON.stringify(list) : null;
   }
   const uop: MutateOp = { op: 'update', class: shape.wireName, id: addr };
   if (Object.keys(set).length > 0) uop.set = set;

@@ -559,10 +559,18 @@ export class FakePerspective implements Ad4mPerspectivePort,
     for (const p of shape?.properties ?? []) {
       if (p.name === undefined) continue;
       const raw = this.linksOf(inst, p);
-      if (linkProps?.includes(p.name)) links[p.name] = raw;
       // the hydrated VALUE goes through the property's getter
       // (`__links` is the raw decorated rows — links.rs);
-      const rows = getterRows(raw, p.getter);
+      // hydration (hydration.rs): a collection reads in link-timestamp
+      // order — equal timestamps have no defined order, so the fake breaks
+      // ties by target — unless its shape declares `ordering`, whose
+      // entries keep the order it was written in.
+      const ordered = p.collection === true && p.ordering === undefined && p.getter === undefined
+        ? [...raw].sort((a, b) => a.timestamp.localeCompare(b.timestamp)
+          || a.data.target.localeCompare(b.data.target))
+        : raw;
+      if (linkProps?.includes(p.name)) links[p.name] = ordered;
+      const rows = getterRows(ordered, p.getter);
       const vals = rows.map(r => decodeLiteral(r.data.target));
       if (vals.length === 0) continue;
       out[p.name] = p.collection === true ? vals : vals.length === 1 ? vals[0] : vals;
@@ -634,6 +642,8 @@ export class FakePerspective implements Ad4mPerspectivePort,
       });
     }
     const values = op.values ?? {};
+    // links one op writes land with one timestamp, as on the executor
+    const opTs = this.now();
     const errors: unknown[] = [];
     for (const [name, v] of Object.entries(values)) {
       const prop = shape.properties.find(p => p.name === name);
@@ -645,7 +655,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
       for (const item of items) {
         if (item === null || item === undefined) continue;
         links.push({
-          author: this.agent, timestamp: this.now(),
+          author: this.agent, timestamp: opTs,
           data: { source: id, predicate: prop.path, target: encodeTarget(item) },
           proof: { key: 'fake', signature: 'fake', valid: true, invalid: false },
           status: null,
@@ -680,8 +690,9 @@ export class FakePerspective implements Ad4mPerspectivePort,
       }
       return p;
     };
+    const opTs = this.now(); // one timestamp per op, as on the executor
     const newLink = (p: PropertyShapeJson, item: unknown): FakeLink => ({
-      author: this.agent, timestamp: this.now(),
+      author: this.agent, timestamp: opTs,
       data: { source: inst.id, predicate: p.path, target: encodeTarget(item) },
       proof: { key: 'fake', signature: 'fake', valid: true, invalid: false },
       status: null,

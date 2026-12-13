@@ -40,7 +40,10 @@ import {
   type FlowOutputRef, type SHACLFlowLike, type Ad4mShapeAction,
   type FlowStateEntry,
 } from './port.js';
-import { ShapeCatalog, shapeJsonToShapeDef, localName, decodeLiteral } from './shapes.js';
+import {
+  ShapeCatalog, shapeJsonToShapeDef, localName, decodeLiteral, applyOrder, orderPropName,
+  type ShapeEntry as ShapeEntryT,
+} from './shapes.js';
 import type { ShapeJson } from './port.js';
 import {
   patternToModelQuery, type TranslatedQuery, type CapturePlan,
@@ -562,12 +565,49 @@ class Ad4mScope implements Scope {
     const r = result as { instances?: any[]; totalCount?: number };
     const kids: Tree[] = [];
     if (r?.totalCount !== undefined) kids.push(t(S.TOTAL, r.totalCount));
+    const fallback = this.catalog.resolve(classNames[0]);
+    for (const inst of r?.instances ?? []) this.orderInstance(inst, fallback);
     kids.push(...rowsToMatches(
       r?.instances ?? [], captures, this.catalog.specNameOf(classNames[0]),
       s => this.catalog.specNameOf(s),
     ));
     return kids;
   }
+
+  /** ORDERED relations: put the hydrated members and their `__links`
+   *  rows in the order the relation's order statement holds. In place
+   *  (a row is re-ordered as often as it is answered; the sort is
+   *  stable and idempotent). */
+  private orderInstance(inst: any, fallback: ShapeEntryT | undefined): void {
+    if (inst === null || typeof inst !== 'object') return;
+    const shape = typeof inst.__subjectClass === 'string'
+      ? this.catalog.resolve(inst.__subjectClass) ?? fallback : fallback;
+    if (shape === undefined) return;
+    for (const meta of shape.fields.values()) {
+      if (meta.ordered !== true) continue;
+      const order = inst[orderPropName(meta.name)];
+      if (order === undefined) continue;
+      if (Array.isArray(inst[meta.name])) inst[meta.name] = applyOrder(inst[meta.name], order);
+      const rows = inst.__links?.[meta.name];
+      if (Array.isArray(rows)) {
+        inst.__links[meta.name] = applyOrder(rows, order,
+          (row: any) => String(decodeLiteral(row?.data?.target ?? '')));
+      }
+    }
+  }
+
+  /** `ReadOrder` for emitToOps: an ORDERED relation's members, stored order. */
+  private readonly readOrder = async (id: string, wireClass: string, relation: string): Promise<string[]> => {
+    let res: any;
+    try {
+      res = await this.perspective.modelQuery(wireClass, JSON.stringify({ where: { id } }));
+    } catch { return []; }
+    const inst = res?.instances?.[0];
+    if (inst === undefined) return [];
+    this.orderInstance(inst, this.catalog.resolve(wireClass));
+    const v = inst[relation];
+    return (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]).map(String);
+  };
 
   // ---- live updates ----
   //
@@ -736,7 +776,7 @@ class Ad4mScope implements Scope {
       if (pick.refusal !== undefined) return { ok: false as const, refusal: pick.refusal };
       return { ok: true as const, value: pick.name };
     };
-    const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace);
+    const plan = await emitToOps(opTrees, this.catalog, resolveClass, this.namespace, this.readOrder);
     if (!plan.ok) return plan.refusal;
 
     // installs first — they do NOT ride the mutate's atomicity (GAPS.md)

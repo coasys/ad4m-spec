@@ -14,6 +14,9 @@ export const SD = {
   SHAPE: 'SHAPE', FLOW: 'FLOW', VIEW: 'VIEW',
   NAME: 'NAME', PROPERTY: 'PROPERTY', TYPE: 'TYPE', REQUIRED: 'REQUIRED',
   RESOLVE_VIA: 'RESOLVE_VIA', RELATION: 'RELATION', MANY: 'MANY',
+  /** `ORDERED` on a MANY RELATION: its members read back in the order they
+   *  were written (spec 5.1), not in statement-time order. */
+  ORDERED: 'ORDERED',
   INTERPRETATION_HINT: 'INTERPRETATION_HINT',
   READ: 'READ', WRITABLE_BY: 'WRITABLE_BY',
   /** Optional IRI bindings (spec 5.1): `CLASS <iri>` on a SHAPE binds the
@@ -91,11 +94,12 @@ export function property(
 export function relation(
   name: string,
   shape?: string,
-  opts?: { many?: boolean; predicate?: string },
+  opts?: { many?: boolean; ordered?: boolean; predicate?: string },
 ): Tree {
   const kids = [t(SD.NAME, name)];
   if (shape !== undefined) kids.push(t(SD.SHAPE, shape));
   if (opts?.many) kids.push(t(SD.MANY));
+  if (opts?.ordered) kids.push(t(SD.ORDERED));
   if (opts?.predicate !== undefined) kids.push(t(SD.PREDICATE, opts.predicate));
   return t(SD.RELATION, undefined, ...kids);
 }
@@ -145,6 +149,8 @@ export interface RelationDef {
   /** The member shape's name — absent on an untyped relation. */
   shape?: string;
   many: boolean;
+  /** `ORDERED`: members read back in written order. */
+  ordered: boolean;
   /** The bound statement predicate (`PREDICATE` child), when declared. */
   predicate?: string;
   node: Tree;
@@ -179,6 +185,7 @@ export function relationsOf(def: Tree): RelationDef[] {
     name: get(r, SD.NAME) as string,
     ...(get(r, SD.SHAPE) !== undefined ? { shape: get(r, SD.SHAPE) as string } : {}),
     many: child(r, SD.MANY) !== undefined,
+    ordered: child(r, SD.ORDERED) !== undefined,
     ...(get(r, SD.PREDICATE) !== undefined
       ? { predicate: get(r, SD.PREDICATE) as string } : {}),
     node: r,

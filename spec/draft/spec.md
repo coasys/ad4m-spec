@@ -483,6 +483,8 @@ SHAPE
 
 A RELATION without `SHAPE` is untyped: its members may be instances of any shape.
 
+**Ordered relations.** `ORDERED` on a `MANY` RELATION says its member list is a sequence somebody chose (the blocks of a post, a kanban column). A scope then reads the members back in the order they were last written: a `SET` of the whole list (`REMOVE` the relation, then `ADD` the members in one EMIT) sets the order, and a later `ADD` appends at the end. Without `ORDERED`, member order is the order of the statements' times, and members written in one EMIT have no defined order between them. `ORDERED` on a relation without `MANY` is `REFUSAL invalid`.
+
 An **instance** of this shape is a tree. Its root symbol is the shape's symbol (`PLACE`). Its root value is the instance's address. Its children are the field statements. A scope checks every EMIT against the shape. An unknown shape, an unknown field or a missing required field is a `REFUSAL invalid`.
 
 Read the two properties with Section 3.9 in mind. The name is read by `creator` and only the creator may write it (`{by:^}`: the same author as the parent node). The rating is read by `all` and any member may write one. In the running example the café therefore shows the name by Alice and two ratings, 5 by Alice and 2 by Bob. An app that wants only my own rating asks with `mine`, or with `RATING{by:$self}`.
@@ -1100,7 +1102,7 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 ### 8.17 Shapes, reading rules, the instance rule
 
-**DESIGN** · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
+**DESIGN** · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`, `ORDERED`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
 
 1. Several statements for one property, by different authors, coexist. "Single" means one value per author.
 2. A shape declares a reading rule per property:

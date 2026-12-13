@@ -54,6 +54,37 @@ export function localName(uri: string): string {
   return uri;
 }
 
+/** ORDERED → an adapter-owned order statement next to the relation: a
+ *  single-valued string property `<rel>__order` holding the member list
+ *  as JSON, written on every write to the relation and applied on read.
+ *  The executor's own CRDT collection ordering (`ordering: linkedList`)
+ *  does not keep a whole-list `set`'s order through `mutate` today
+ *  (GAPS.md), so the adapter does not declare it. */
+export const ORDER_SUFFIX = '__order';
+export const orderPropName = (relation: string): string => `${relation}${ORDER_SUFFIX}`;
+
+/** Is `p` the hidden order statement of a relation in `props`? */
+export function isOrderProperty(p: PropertyShapeJson, props: PropertyShapeJson[]): boolean {
+  if (p.name === undefined || !p.name.endsWith(ORDER_SUFFIX)) return false;
+  const rel = p.name.slice(0, -ORDER_SUFFIX.length);
+  return props.some(q => q.name === rel && q !== p);
+}
+
+/** Members in stored order: those `order` names first, in its order, then
+ *  the rest in the order they came. `order` is the JSON the order
+ *  statement holds (or undefined). */
+export function applyOrder<T>(members: T[], order: unknown, key: (m: T) => string = m => String(m)): T[] {
+  let list: unknown;
+  try { list = typeof order === 'string' ? JSON.parse(order) : order; } catch { return members; }
+  if (!Array.isArray(list)) return members;
+  const pos = new Map<string, number>();
+  list.forEach((m, i) => { if (typeof m === 'string' && !pos.has(m)) pos.set(m, i); });
+  return members
+    .map((m, i) => ({ m, i, p: pos.get(key(m)) }))
+    .sort((a, b) => (a.p ?? Infinity) - (b.p ?? Infinity) || a.i - b.i)
+    .map(x => x.m);
+}
+
 /** The executor names a class by its target class's local name
  *  (`we://root` → `root`, shacl_parser `class_name_of`) and refuses a
  *  shape whose URI does not end with `<class>Shape`. A spec NAME that
@@ -139,6 +170,7 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
     const n = get(r, SD.NAME) as string;
     const m = get(r, SD.SHAPE) as string | undefined;
     const many = child(r, SD.MANY) !== undefined;
+    const ordered = many && child(r, SD.ORDERED) !== undefined;
     const path = (get(r, SD.PREDICATE) as string | undefined) ?? `${namespace}${n}`;
     const prop: PropertyShapeJson = {
       name: n,
@@ -159,6 +191,14 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
       prop.setter = [{ action: 'setSingleTarget', source: 'this', predicate: path, target: 'value' }];
     }
     properties.push(prop);
+    if (ordered) {
+      const op = `${path}${ORDER_SUFFIX}`;
+      properties.push({
+        name: orderPropName(n), path: op, max_count: 1, writable: true,
+        node_kind: 'Literal', datatype: 'xsd://string',
+        setter: [{ action: 'setSingleTarget', source: 'this', predicate: op, target: 'value' }],
+      });
+    }
   }
 
   const targetClass = (get(def, SD.CLASS) as string | undefined) ?? `${namespace}${name}`;
@@ -209,14 +249,16 @@ export function shapeJsonToShapeDef(shape: ShapeJson): Tree {
     ? uriName : localName(shape.target_class);
   const kids: Tree[] = [t(SD.NAME, name)];
   if (typeof shape.target_class === 'string') kids.push(t(SD.CLASS, shape.target_class));
-  for (const p of shape.properties ?? []) {
-    if (p.name === undefined || isFlagProperty(p)) continue;
+  const all = shape.properties ?? [];
+  for (const p of all) {
+    if (p.name === undefined || isFlagProperty(p) || isOrderProperty(p, all)) continue;
     if (p.relation_kind !== undefined || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined))) {
       const kids2: Tree[] = [t(SD.NAME, p.name)];
       const shape = p.class !== undefined ? specNameFromShapeUri(p.class) : p.target_class_name;
       if (shape !== undefined) kids2.push(t(SD.SHAPE, shape));
       if (p.collection === true || p.relation_kind === 'hasMany' || p.relation_kind === 'belongsToMany') {
         kids2.push(t(SD.MANY));
+        if (all.some(q => q.name === orderPropName(p.name!))) kids2.push(t(SD.ORDERED));
       }
       if (typeof p.path === 'string') kids2.push(t(SD.PREDICATE, p.path));
       kids.push(t(SD.RELATION, undefined, ...kids2));
@@ -246,6 +288,8 @@ export interface FieldMeta {
   many: boolean;
   /** Relation target shape name, when declared. */
   target?: string;
+  /** RELATION … ORDERED: an order statement rides next to it. */
+  ordered?: boolean;
 }
 
 export interface ShapeEntry {
@@ -298,8 +342,9 @@ export class ShapeCatalog {
     if (known !== undefined) return known;
     const fields = new Map<string, FieldMeta>();
     const required = new Set<string>();
-    for (const p of shape.properties ?? []) {
-      if (p.name === undefined || isFlagProperty(p)) continue;
+    const all = shape.properties ?? [];
+    for (const p of all) {
+      if (p.name === undefined || isFlagProperty(p) || isOrderProperty(p, all)) continue;
       const sym = symbolName(p.name);
       const isRelation = p.relation_kind !== undefined
         || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined));
@@ -311,6 +356,7 @@ export class ShapeCatalog {
         required: req,
         many: p.collection === true || p.relation_kind === 'hasMany' || p.relation_kind === 'belongsToMany',
         target: p.class !== undefined ? specNameFromShapeUri(p.class) : p.target_class_name,
+        ...(all.some(q => q.name === orderPropName(p.name!)) ? { ordered: true } : {}),
       });
       if (req) required.add(sym);
     }
@@ -411,10 +457,14 @@ export function entryFromDef(def: Tree): ShapeEntry | Tree {
       if (typeof n !== 'string' || (m !== undefined && typeof m !== 'string')) {
         return refusal('invalid', 'SHAPE/RELATION', 'RELATION needs NAME (SHAPE is optional)');
       }
+      if (child(c, SD.ORDERED) !== undefined && child(c, SD.MANY) === undefined) {
+        return refusal('invalid', 'SHAPE/RELATION/ORDERED', 'ORDERED needs MANY');
+      }
       const sym = symbolName(n);
       fields.set(sym, {
         symbol: sym, name: n, kind: 'relation', type: 'address', required: false,
         many: child(c, SD.MANY) !== undefined,
+        ...(child(c, SD.ORDERED) !== undefined ? { ordered: true } : {}),
         ...(typeof m === 'string' ? { target: m } : {}),
       });
       continue;

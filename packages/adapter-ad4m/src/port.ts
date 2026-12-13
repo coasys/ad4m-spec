@@ -51,6 +51,9 @@ export interface PropertyShapeJson {
   local?: boolean;
   resolve_language?: string;
   collection?: boolean;
+  /** CRDT ordering strategy of a collection (`ad4m://ordering`,
+   *  shacl_parser `ordering`): `linkedList`. Absent = timestamp order. */
+  ordering?: string;
   setter?: Ad4mShapeAction[];
   adder?: Ad4mShapeAction[];
   remover?: Ad4mShapeAction[];
@@ -62,7 +65,6 @@ export interface PropertyShapeJson {
   interpretation_hint?: string;
   has_value?: string;
   in?: Array<{ value: string; label?: string }>;
-  ordering?: string;
   [extra: string]: unknown;
 }
 
