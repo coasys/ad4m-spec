@@ -26,8 +26,8 @@
  */
 
 import {
-  type Tree, type TreeValue, type Scope, t, child, get,
-  S, SD, refusal, receipt, matchNode, answerHash, symbolName,
+  type Tree, type Scope, t, child, get,
+  S, SD, refusal, receipt, answerHash, symbolName,
   readFlowDef, flowStateOf, initialFlowState,
 } from '@ad4m-spec/core';
 import {
@@ -46,12 +46,12 @@ import {
 } from './shapes.js';
 import type { ShapeJson } from './port.js';
 import {
-  patternToModelQuery, type TranslatedQuery, type CapturePlan,
+  patternToModelQuery, type CapturePlan,
   type WhereClause,
 } from './query.js';
 import { emitToOps, type FlowOp } from './emit.js';
 import { rowsToMatches } from './rows.js';
-import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
+import { capabilitiesTree } from './capabilities.js';
 import {
   flowDefToFlow, linksToFlowTree, runRowToTree, transitionActionsToAd4m,
   type FlowGuardMap, type ModelQueryJson, type ProposalRow,
@@ -233,7 +233,6 @@ class Ad4mScope implements Scope {
     return undefined;
   }
 
-  /** Load registered shapes into the catalog once. */
   /** Load the perspective's shapes once. Concurrent callers wait for the
    *  same load: a flag set before the await let parallel ASKs parse
    *  against an empty symbol table ("Unknown symbol"). */

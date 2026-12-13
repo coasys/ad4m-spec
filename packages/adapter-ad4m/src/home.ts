@@ -92,7 +92,6 @@ interface LiveAsk {
 
 class Ad4mHomeScope implements Scope {
   private readonly ports: Ad4mHomeOptions;
-  private readonly address = 'ad4m://home';
   private readonly linkLanguage: string;
   private readonly meta: PerspectiveUnsignedInput;
   private sem: SemTable = createBindingTable();

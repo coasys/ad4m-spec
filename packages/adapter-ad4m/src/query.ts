@@ -32,7 +32,7 @@
  */
 
 import {
-  type Tree, type TreeValue, child, get, refusal, S,
+  type Tree, type TreeValue, refusal,
 } from '@ad4m-spec/core';
 import {
   parsePattern, patternToAst, captureNames, type SemTable,

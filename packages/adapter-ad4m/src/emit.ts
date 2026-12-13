@@ -24,7 +24,7 @@
  */
 
 import {
-  type Tree, type TreeValue, child, get, refusal, S, SD, symbolName, FIELD_TYPES,
+  type Tree, type TreeValue, child, get, refusal, S, SD, symbolName,
 } from '@ad4m-spec/core';
 import type { ShapeCatalog, ShapeEntry, FieldMeta } from './shapes.js';
 import { shapeDefToShapeJson, entryFromDef, shapeUri, orderPropName } from './shapes.js';
