@@ -234,18 +234,25 @@ class Ad4mScope implements Scope {
   }
 
   /** Load registered shapes into the catalog once. */
-  private async ensureShapes(): Promise<void> {
-    if (this.shapesLoaded) return;
-    this.shapesLoaded = true;
-    const regs = await this.perspective.shapes();
-    for (const r of regs) {
-      const json = r.shape.toJSON();
-      const entry = this.catalog.addShape(json);
-      if (entry !== undefined) {
-        this.shapeJsons.set(entry.symbol, json);
-        for (const s of [entry.symbol, ...entry.fields.keys()]) ensureSymbol(this.sem, s);
+  /** Load the perspective's shapes once. Concurrent callers wait for the
+   *  same load: a flag set before the await let parallel ASKs parse
+   *  against an empty symbol table ("Unknown symbol"). */
+  private shapesLoading?: Promise<void>;
+  private ensureShapes(): Promise<void> {
+    if (this.shapesLoaded) return Promise.resolve();
+    this.shapesLoading ??= (async () => {
+      const regs = await this.perspective.shapes();
+      for (const r of regs) {
+        const json = r.shape.toJSON();
+        const entry = this.catalog.addShape(json);
+        if (entry !== undefined) {
+          this.shapeJsons.set(entry.symbol, json);
+          for (const s of [entry.symbol, ...entry.fields.keys()]) ensureSymbol(this.sem, s);
+        }
       }
-    }
+      this.shapesLoaded = true;
+    })().finally(() => { this.shapesLoading = undefined; });
+    return this.shapesLoading;
   }
 
   /** Required-triple count of a registered class — the executor's
