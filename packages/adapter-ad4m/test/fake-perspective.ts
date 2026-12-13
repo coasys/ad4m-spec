@@ -1261,6 +1261,9 @@ import type {
   PerspectiveHandleLike,
 } from '../src/port.js';
 
+/** Which agent's node holds a perspective handle: a home lists only its own. */
+const owners = new WeakMap<PerspectiveHandleLike, string>();
+
 export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighbourhoodsPort {
   constructor(
     private readonly did: string,
@@ -1271,23 +1274,29 @@ export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighb
     return { did: this.did };
   }
 
+  private mine(h: PerspectiveHandleLike | undefined): boolean {
+    return h !== undefined && (owners.get(h) ?? this.did) === this.did;
+  }
+
   async all(): Promise<PerspectiveHandleLike[]> {
-    return [...this.shared.perspectives.values()];
+    return [...this.shared.perspectives.values()].filter(h => this.mine(h));
   }
 
   async byUUID(uuid: string): Promise<PerspectiveHandleLike | null> {
-    return this.shared.perspectives.get(uuid) ?? null;
+    const h = this.shared.perspectives.get(uuid);
+    return this.mine(h) ? h! : null;
   }
 
   async add(name: string): Promise<PerspectiveHandleLike> {
     const handle = { uuid: `persp-${++this.shared.nhCounter}`, name };
+    owners.set(handle, this.did);
     this.shared.perspectives.set(handle.uuid, handle);
     return handle;
   }
 
   async remove(uuid: string): Promise<PerspectiveHandleLike | null> {
     const h = this.shared.perspectives.get(uuid);
-    if (h === undefined) return null;
+    if (h === undefined || !this.mine(h)) return null;
     this.shared.perspectives.delete(uuid);
     if (h.sharedUrl !== undefined) this.shared.neighbourhoods.delete(h.sharedUrl);
     return h;
@@ -1298,6 +1307,7 @@ export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighb
       throw new PortError({ kind: 'neighbourhoodNotFound' }, `no neighbourhood ${url}`);
     }
     const handle = { uuid: `persp-${++this.shared.nhCounter}`, sharedUrl: url };
+    owners.set(handle, this.did);
     this.shared.perspectives.set(handle.uuid, handle);
     return handle;
   }
@@ -1306,7 +1316,7 @@ export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighb
     perspectiveUUID: string, _linkLanguage: string, _meta: PerspectiveUnsignedInput,
   ): Promise<string> {
     const h = this.shared.perspectives.get(perspectiveUUID);
-    if (h === undefined) {
+    if (h === undefined || !this.mine(h)) {
       throw new PortError({ kind: 'perspectiveNotFound' }, `no perspective ${perspectiveUUID}`);
     }
     const url = `nh://${perspectiveUUID}`;
