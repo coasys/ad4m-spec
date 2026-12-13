@@ -8,7 +8,8 @@ executor is not changed; this package exists to find what does not fit.
 **Status: experiment.** Passing tests prove the translation layer, not a
 real executor — the suite runs against `test/fake-perspective.ts`, an
 in-memory port that mimics the client's surface. See GAPS.md for the
-feature-by-feature fit table (the point of this package).
+feature-by-feature fit table (the point of this package), and MAP.md
+for the spec-operation → function → AD4M-call map.
 
 ## Shape
 
@@ -18,6 +19,8 @@ signal ──▶ src/scope.ts ──▶ pure translators ──▶ Ad4mPerspecti
            EMIT               emit.ts   op trees -> MutateOp[] + shape installs
            DESCRIBE           shapes.ts SHAPE <-> ShapeJson, shape catalog
            (rows)             rows.ts   hydrated instances + __links -> MATCH trees
+           (flows)            flowmap.ts, flowguards.ts  FLOW <-> SHACLFlow, guards
+           (errors)           errors.ts, expressions.ts
 ```
 
 `port.ts` re-declares the wire types and the method signatures read from
