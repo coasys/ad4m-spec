@@ -807,7 +807,7 @@ class Ad4mScope implements Scope {
     if (plan.value.ops.length > 0) {
       let result;
       try {
-        result = await this.perspective.mutate(plan.value.ops);
+        result = await mutateRetrying(() => this.perspective.mutate(plan.value.ops));
       } catch (e) {
         return this.portError('EMIT', e);
       }
@@ -1494,4 +1494,20 @@ export function expressionTree(data: unknown): Tree {
     }
   } catch { /* not JSON: carried as text */ }
   return { symbol: 'JSON', value: text };
+}
+
+/** The executor's `concurrentWrite` (409): another write changed links a
+ *  `set` replaced while the call ran, and nothing was written. The call
+ *  says to send it again; an EMIT is not conditional (EXPECT was checked
+ *  before), so it is sent again, a few times, with a growing pause. */
+export async function mutateRetrying<R>(call: () => Promise<R>, tries = 5): Promise<R> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (e) {
+      const text = `${(e as { data?: { kind?: string } })?.data?.kind ?? ''} ${(e as Error)?.message ?? ''}`;
+      if (attempt >= tries || !/concurrentWrite|Another write changed/.test(text)) throw e;
+      await new Promise(r => setTimeout(r, 40 * 2 ** attempt + Math.random() * 40));
+    }
+  }
 }
