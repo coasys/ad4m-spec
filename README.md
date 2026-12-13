@@ -30,6 +30,8 @@ that runs the same signals on an AD4M perspective.
   [open questions](spec/draft/spec.md#9--open-questions-and-what-we-would-like-from-you).
 - [spec/draft/ad4m-in-agent-centric-trees-working-draft-2.pdf](spec/draft/ad4m-in-agent-centric-trees-working-draft-2.pdf)
   — the typeset version.
+- [spec/API.md](spec/API.md) — the whole API surface as trees and
+  Semtrex patterns, by receptor (agent, language, perspective).
 - [spec/vectors/README.md](spec/vectors/README.md) — the vector
   format.
 - [packages/adapter-ad4m/GAPS.md](packages/adapter-ad4m/GAPS.md) —

@@ -28,3 +28,5 @@ node render-figures.mjs     # .fig divs -> figures/figNN.png, and spec.md
 
 `build.sh` needs `marked` (via `npx`), `chromium` and `pdftoppm`.
 `render-figures.mjs` needs `chromium` and `magick` (ImageMagick).
+
+The whole API surface, as patterns only: [../API.md](../API.md).
