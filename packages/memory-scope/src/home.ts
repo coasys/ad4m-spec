@@ -41,10 +41,13 @@ export interface NeighbourhoodRegistry {
   /** Every agent's public profile (the agent language): `PROFILE`
    *  trees by DID, written by `EMIT PROFILE(ENTRY…)`. */
   profiles?: Map<string, Tree>;
+  /** RESOLVE `mem` content, shared like a public language: what one
+   *  home PUTs, another can GET. */
+  blobs?: ScopeStore['blobs'];
 }
 
 export function createNeighbourhoodRegistry(): NeighbourhoodRegistry {
-  return { stores: new Map(), counter: 0, profiles: new Map() };
+  return { stores: new Map(), counter: 0, profiles: new Map(), blobs: new Map() };
 }
 
 export interface MemoryHomeOptions {
@@ -88,6 +91,8 @@ class HomeScope extends MemoryScope {
   constructor(opts: MemoryScopeOptions, registry: NeighbourhoodRegistry) {
     super({ ...opts, address: 'mem://home' });
     this.registry = registry;
+    // Expressions are public: every home on the registry reads the same `mem` language.
+    this.store.blobs = (registry.blobs ??= this.store.blobs);
     // The /ME instance exists from the start: who this home's agent is.
     const tree: Tree = {
       symbol: 'ME',
