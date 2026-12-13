@@ -1,0 +1,473 @@
+{
+  "name": "flow-order-earliest-settled",
+  "agent": "did:test:alice",
+  "requires": [
+    "FLOW",
+    "MULTI_AGENT"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "PROPERTY",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "title"
+                      },
+                      {
+                        "symbol": "TYPE",
+                        "value": "string"
+                      },
+                      {
+                        "symbol": "REQUIRED"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "FLOW",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "Pick"
+                  },
+                  {
+                    "symbol": "INPUT_TYPES",
+                    "value": "Task"
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "m"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 0
+                      },
+                      {
+                        "symbol": "CONSENSUS_RULE",
+                        "children": [
+                          {
+                            "symbol": "N",
+                            "value": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 1
+                      },
+                      {
+                        "symbol": "CONSENSUS_RULE",
+                        "children": [
+                          {
+                            "symbol": "N",
+                            "value": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "STATE",
+                    "children": [
+                      {
+                        "symbol": "NAME",
+                        "value": "c"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": 2
+                      },
+                      {
+                        "symbol": "CONSENSUS_RULE",
+                        "children": [
+                          {
+                            "symbol": "N",
+                            "value": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "toB"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "m"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "b"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "toC"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "m"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "c"
+                      }
+                    ]
+                  },
+                  {
+                    "symbol": "TRANSITION",
+                    "children": [
+                      {
+                        "symbol": "ACTION_NAME",
+                        "value": "back"
+                      },
+                      {
+                        "symbol": "FROM_STATE",
+                        "value": "b"
+                      },
+                      {
+                        "symbol": "TO_STATE",
+                        "value": "m"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SHAPE",
+                "value": "Task"
+              },
+              {
+                "symbol": "TITLE",
+                "value": "Write spec"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$task"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "children": [
+                  {
+                    "symbol": "FLOW",
+                    "value": "Pick"
+                  },
+                  {
+                    "symbol": "INSTANCE",
+                    "value": "$task"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$run"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "c"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$pc"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "b"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$pb"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "ACCEPT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$pb"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$pb"
+          }
+        ]
+      },
+      "by": "did:test:bob"
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RUN(*<s:STATE>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$run"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "RUN"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATE",
+                    "value": "b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROPOSE",
+            "children": [
+              {
+                "symbol": "RUN",
+                "value": "$run"
+              },
+              {
+                "symbol": "TO_STATE",
+                "value": "m"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$pm"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "ACCEPT",
+            "children": [
+              {
+                "symbol": "PROPOSAL",
+                "value": "$pc"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$pc"
+          }
+        ]
+      },
+      "by": "did:test:bob"
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/RUN(*<s:STATE>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE",
+                "value": "$run"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "RUN"
+              },
+              {
+                "symbol": "s",
+                "children": [
+                  {
+                    "symbol": "STATE",
+                    "value": "b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

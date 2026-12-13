@@ -23,7 +23,7 @@
  *   - the flow calls: `addFlow` decodes the `SHACLFlow` links back into
  *     a definition; `proposeFlowTransition`/`acceptFlowProposal`/
  *     `rejectFlowProposal`/`flowStates` run the executor's fold —
- *     proposals in creation order fire when FROM_STATE is current, the
+ *     earliest-settled declared edge out of each state (`foldFlowRun`), the
  *     target's REQUIRES ModelQueries hold (with `$flow.base`
  *     substituted), and its consensusRule's distinct-DID count is met
  *     (FROM_ROLE via `didProperty`). Refusals come back as the
@@ -59,7 +59,7 @@ import {
 import { decodeLiteral, localName } from '../src/shapes.js';
 import { linksToFlowTree, type ModelQueryJson } from '../src/flowmap.js';
 import type { ModelQueryJson as WhereJson, WhereClause, WhereOps, FieldCondition } from '../src/query.js';
-import { readFlowDef } from '@ad4m-spec/core';
+import { readFlowDef, foldFlowRun, type FoldAtom, type FoldVote, type FoldSettledEdge } from '@ad4m-spec/core';
 
 export interface FakeLink {
   author: string;
@@ -911,24 +911,6 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return typeof v === 'string' ? v : undefined;
   }
 
-  /** Distinct voters: the proposer plus every `ad4m://acceptedBy` link
-   *  the getter admits — signed by the DID it names, `proof.valid`
-   *  (atom/mod.rs L266: `author == did || person == did`; the
-   *  device-signed `person` case has no fake key layer to mirror). */
-  private votersOf(proposal: FakeInstance): string[] {
-    const voters: string[] = [];
-    const proposer = this.propLinkValue(proposal, 'proposer');
-    if (proposer !== undefined) voters.push(proposer);
-    const p = this.propOf(proposal, 'acceptedBy');
-    for (const l of getterRows(p !== undefined ? this.linksOf(proposal, p) : [], p?.getter)) {
-      const did = decodeLiteral(l.data.target);
-      if (typeof did === 'string' && !voters.includes(did)) {
-        voters.push(did);
-      }
-    }
-    return voters;
-  }
-
   /** A REQUIRES/FROM_ROLE `ModelQuery` against the store: `$flow.base`,
    *  `$flow.instance`/`$flow.uri` and `$did` substituted in where
    *  values, then `className` + `where` (with `id` matching the row's
@@ -990,16 +972,23 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return members;
   }
 
-  /** The executor's fold: proposals in creation order; one fires when
-   *  its FROM_STATE is current, the target state's REQUIRES holds, and
-   *  the target's consensusRule counts enough distinct qualifying DIDs.
-   *  `fired` marks that at least one proposal moved the run — a mint
-   *  whose fold consumed nothing has never been derived, which
-   *  `flowStates` reports as `currentState: null` ("stands at the first
-   *  state"). `undefined` means the run's flow cannot be read here —
-   *  the engine would not have derived this instance either, so
-   *  `flowStates` omits the entry rather than inventing a state. */
-  private deriveState(inst: FakeInstance): { state: string; fired: boolean } | undefined {
+  /** The executor's fold (`flow_instance/fold/mod.rs`, via
+   *  `foldFlowRun` in @ad4m-spec/core): walk from the first state and,
+   *  out of each state, take the declared edge whose quorum settled
+   *  earliest by the voters' own link timestamps — the proposer's
+   *  earliest own link (atom/mod.rs `earliest_proposer_timestamp`), each
+   *  accepter's `acceptedBy` link. Votes are filtered by FROM_ROLE; the
+   *  target's REQUIRES is re-checked as memory-scope does (the
+   *  executor checks it at propose time only — spec/NOTES.md).
+   *  `fired` marks that at least one edge moved the run — a mint whose
+   *  fold took nothing has never been derived, which `flowStates`
+   *  reports as `currentState: null` ("stands at the first state").
+   *  `undefined` means the run's flow cannot be read here — the engine
+   *  would not have derived this instance either, so `flowStates` omits
+   *  the entry rather than inventing a state. */
+  private deriveState(
+    inst: FakeInstance,
+  ): { state: string; fired: boolean; settled: FoldSettledEdge[] } | undefined {
     const flowUri = this.runFlowUri(inst);
     const stored = flowUri !== undefined ? this.flowOfUri(flowUri) : undefined;
     if (stored === undefined) return undefined;
@@ -1008,20 +997,44 @@ export class FakePerspective implements Ad4mPerspectivePort,
     const initial = [...def.states].sort(
       (a, b) => a.value - b.value || (a.name < b.name ? -1 : 1))[0].name;
     const base = this.runSubject(inst);
-    let current = initial;
-    let fired = false;
+    const atoms: FoldAtom[] = [];
     for (const p of this.proposalsOf(inst)) {
       const from = this.propLinkValue(p, 'fromState');
       const to = this.propLinkValue(p, 'toState');
-      if (from !== current || to === undefined) continue;
+      if (from === undefined || to === undefined) continue;
       const toDef = def.states.find(s => s.name === to);
-      if (toDef === undefined) continue;
-      if (!this.stateRequiresMet(stored, to, base, inst.id)) continue;
-      if (!this.consensusMet(stored, toDef.consensus, this.votersOf(p), base, inst.id)) continue;
-      current = to;
-      fired = true;
+      const votes = this.votesOf(p);
+      const eligible = this.eligibleVoters(toDef?.consensus, votes.map(v => v.did), base, inst.id);
+      atoms.push({ uri: p.id, fromState: from, toState: to,
+        votes: votes.filter(v => eligible.includes(v.did)) });
     }
-    return { state: current, fired };
+    const result = foldFlowRun({
+      genesis: initial,
+      transitions: def.transitions,
+      atoms,
+      ruleFor: to => ({ n: def.states.find(s => s.name === to)?.consensus?.n ?? 1 }),
+      edgeOpen: (_from, to) => def.states.some(s => s.name === to)
+        && this.stateRequiresMet(stored, to, base, inst.id),
+    });
+    return { state: result.state, fired: result.settled.length > 0, settled: result.settled };
+  }
+
+  /** Each voter with their own timestamp: the proposer at the earliest
+   *  link they signed on the proposal, accepters at their `acceptedBy`
+   *  link (the getter's rows only). */
+  private votesOf(proposal: FakeInstance): FoldVote[] {
+    const votes: FoldVote[] = [];
+    const proposer = this.propLinkValue(proposal, 'proposer');
+    if (proposer !== undefined) {
+      const own = proposal.links.filter(l => l.author === proposer).map(l => l.timestamp).sort();
+      if (own[0] !== undefined) votes.push({ did: proposer, at: own[0] });
+    }
+    const p = this.propOf(proposal, 'acceptedBy');
+    for (const l of getterRows(p !== undefined ? this.linksOf(proposal, p) : [], p?.getter)) {
+      const did = decodeLiteral(l.data.target);
+      if (typeof did === 'string') votes.push({ did, at: l.timestamp });
+    }
+    return votes;
   }
 
   /** The REQUIRES JSON stored on a state URI (decoded off the def tree:
@@ -1035,21 +1048,17 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return this.requiresMet(st.requires, base, instanceUri);
   }
 
-  private consensusMet(
-    stored: StoredFakeFlow,
+  /** The voters FROM_ROLE admits (all of them without a role). */
+  private eligibleVoters(
     rule: { n: number; fromRole?: unknown } | undefined,
     voters: string[], base: string | undefined, instanceUri: string,
-  ): boolean {
-    if (rule === undefined) return voters.length >= 1;
-    let eligible = voters;
-    if (rule.fromRole !== undefined) {
-      // `fromRole` decodes off the def as its JSON string
-      const role = typeof rule.fromRole === 'string'
-        ? JSON.parse(rule.fromRole) : rule.fromRole;
-      const members = this.roleMembers(role, base, instanceUri);
-      eligible = voters.filter(v => members.has(v));
-    }
-    return eligible.length >= rule.n;
+  ): string[] {
+    if (rule?.fromRole === undefined) return voters;
+    // `fromRole` decodes off the def as its JSON string
+    const role = typeof rule.fromRole === 'string'
+      ? JSON.parse(rule.fromRole) : rule.fromRole;
+    const members = this.roleMembers(role, base, instanceUri);
+    return voters.filter(v => members.has(v));
   }
 
   private flowRefusal(data: { kind: string; [k: string]: unknown }): PortError {
@@ -1112,24 +1121,21 @@ export class FakePerspective implements Ad4mPerspectivePort,
     };
   }
 
-  /** Did `proposal` fire on its mint/accept? — the fold lands on the
-   *  target state only when the edge's conditions all hold. */
+  /** Did `proposal` fire on its mint/accept? — the fold took the edge
+   *  with this proposal among its counted atoms, and the run stands on
+   *  its target. */
   private firedOutcome(
-    stored: StoredFakeFlow, inst: FakeInstance, proposalUri: string,
+    _stored: StoredFakeFlow, inst: FakeInstance, proposalUri: string,
     from: string, to: string,
   ): FlowFireOutcome | undefined {
-    const base = this.runSubject(inst);
-    if (!this.stateRequiresMet(stored, to, base, inst.id)) return undefined;
-    const proposal = this.shared.instances.get(proposalUri);
-    if (proposal === undefined) return undefined;
-    const toDef = stored.def.states.find(s => s.name === to);
-    if (!this.consensusMet(stored, toDef?.consensus, this.votersOf(proposal), base, inst.id)) {
-      return undefined;
-    }
-    if (this.deriveState(inst)?.state !== to) return undefined;
+    const d = this.deriveState(inst);
+    if (d === undefined || d.state !== to) return undefined;
+    const edge = d.settled.find(e =>
+      e.fromState === from && e.toState === to && e.atomUris.includes(proposalUri));
+    if (edge === undefined) return undefined;
     return {
       instanceUri: inst.id, fromState: from, toState: to,
-      voters: this.votersOf(proposal), contributingProposalUris: [proposalUri],
+      voters: edge.voters, contributingProposalUris: edge.atomUris,
     };
   }
 

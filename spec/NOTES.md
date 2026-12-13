@@ -260,18 +260,20 @@ backend) that needs real vocabulary URIs, not `spec://` minted ones:
   (`not-found`), the state exists (`invalid`), a transition reaches it
   from the CURRENT derived state (`not-allowed`), and the target's
   REQUIRES still matches the instance (`not-allowed`).
-- **State is derived, never stored**: folding the run's proposals in
-  creation order; a proposal fires when its recorded FROM_STATE is the
-  current state, the target's REQUIRES matches the instance *right now*,
-  and its CONSENSUS_RULE counts enough **distinct authors** — proposer
-  plus accepters, filtered through FROM_ROLE when the rule names one.
-  No CONSENSUS_RULE → the proposer alone fires it. FROM_ROLE members
-  are the agents captured as `<did:`/`<agent:` by the role pattern over
-  the scope's instances (plus `AGENT` children, plus the injectable
-  `hasRole`). Because guards are re-evaluated at derive time, a
-  retracted vote or an instance edit can *un-fire* a transition — a run
-  can move backwards. Chosen over event-sourcing state because the spec
-  says "computed, not stored".
+- **State is derived, never stored**, by AD4M's order rule (see
+  "The order rule of the fold" below): walk from the first state; out
+  of each state take the declared edge whose CONSENSUS_RULE was met
+  **earliest**, timed by the voters' own statement times. Quorum
+  belongs to the edge, pooled over its proposals: **distinct authors**
+  (proposer plus accepters, filtered through FROM_ROLE when the rule
+  names one). No CONSENSUS_RULE → `N 1`. memory-scope also requires
+  the target's REQUIRES to match the instance *right now*. FROM_ROLE
+  members are the agents captured as `<did:`/`<agent:` by the role
+  pattern over the scope's instances (plus `AGENT` children, plus the
+  injectable `hasRole`). Because the walk is re-run on every read, a
+  retracted vote or an instance edit can *un-fire* a transition — a
+  run can move backwards. Chosen over event-sourcing state because the
+  spec says "computed, not stored".
 - **`ASK /RUN(…)`**: runs are virtual instances scanned alongside stored
   ones; the derived tree is
   `RUN(FLOW "n", STATE "s", INSTANCE <addr>, PROPOSAL(TO_STATE, PROPOSER,
@@ -310,12 +312,13 @@ backend) that needs real vocabulary URIs, not `spec://` minted ones:
   `EXECUTED_ACTIONS` marks a scope that actually runs ACTIONS —
   claimed by memory-scope only.
 
-### Open: the order rule of the fold, and actions under re-derivation
+### The order rule of the fold, and actions under re-derivation
 
-*Corrected 12 Dec. An earlier version of this note said AD4M records
-fired edges and does not re-derive. That was wrong.*
+*Corrected 12 Dec; order rule built 13 Dec. An earlier version of this
+note said AD4M records fired edges and does not re-derive. That was
+wrong.*
 
-AD4M **re-derives** run state too. Read on `origin/dev`,
+AD4M **re-derives** run state. Read on `origin/dev`,
 `rust-executor/src/perspectives/flow_instance/mod.rs` and `fold/mod.rs`:
 the state "is computed, every time, from the signed links that exist on
 the graph right now". The recorded state is a cache the fold never
@@ -323,24 +326,59 @@ reads. Fired marks (`flowFired`) are a per-replica index for UIs and are
 never an input to the fold (`pass.rs`). Retracting a vote that settled
 an edge moves the flow back; `accept.rs` states this as the semantics.
 
-So memory-scope and AD4M agree on re-derivation. They differ in the
-**order rule**:
+**The order rule (built in both scopes).** The pure walk lives in
+`packages/core/src/flow-fold.ts` (`foldFlowRun`). memory-scope
+(`flow.ts`) and the adapter's fake executor both call it. It mirrors
+`fold/mod.rs` at `9088ada10` (line numbers are in the file header):
 
-- **AD4M:** walk from the first state; out of each state take the
-  declared edge that reached quorum *earliest* (the n-th distinct
-  eligible voter's own timestamp, floored at the walk's arrival in that
-  state). Quorum belongs to an edge, not to a proposal. Where the
-  earliest edge would foreclose another equally settled one, the walk
-  stops and reports the state as contested.
-- **memory-scope today:** folds proposals in creation order.
+- Walk from the first state. Out of each state, take the declared edge
+  that reached quorum *earliest*. That is the n-th distinct eligible
+  voter's own timestamp, floored at the walk's arrival in the state
+  (`max(nth, after)`; no floor at genesis).
+- Votes pool per edge, over the not-yet-consumed proposals on it.
+  They are sorted by (parsed instant, voter, proposal id, raw time).
+  The proposals whose votes were counted are consumed.
+- Candidates rank by (instant, raw time, target state, first proposal
+  id). So at equal times, the target state name decides.
+- Contention: if a losing target is not reachable from the winner's
+  target, the walk stops and the state stays where it is. Reachable
+  means through hops that carry a proposal with a counted vote.
+- `N 0` is never met. An absent rule is `N 1`.
 
-Observable consequence, reproducible with the vectors' grammar: n=2 on
-`b` and `c`; Alice proposes b, then c; Bob accepts c (state `c`); Bob
-then accepts the older b proposal. memory-scope moves to `b`. Under
-AD4M's rule the edge to `c` settled first and stays taken.
+Before this change, memory-scope folded proposals in creation order. A
+late accept on an older proposal could then move a run that had
+already taken another edge. Vectors:
 
-**To do:** change memory-scope to AD4M's earliest-settled-edge rule and
-pin it with vectors.
+- `68-flow-order-earliest-settled`: the late accept does not move the
+  run.
+- `69-flow-order-retract-moves-back`: taking back the settling vote
+  moves the run back past a later edge.
+- `70-flow-order-tie`: two edges are met in one EMIT (one timestamp).
+  The tie goes to target `b` before `z`, although the `z` proposal is
+  older.
+
+memory-scope's host clock is now strictly increasing (+1 ms on a
+collision), so two statements share a time only when they are in one
+EMIT. The fake executor ticks once per link, so in its run of vector 70
+the two accepts do not tie; they are ordered by time.
+
+**Where the scopes and the executor still differ:**
+
+- **Terminal edges.** The executor pools a terminal edge per *outputs
+  commitment* (`fold/mod.rs` L368-400). A proposal with no commitment
+  counts for nothing there. Neither scope does this: memory-scope has
+  no outputs hash, and its vectors propose into terminal states
+  without OUTPUTS.
+- **Role eligibility time.** The executor gates each vote against the
+  role windows *as of the vote's own timestamp* (`roles::eligible_votes`).
+  The scopes gate against role membership *now*.
+- **Guards.** The scopes re-check the target's REQUIRES on every walk,
+  so an edited instance can move a run back. The executor's fold has
+  no guard step: `requires` is checked when the proposal is made.
+- **Voter identity.** The executor counts a person (several devices)
+  as one voter (`Vote::voter`). The scopes count DIDs.
+- **Contention is not visible.** The executor reports `contested`. The
+  scopes stop the walk but do not show contention in the RUN tree.
 
 Still open:
 
@@ -348,10 +386,11 @@ Still open:
    ACTIONS once per firing (`firedActions`). If a vote is retracted and
    the state moves back, what an action already wrote stays. AD4M does
    not run actions yet, so nothing answers this today.
-2. **Guards.** In memory-scope, REQUIRES is re-evaluated at derive
-   time, so an instance edited after the transition can move the state
-   back. How AD4M's fold treats a guard that stops holding was not
-   read.
+2. **Guards.** Read now: AD4M's fold "re-runs no guards at all"
+   (`accept.rs` L10). The guard is checked when the proposal is made
+   (`propose.rs` L11-12), and its result is sealed into the proposal's
+   evidence hash. memory-scope re-checks REQUIRES on every walk. Which
+   rule the spec takes is open.
 
 ### SIGNAL + RESOLVE (memory-scope)
 
