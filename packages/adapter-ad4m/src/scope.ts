@@ -1496,9 +1496,14 @@ export function expressionContent(payload: Tree): string {
 /** An expression's data back as a tree: stored trees come back as they
  *  were; any other content rides a `JSON <text>` node. */
 export function expressionTree(data: unknown): Tree {
-  const text = typeof data === 'string' ? data : JSON.stringify(data ?? null);
+  let text = typeof data === 'string' ? data : JSON.stringify(data ?? null);
   try {
-    const parsed = JSON.parse(text) as unknown;
+    let parsed = JSON.parse(text) as unknown;
+    // A language that stores text (`literal`) hands it back JSON-encoded once more.
+    if (typeof parsed === 'string') {
+      text = parsed;
+      try { parsed = JSON.parse(parsed) as unknown; } catch { return { symbol: 'JSON', value: text }; }
+    }
     if (parsed !== null && typeof parsed === 'object' && typeof (parsed as Tree).symbol === 'string') {
       return parsed as Tree;
     }
