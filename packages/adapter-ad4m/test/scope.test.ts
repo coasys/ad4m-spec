@@ -104,9 +104,11 @@ describe('forged votes (F5)', () => {
 
 describe('ambiguous class pick (F8)', () => {
   test('an instance conforming to two equally specific classes refuses UPDATE', async () => {
-    const { scope } = setup();
+    const { scope, shared } = setup();
     // both shapes require `title` — the same predicate path under the
-    // shared namespace, so one instance satisfies both structurally
+    // shared namespace. Each also carries its own type flag, so the
+    // instance gets ShapeB's flag injected too: it then satisfies both
+    // structurally, with the same required-triple count
     const shape = (name: string): Tree => ({
       symbol: 'SHAPE', children: [
         { symbol: 'NAME', value: name },
@@ -119,6 +121,7 @@ describe('ambiguous class pick (F8)', () => {
     await send(scope, emit(create(shape('ShapeA')), create(shape('ShapeB'))));
     const inst = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'ShapeA' }, { symbol: 'TITLE', value: 'x' }))));
+    injectLink(shared, inst, 'ad4m://type', 'did:test:alice', 'spec://ShapeB');
 
     const ans = await send(scope, emit({
       symbol: 'UPDATE', children: [
@@ -211,5 +214,48 @@ describe('unavailable flow state (F9)', () => {
 
     expect(ans.symbol).toBe('REFUSAL');
     expect(kids(ans).find(c => c.symbol === 'KIND')?.value).toBe('unavailable');
+  });
+});
+
+describe('shape with no required field (type flag)', () => {
+  // The executor resolves class membership structurally; a class with
+  // no required triples never matches. The adapter gives every shape a
+  // fixed-value type flag, so such instances stay addressable.
+  const NOTE: Tree = {
+    symbol: 'SHAPE', children: [
+      { symbol: 'NAME', value: 'Note' },
+      { symbol: 'PROPERTY', children: [
+        { symbol: 'NAME', value: 'body' }, { symbol: 'TYPE', value: 'string' }] },
+    ],
+  };
+
+  test('is created, then updated and deleted in later EMITs', async () => {
+    const { scope } = setup();
+    await send(scope, emit(create(NOTE)));
+    const inst = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'Note' }))));
+
+    const upd = await send(scope, emit({
+      symbol: 'UPDATE', children: [
+        { symbol: 'INSTANCE', value: inst },
+        { symbol: 'SET', children: [{ symbol: 'BODY', value: 'hello' }] }],
+    }));
+    expect(upd.symbol).not.toBe('REFUSAL');
+
+    const m = await send(scope, ask('/NOTE(*<b:BODY>)'));
+    expect(kids(m).length).toBe(1);
+    const cap = kids(kids(m)[0]).find(c => c.symbol === 'b');
+    expect(kids(cap ?? { symbol: '' }).find(c => c.symbol === 'BODY')?.value).toBe('hello');
+    // the flag is a type marker, not a user field
+    expect(JSON.stringify(m)).not.toMatch(/__TYPE|__type|ad4m:\/\/type/);
+
+    const desc = await send(scope, { symbol: 'DESCRIBE' });
+    expect(JSON.stringify(desc)).not.toMatch(/__TYPE|__type/);
+
+    const del = await send(scope, emit({
+      symbol: 'DELETE', children: [{ symbol: 'INSTANCE', value: inst }],
+    }));
+    expect(del.symbol).not.toBe('REFUSAL');
+    const after = await send(scope, ask('/NOTE(*<b:BODY>)'));
+    expect(kids(after)).toEqual([]);
   });
 });

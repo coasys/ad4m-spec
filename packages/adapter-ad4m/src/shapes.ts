@@ -78,6 +78,17 @@ const DATATYPE_TYPE: Record<string, string> = {
 
 // ---- SHAPE tree -> ShapeJson ----
 
+/** The type flag every adapter-registered shape carries (see
+ *  `shapeDefToShapeJson`). Internal: never a spec field. */
+export const TYPE_FLAG_PREDICATE = 'ad4m://type';
+export const TYPE_FLAG_NAME = '__type';
+
+/** A fixed-value flag property (`@Flag`-style): a type marker, not a
+ *  user field — dropped from catalogs and DESCRIBE. */
+export function isFlagProperty(p: PropertyShapeJson): boolean {
+  return p.has_value !== undefined;
+}
+
 /**
  * Translate a SHAPE definition tree into the `ShapeJson`
  * `perspective.registerShapes` stores. Returns the tree itself on
@@ -136,11 +147,28 @@ export function shapeDefToShapeJson(def: Tree, namespace = 'spec://'): ShapeJson
     properties.push(prop);
   }
 
+  const targetClass = (get(def, SD.CLASS) as string | undefined) ?? `${namespace}${name}`;
+  // Class membership on the executor is structural (subject_classes_of.rs):
+  // a class with no required triples never matches, so a shape with no
+  // REQUIRED field could never be resolved back from an instance. Give
+  // every shape a fixed-value type flag, the way AD4M's `@Flag` does it:
+  // a `has_value` + `min_count 1` property, written by the constructor.
+  properties.unshift({
+    name: TYPE_FLAG_NAME,
+    path: TYPE_FLAG_PREDICATE,
+    has_value: targetClass,
+    min_count: 1,
+    max_count: 1,
+    node_kind: 'IRI',
+    writable: false,
+  });
   const shape: ShapeJson = {
     node_shape_uri: `${namespace}${name}Shape`,
-    target_class: (get(def, SD.CLASS) as string | undefined) ?? `${namespace}${name}`,
+    target_class: targetClass,
     properties,
-    constructor_actions: [],
+    constructor_actions: [
+      { action: 'addLink', source: 'this', predicate: TYPE_FLAG_PREDICATE, target: targetClass },
+    ],
     destructor_actions: [],
   };
   const hint = get(def, SD.INTERPRETATION_HINT);
@@ -167,7 +195,7 @@ export function shapeJsonToShapeDef(shape: ShapeJson): Tree {
   const kids: Tree[] = [t(SD.NAME, name)];
   if (typeof shape.target_class === 'string') kids.push(t(SD.CLASS, shape.target_class));
   for (const p of shape.properties ?? []) {
-    if (p.name === undefined) continue;
+    if (p.name === undefined || isFlagProperty(p)) continue;
     if (p.relation_kind !== undefined || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined))) {
       const kids2: Tree[] = [t(SD.NAME, p.name)];
       const shape = p.target_class_name
@@ -254,7 +282,7 @@ export class ShapeCatalog {
     const fields = new Map<string, FieldMeta>();
     const required = new Set<string>();
     for (const p of shape.properties ?? []) {
-      if (p.name === undefined) continue;
+      if (p.name === undefined || isFlagProperty(p)) continue;
       const sym = symbolName(p.name);
       const isRelation = p.relation_kind !== undefined
         || (p.node_kind === 'IRI' && (p.class !== undefined || p.target_class_name !== undefined));

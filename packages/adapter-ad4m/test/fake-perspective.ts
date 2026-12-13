@@ -616,6 +616,17 @@ export class FakePerspective implements Ad4mPerspectivePort,
       throw new PortError({ kind: 'alreadyExists', class_name: op.class, base_uri: id }, `already exists ${id}`);
     }
     const links: FakeLink[] = [];
+    // constructor_actions mint the instance's fixed links (the executor
+    // runs them on create) — e.g. a `@Flag` type marker.
+    for (const a of shape.constructor_actions ?? []) {
+      if (a.action !== 'addLink' || a.source !== 'this' || a.target === 'value') continue;
+      links.push({
+        author: this.agent, timestamp: this.now(),
+        data: { source: id, predicate: a.predicate, target: a.target },
+        proof: { key: 'fake', signature: 'fake', valid: true, invalid: false },
+        status: null,
+      });
+    }
     const values = op.values ?? {};
     const errors: unknown[] = [];
     for (const [name, v] of Object.entries(values)) {
