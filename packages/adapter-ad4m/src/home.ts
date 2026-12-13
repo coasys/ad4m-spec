@@ -52,7 +52,7 @@ import {
   type PerspectiveUnsignedInput,
 } from './port.js';
 import { capabilitiesTree } from './capabilities.js';
-import { expressionContent, expressionTree } from './scope.js';
+import { expressionContent, expressionTree } from './expressions.js';
 import type { Ad4mExpressionPort, Ad4mLink } from './port.js';
 import { askCandidates, type Candidate } from './candidates.js';
 
@@ -281,7 +281,7 @@ class Ad4mHomeScope implements Scope {
         return receipt(await ex.create(expressionContent(payload), kind));
       }
     } catch (e) {
-      return refusal(errorKind(e), 'RESOLVE', (e as Error).message);
+      return refusal(homeErrorKind(e), 'RESOLVE', (e as Error).message);
     }
     return refusal('invalid', 'RESOLVE', 'RESOLVE takes a GET or a PUT');
   }
@@ -336,7 +336,7 @@ class Ad4mHomeScope implements Scope {
         try {
           ids.push(await this.publish(handle, typeof language === 'string' ? language : undefined));
         } catch (e) {
-          return refusal(errorKind(e), 'PUBLISH', (e as Error).message);
+          return refusal(homeErrorKind(e), 'PUBLISH', (e as Error).message);
         }
         return undefined;
       }
@@ -382,7 +382,7 @@ class Ad4mHomeScope implements Scope {
         try {
           await this.ports.neighbourhoods.joinFromUrl(addr);
         } catch (e) {
-          return refusal(errorKind(e), 'JOIN/ADDRESS', (e as Error).message);
+          return refusal(homeErrorKind(e), 'JOIN/ADDRESS', (e as Error).message);
         }
         ids.push(addr);
         return undefined;
@@ -399,7 +399,7 @@ class Ad4mHomeScope implements Scope {
         try {
           await this.ports.perspectives.remove(handle.uuid);
         } catch (e) {
-          return refusal(errorKind(e), 'LEAVE/ADDRESS', (e as Error).message);
+          return refusal(homeErrorKind(e), 'LEAVE/ADDRESS', (e as Error).message);
         }
         ids.push(addr);
         return undefined;
@@ -447,7 +447,10 @@ class Ad4mHomeScope implements Scope {
   }
 }
 
-function errorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
+/** Home-port error → REFUSAL kind. Deliberately separate from
+ *  errors.ts `errorKind`: the home ports raise lookup kinds
+ *  (`perspectiveNotFound`, `neighbourhoodNotFound`) and no flow kinds. */
+function homeErrorKind(e: unknown): import('@ad4m-spec/core').RefusalKind {
   const k = (e as { data?: { kind?: string } })?.data?.kind;
   switch (k) {
     case 'notFound': case 'not-found': case 'neighbourhoodNotFound':
