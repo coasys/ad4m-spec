@@ -259,3 +259,44 @@ describe('shape with no required field (type flag)', () => {
     expect(kids(after)).toEqual([]);
   });
 });
+
+describe('class naming (executor shacl_parser rule)', () => {
+  const SETTINGS: Tree = { symbol: 'SHAPE', children: [
+    { symbol: 'NAME', value: 'AgentSettings' },
+    { symbol: 'CLASS', value: 'we://root' },
+    { symbol: 'PROPERTY', children: [
+      { symbol: 'NAME', value: 'theme' }, { symbol: 'TYPE', value: 'string' }] },
+  ] };
+  const HOLDER: Tree = { symbol: 'SHAPE', children: [
+    { symbol: 'NAME', value: 'Holder' },
+    { symbol: 'RELATION', children: [
+      { symbol: 'NAME', value: 'settings' }, { symbol: 'SHAPE', value: 'AgentSettings' }] },
+  ] };
+
+  test('a shape with a CLASS binding installs under <classLocal>Shape and keeps its spec NAME', async () => {
+    const { scope, fake } = setup();
+    const r = await send(scope, { symbol: 'EMIT', children: [
+      { symbol: 'CREATE', children: [SETTINGS] }, { symbol: 'CREATE', children: [HOLDER] }] });
+    expect(r.symbol).not.toBe('REFUSAL');
+    const regs = await fake.shapes();
+    const s = regs.find(x => x.name === 'root')!.shape.toJSON();
+    expect(s.node_shape_uri).toBe('spec://AgentSettings__rootShape');
+    const h = regs.find(x => x.name === 'Holder')!.shape.toJSON();
+    const rel = h.properties.find(p => p.name === 'settings')!;
+    expect(rel.target_class_name).toBe('root');
+    expect(rel.class).toBe('spec://AgentSettings__rootShape');
+    // a second scope discovers the spec NAME back from the registry
+    const other = createAd4mScope({ perspective: fake, agent: 'did:test:alice' });
+    const d = JSON.stringify(await send(other, { symbol: 'DESCRIBE' }));
+    expect(d).toContain('{"symbol":"NAME","value":"AgentSettings"}');
+    expect(d).toContain('{"symbol":"SHAPE","value":"AgentSettings"}');
+    expect(d).not.toContain('"value":"root"}');
+  });
+
+  test('the fake refuses a shape URI that does not end with <class>Shape', async () => {
+    const { fake } = setup();
+    await expect(fake.registerShapes([{ toJSON: () => ({
+      node_shape_uri: 'spec://AgentSettingsShape', target_class: 'we://root', properties: [],
+    }) }])).rejects.toThrow(/must end with rootShape/);
+  });
+});

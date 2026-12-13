@@ -237,8 +237,7 @@ class Ad4mScope implements Scope {
     const regs = await this.perspective.shapes();
     for (const r of regs) {
       const json = r.shape.toJSON();
-      this.catalog.addShape(json);
-      const entry = this.catalog.get(symbolName(localName(json.target_class)));
+      const entry = this.catalog.addShape(json);
       if (entry !== undefined) {
         this.shapeJsons.set(entry.symbol, json);
         for (const s of [entry.symbol, ...entry.fields.keys()]) ensureSymbol(this.sem, s);

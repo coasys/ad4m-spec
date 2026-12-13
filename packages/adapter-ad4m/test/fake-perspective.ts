@@ -212,6 +212,12 @@ export class FakePerspective implements Ad4mPerspectivePort,
         throw new PortError({ kind: 'invalidShape' }, 'shape has no target_class');
       }
       const name = localName(json.target_class);
+      // shacl_parser: a class is named by its target class's local name,
+      // and the shape URI must end with `<class>Shape`.
+      if (typeof json.node_shape_uri !== 'string' || !json.node_shape_uri.endsWith(`${name}Shape`)) {
+        throw new PortError({ kind: 'invalidShape' },
+          `node_shape_uri ${json.node_shape_uri} must end with ${name}Shape for class ${name}`);
+      }
       const hash = `sha256:${stableHash(JSON.stringify(json))}`;
       this.shared.shapeReg.set(name, { json, hash });
       written.push(name);

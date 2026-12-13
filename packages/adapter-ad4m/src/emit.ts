@@ -27,7 +27,7 @@ import {
   type Tree, type TreeValue, child, get, refusal, S, SD, symbolName, FIELD_TYPES,
 } from '@ad4m-spec/core';
 import type { ShapeCatalog, ShapeEntry, FieldMeta } from './shapes.js';
-import { shapeDefToShapeJson, entryFromDef } from './shapes.js';
+import { shapeDefToShapeJson, entryFromDef, shapeUri } from './shapes.js';
 import type { MutateOp, ShapeJson } from './port.js';
 
 export interface ShapeInstall {
@@ -130,6 +130,23 @@ export async function emitToOps(
     return m !== undefined ? ok(m) : resolveClass(uri);
   };
 
+  const result = await planOps();
+  if (!result.ok) return result;
+  // A relation names its target by the executor's class name, and points
+  // at the target's shape URI (`shapeUri`) — resolved once every shape this
+  // EMIT installs is known.
+  for (const i of plan.installs) {
+    for (const p of i.shape.properties) {
+      if (p.target_class_name === undefined) continue;
+      const spec = p.target_class_name;
+      const wire = shapeOf(spec)?.wireName ?? spec;
+      p.target_class_name = wire;
+      p.class = shapeUri(namespace, spec, wire);
+    }
+  }
+  return ok(plan);
+
+  async function planOps(): Promise<Res<void>> {
   for (const op of flattenOps(emitChildren)) {
     switch (op.symbol) {
       case S.CREATE: {
@@ -175,7 +192,8 @@ export async function emitToOps(
         return invalid(`EMIT/${op.symbol}`, 'unknown EMIT op');
     }
   }
-  return ok(plan);
+  return ok(undefined);
+  }
 }
 
 // ---- CREATE ----
