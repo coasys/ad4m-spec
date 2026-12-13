@@ -340,7 +340,15 @@ export interface Ad4mExpressionPort {
  * in the SDK — anything thenable satisfies the port.
  */
 export interface Ad4mAgentPort {
-  me(): Promise<{ did: string }>;
+  /** `agent.me()` — the DID, and the agent's public perspective
+   *  (its profile links) where the client has one. */
+  me(): Promise<{ did: string; perspective?: { links: { data: Ad4mLink }[] } | null }>;
+  /** `agent.byDID(did)` — another agent's public perspective. Absent:
+   *  the home answers only its own agent's PROFILE. */
+  byDID?(did: string): Promise<{ did?: string; perspective?: { links: { data: Ad4mLink }[] } | null } | null>;
+  /** `agent.updatePublicPerspective` — the whole new link set. Absent:
+   *  a PROFILE write is refused not-supported. */
+  updatePublicPerspective?(perspective: { links: Ad4mLink[] }): Promise<unknown>;
 }
 
 /** A `PerspectiveHandle` — only the fields the home scope reads. */
@@ -349,6 +357,8 @@ export interface PerspectiveHandleLike {
   name?: string;
   /** `neighbourhood.sharedUrl` when the perspective backs a neighbourhood. */
   sharedUrl?: string;
+  /** The perspective's sync state (`PerspectiveState`), when known. */
+  state?: string | null;
 }
 
 export interface Ad4mPerspectivesPort {
@@ -363,4 +373,7 @@ export interface Ad4mNeighbourhoodsPort {
   publishFromPerspective(
     perspectiveUUID: string, linkLanguage: string, meta: PerspectiveUnsignedInput,
   ): Promise<string>;
+  /** `neighbourhood.otherAgents(uuid)` — the other members. Absent:
+   *  `/SCOPE` carries no MEMBER children. */
+  otherAgents?(perspectiveUUID: string): Promise<string[]>;
 }

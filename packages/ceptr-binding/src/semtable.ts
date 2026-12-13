@@ -31,7 +31,7 @@ export const PROTOCOL_SYMBOLS: readonly string[] = [
   // flow emit ops + home-scope verbs (spec section 5; not run by memory-scope)
   'PROPOSE', 'ACCEPT', 'REJECT', 'RUN', 'PROPOSAL', 'TO_STATE', 'RATIONALE', 'OUTPUTS',
   'JOIN', 'PUBLISH', 'LEAVE', 'URI', 'GET', 'PUT', 'VALUE',
-  'TAG', 'TO', 'PAYLOAD', 'AGENT', 'ME', 'ADDRESS',
+  'TAG', 'TO', 'PAYLOAD', 'AGENT', 'ME', 'ADDRESS', 'LOCAL', 'SHARED', 'MEMBER', 'LANGUAGE', 'PROFILE', 'ENTRY', 'SOURCE',
   // flow definition vocabulary (spec section 4)
   'INPUT_TYPES', 'STATE', 'TRANSITION', 'ACTION_NAME', 'FROM_STATE',
   'ACTIONS', 'ACTION', 'REQUIRES', 'CONSENSUS_RULE', 'N', 'FROM_ROLE',

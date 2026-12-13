@@ -1,0 +1,244 @@
+{
+  "name": "home-profile",
+  "agent": "did:test:alice",
+  "requires": [
+    "HOME"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/PROFILE(AGENT=\"did:test:alice\",<e:ENTRY>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROFILE",
+            "children": [
+              {
+                "symbol": "ENTRY",
+                "children": [
+                  {
+                    "symbol": "SOURCE",
+                    "value": "we://profile"
+                  },
+                  {
+                    "symbol": "KEY",
+                    "value": "we://handle"
+                  },
+                  {
+                    "symbol": "VALUE",
+                    "value": "literal://string:ann"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "*"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/PROFILE(AGENT=\"did:test:alice\",<e:ENTRY>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "PROFILE"
+              },
+              {
+                "symbol": "e",
+                "children": [
+                  {
+                    "symbol": "ENTRY",
+                    "children": [
+                      {
+                        "symbol": "SOURCE",
+                        "value": "we://profile"
+                      },
+                      {
+                        "symbol": "KEY",
+                        "value": "we://handle"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": "literal://string:ann"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROFILE",
+            "children": [
+              {
+                "symbol": "ENTRY",
+                "children": [
+                  {
+                    "symbol": "SOURCE",
+                    "value": "we://profile"
+                  },
+                  {
+                    "symbol": "KEY",
+                    "value": "we://handle"
+                  },
+                  {
+                    "symbol": "VALUE",
+                    "value": "literal://string:bea"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "*"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/PROFILE(AGENT=\"did:test:alice\",<e:ENTRY>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "PROFILE"
+              },
+              {
+                "symbol": "e",
+                "children": [
+                  {
+                    "symbol": "ENTRY",
+                    "children": [
+                      {
+                        "symbol": "SOURCE",
+                        "value": "we://profile"
+                      },
+                      {
+                        "symbol": "KEY",
+                        "value": "we://handle"
+                      },
+                      {
+                        "symbol": "VALUE",
+                        "value": "literal://string:bea"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/PROFILE(AGENT=\"did:test:nobody\")"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PROFILE",
+            "children": [
+              {
+                "symbol": "ENTRY",
+                "children": [
+                  {
+                    "symbol": "KEY",
+                    "value": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "invalid"
+          },
+          "..."
+        ]
+      }
+    }
+  ]
+}

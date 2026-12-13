@@ -3,14 +3,29 @@
  * AD4M client ports (agent / perspectives / neighbourhoods).
  *
  *   ASK `/ME`      -> `agent.me()` — one `ME(AGENT did)` instance
- *   ASK `/SCOPE`   -> `perspectives.all()` — the handles that carry a
- *                     `sharedUrl` (the neighbourhoods the agent joined)
- *   EMIT CREATE(SCOPE ?NAME)  -> `perspectives.add` +
- *                     `neighbourhoods.publishFromPerspective` — the
- *                     published URL is the receipt ID
+ *   ASK `/SCOPE`   -> `perspectives.all()` — every perspective, as
+ *                     `SCOPE(ADDRESS, LOCAL, ?SHARED, ?NAME, ?STATE,
+ *                     MEMBER…)`. ADDRESS = the `sharedUrl` when there is
+ *                     one, else LOCAL; LOCAL = `ad4m://perspective/<uuid>`
+ *                     (never changes); SHARED = it backs a neighbourhood;
+ *                     STATE = the sync state; MEMBER = `otherAgents`,
+ *                     only when the pattern names MEMBER (one call per
+ *                     shared scope)
+ *   ASK `/PROFILE(AGENT="did")` -> `agent.byDID` (or `agent.me()` for
+ *                     this agent) — `PROFILE(AGENT, ENTRY(SOURCE, KEY,
+ *                     VALUE)…)`, one ENTRY per public-perspective link
+ *   EMIT CREATE(SCOPE ?NAME ?LOCAL) -> `perspectives.add`; without
+ *                     LOCAL also published (as PUBLISH) — the receipt ID
+ *                     is the URL, with LOCAL the local address
+ *   EMIT PUBLISH(ADDRESS, ?LANGUAGE) -> a link language (LANGUAGE, else
+ *                     `linkLanguageFor(name)`, else `linkLanguage`) +
+ *                     `neighbourhoods.publishFromPerspective`; ID = URL
  *   EMIT JOIN(ADDRESS url)    -> `neighbourhoods.joinFromUrl`
- *   EMIT LEAVE(ADDRESS url)   -> `perspectives.remove` on the handle
- *                     whose `sharedUrl` matches
+ *   EMIT LEAVE(ADDRESS)       -> `perspectives.remove` on the handle
+ *                     with that LOCAL or shared address
+ *   EMIT PROFILE(ENTRY…)      -> `agent.updatePublicPerspective` with
+ *                     exactly these links (the whole profile)
+ *   RESOLVE GET/PUT           -> `expression.get`/`expression.create`
  *   LIVE /SCOPE    -> kept in-process: the perspective list has no
  *                     subscription port, so the home re-evaluates after
  *                     every mutating EMIT (a real integration would hook
@@ -35,6 +50,8 @@ import {
   type PerspectiveUnsignedInput,
 } from './port.js';
 import { capabilitiesTree } from './capabilities.js';
+import { expressionContent, expressionTree } from './scope.js';
+import type { Ad4mExpressionPort, Ad4mLink } from './port.js';
 import { askCandidates, type Candidate } from './candidates.js';
 
 export interface Ad4mHomeOptions {
@@ -47,9 +64,19 @@ export interface Ad4mHomeOptions {
   linkLanguage?: string;
   /** `meta` for `publishFromPerspective`. */
   meta?: PerspectiveUnsignedInput;
+  /** A fresh link language for a scope about to be published — on a
+   *  real executor `languages.applyTemplateAndPublish(template,
+   *  {uid, name})`, so every neighbourhood has its own network. Wins
+   *  over `linkLanguage`. */
+  linkLanguageFor?: (name: string) => Promise<string>;
+  /** Expression client for RESOLVE (files, profile images). */
+  expressions?: Ad4mExpressionPort;
 }
 
-const HOME_SYMBOLS = ['ME', 'AGENT', 'SCOPE', 'ADDRESS', 'NAME', 'JOIN', 'LEAVE', 'PUBLISH'];
+const HOME_SYMBOLS = ['ME', 'AGENT', 'SCOPE', 'ADDRESS', 'NAME', 'JOIN', 'LEAVE', 'PUBLISH',
+  'LOCAL', 'SHARED', 'STATE', 'MEMBER', 'LANGUAGE', 'PROFILE', 'ENTRY', 'SOURCE', 'VALUE'];
+const LOCAL_PREFIX = 'ad4m://perspective/';
+const localOf = (uuid: string) => `${LOCAL_PREFIX}${uuid}`;
 
 export function createAd4mHome(opts: Ad4mHomeOptions): Scope {
   return new Ad4mHomeScope(opts);
@@ -110,6 +137,7 @@ class Ad4mHomeScope implements Scope {
         case S.EMIT: return await this.onEmit(signal);
         case S.DESCRIBE: return this.onDescribe(signal);
         case S.CANCEL: return this.onCancel(signal);
+        case S.RESOLVE: return await this.onResolve(signal);
         default:
           return refusal('not-supported', signal.symbol);
       }
@@ -144,13 +172,13 @@ class Ad4mHomeScope implements Scope {
     }
     const pattern = patternNode.value;
     const root = this.patternRoot(pattern);
-    if (root !== 'ME' && root !== 'SCOPE') {
+    if (root !== 'ME' && root !== 'SCOPE' && root !== 'PROFILE') {
       return refusal('not-supported', 'ASK',
-        `the home answers /ME and /SCOPE — '${root ?? pattern}' is a neighbourhood ask`);
+        `the home answers /ME, /SCOPE and /PROFILE — '${root ?? pattern}' is a neighbourhood ask`);
     }
     const env = child(signal, S.ENVELOPE);
     const isLive = child(signal, S.LIVE) !== undefined;
-    const candidates = await this.candidates(root);
+    const candidates = await this.candidates(root, pattern);
     const r = askCandidates(this.sem, pattern, env, candidates, { self: await this.me() });
     if (!r.ok) return r.refusal;
     if (!isLive) return t(S.MATCHES, undefined, ...r.value);
@@ -159,7 +187,8 @@ class Ad4mHomeScope implements Scope {
     return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...r.value);
   }
 
-  private async candidates(root: string): Promise<Candidate[]> {
+  private async candidates(root: string, pattern = ''): Promise<Candidate[]> {
+    if (root === 'PROFILE') return this.profileCandidates(pattern);
     if (root === 'ME') {
       const did = await this.me();
       return [{
@@ -171,16 +200,85 @@ class Ad4mHomeScope implements Scope {
       }];
     }
     const handles = await this.ports.perspectives.all();
-    return handles
-      .filter(h => h.sharedUrl !== undefined)
-      .map((h, i) => {
-        const kids: Tree[] = [t('ADDRESS', h.sharedUrl!)];
-        if (h.name !== undefined) kids.push(t(SD.NAME, h.name));
-        return {
-          address: h.sharedUrl!, seq: i,
-          tree: { symbol: 'SCOPE', children: kids },
-        };
-      });
+    const wantMembers = /\bMEMBER\b/.test(pattern) && this.ports.neighbourhoods.otherAgents !== undefined;
+    return Promise.all(handles.map(async (h, i) => {
+      const local = localOf(h.uuid);
+      const shared = h.sharedUrl ?? undefined;
+      const kids: Tree[] = [t('ADDRESS', shared ?? local), t('LOCAL', local)];
+      if (shared !== undefined) kids.push(t('SHARED'));
+      if (h.name !== undefined && h.name !== null) kids.push(t(SD.NAME, h.name));
+      if (typeof h.state === 'string') kids.push(t('STATE', h.state));
+      if (wantMembers && shared !== undefined) {
+        try {
+          for (const m of await this.ports.neighbourhoods.otherAgents!(h.uuid)) kids.push(t('MEMBER', m));
+        } catch { /* membership unknown: no MEMBER children */ }
+      }
+      return { address: local, seq: i, tree: { symbol: 'SCOPE', children: kids } };
+    }));
+  }
+
+  /** `/PROFILE(AGENT="did")` — the agent's public perspective. Without
+   *  an AGENT value test only this agent's own profile is a candidate
+   *  (there is no agent directory to list). */
+  private async profileCandidates(pattern: string): Promise<Candidate[]> {
+    const me = await this.me();
+    const asked = /AGENT\s*=\s*"([^"]*)"/.exec(pattern)?.[1];
+    const did = asked ?? me;
+    let links: { data: Ad4mLink }[] | undefined;
+    if (did === me) {
+      links = (await this.ports.agent.me()).perspective?.links ?? [];
+    } else if (this.ports.agent.byDID !== undefined) {
+      const found = await this.ports.agent.byDID(did);
+      if (found === null || found === undefined) return [];
+      links = found.perspective?.links ?? [];
+    } else {
+      return [];
+    }
+    const kids: Tree[] = [t('AGENT', did)];
+    for (const l of links) {
+      kids.push(t('ENTRY', undefined,
+        t('SOURCE', l.data.source), t(S.KEY, l.data.predicate ?? ''), t(S.VALUE, l.data.target)));
+    }
+    return [{ address: `profile:${did}`, seq: 0, tree: { symbol: 'PROFILE', children: kids, provenance: { author: did, time: '' } } }];
+  }
+
+  /** The handle a LOCAL or shared address names. */
+  private async handleFor(addr: string): Promise<PerspectiveHandleLike | undefined> {
+    const all = await this.ports.perspectives.all();
+    return all.find(h => localOf(h.uuid) === addr || (h.sharedUrl !== undefined && h.sharedUrl === addr));
+  }
+
+  private async publish(h: PerspectiveHandleLike, language: string | undefined): Promise<string> {
+    const lang = language
+      ?? (this.ports.linkLanguageFor !== undefined ? await this.ports.linkLanguageFor(h.name ?? '') : this.linkLanguage);
+    return this.ports.neighbourhoods.publishFromPerspective(h.uuid, lang, this.meta);
+  }
+
+  // ---- RESOLVE ----
+
+  private async onResolve(signal: Tree): Promise<Tree> {
+    const ex = this.ports.expressions;
+    if (ex === undefined) return refusal('not-supported', 'RESOLVE', 'no expression service on this host');
+    const getNode = child(signal, S.GET);
+    const putNode = child(signal, S.PUT);
+    try {
+      if (getNode !== undefined && typeof getNode.value === 'string') {
+        const e = await ex.get(getNode.value);
+        if (e === null || e === undefined) return refusal('not-found', 'RESOLVE/GET', `no expression ${getNode.value}`);
+        return { ...expressionTree(e.data), provenance: { author: e.author, time: e.timestamp } };
+      }
+      if (putNode !== undefined) {
+        const kind = get(putNode, 'KIND');
+        const value = child(putNode, S.VALUE);
+        const payload = value?.children?.[0];
+        if (typeof kind !== 'string') return refusal('invalid', 'RESOLVE/PUT/KIND', 'PUT needs a KIND language');
+        if (payload === undefined) return refusal('invalid', 'RESOLVE/PUT/VALUE', 'PUT needs a VALUE');
+        return receipt(await ex.create(expressionContent(payload), kind));
+      }
+    } catch (e) {
+      return refusal(errorKind(e), 'RESOLVE', (e as Error).message);
+    }
+    return refusal('invalid', 'RESOLVE', 'RESOLVE takes a GET or a PUT');
   }
 
   // ---- EMIT ----
@@ -210,9 +308,48 @@ class Ad4mHomeScope implements Scope {
           return refusal('invalid', 'CREATE/SCOPE/NAME', 'NAME takes a string');
         }
         const handle = await this.ports.perspectives.add(name ?? '');
-        const url = await this.ports.neighbourhoods.publishFromPerspective(
-          handle.uuid, this.linkLanguage, this.meta);
-        ids.push(url);
+        if (child(first, 'LOCAL') !== undefined) {
+          ids.push(localOf(handle.uuid));
+          return undefined;
+        }
+        ids.push(await this.publish(handle, get(first, 'LANGUAGE') as string | undefined));
+        return undefined;
+      }
+      case 'PUBLISH': {
+        const addr = get(op, S.ADDRESS);
+        if (typeof addr !== 'string') {
+          return refusal('invalid', 'PUBLISH/ADDRESS', 'PUBLISH needs an ADDRESS');
+        }
+        const handle = await this.handleFor(addr);
+        if (handle === undefined) {
+          return refusal('not-found', 'PUBLISH/ADDRESS', `no scope ${addr} on this node`);
+        }
+        if (handle.sharedUrl !== undefined && handle.sharedUrl !== null) {
+          return refusal('already-exists', 'PUBLISH/ADDRESS', `${addr} is already shared`);
+        }
+        const language = get(op, 'LANGUAGE');
+        try {
+          ids.push(await this.publish(handle, typeof language === 'string' ? language : undefined));
+        } catch (e) {
+          return refusal(errorKind(e), 'PUBLISH', (e as Error).message);
+        }
+        return undefined;
+      }
+      case 'PROFILE': {
+        if (this.ports.agent.updatePublicPerspective === undefined) {
+          return refusal('not-supported', 'EMIT/PROFILE', 'this client cannot write the public profile');
+        }
+        const links: Ad4mLink[] = [];
+        for (const e of op.children ?? []) {
+          if (e.symbol !== 'ENTRY') return refusal('invalid', `PROFILE/${e.symbol}`, 'PROFILE takes ENTRY children');
+          const source = get(e, 'SOURCE'); const key = get(e, S.KEY); const value = get(e, S.VALUE);
+          if (typeof source !== 'string' || typeof key !== 'string' || typeof value !== 'string') {
+            return refusal('invalid', 'PROFILE/ENTRY', 'ENTRY needs SOURCE, KEY and VALUE strings');
+          }
+          links.push({ source, predicate: key, target: value });
+        }
+        await this.ports.agent.updatePublicPerspective({ links });
+        ids.push(`profile:${await this.me()}`);
         return undefined;
       }
       case 'JOIN': {
@@ -220,8 +357,7 @@ class Ad4mHomeScope implements Scope {
         if (typeof addr !== 'string') {
           return refusal('invalid', 'JOIN/ADDRESS', 'JOIN needs an ADDRESS');
         }
-        const joined = (await this.ports.perspectives.all())
-          .some(h => h.sharedUrl === addr);
+        const joined = (await this.handleFor(addr)) !== undefined;
         if (joined) {
           return refusal('already-exists', 'JOIN/ADDRESS', `already a member of ${addr}`);
         }
@@ -238,8 +374,7 @@ class Ad4mHomeScope implements Scope {
         if (typeof addr !== 'string') {
           return refusal('invalid', 'LEAVE/ADDRESS', 'LEAVE needs an ADDRESS');
         }
-        const handle = (await this.ports.perspectives.all())
-          .find(h => h.sharedUrl === addr);
+        const handle = await this.handleFor(addr);
         if (handle === undefined) {
           return refusal('not-found', 'LEAVE/ADDRESS', `not a member of ${addr}`);
         }
@@ -251,9 +386,6 @@ class Ad4mHomeScope implements Scope {
         ids.push(addr);
         return undefined;
       }
-      case 'PUBLISH':
-        return refusal('not-supported', 'EMIT/PUBLISH',
-          'a neighbourhood exists the moment it is published — nothing to publish it to');
       default:
         return refusal('not-supported', `EMIT/${op.symbol}`);
     }
@@ -266,7 +398,7 @@ class Ad4mHomeScope implements Scope {
       const root = this.patternRoot(live.pattern);
       if (root === undefined) continue;
       const r = askCandidates(
-        this.sem, live.pattern, undefined, await this.candidates(root),
+        this.sem, live.pattern, undefined, await this.candidates(root, live.pattern),
         { self: await this.me() });
       if (!r.ok) continue;
       const h = answerHash(t(S.MATCHES, undefined, ...r.value));
@@ -291,7 +423,7 @@ class Ad4mHomeScope implements Scope {
 
   private onDescribe(_signal: Tree): Tree {
     const symbolTable = t(S.SYMBOL_TABLE, undefined,
-      ...['ME', 'AGENT', 'SCOPE', 'ADDRESS', 'NAME'].map(s => t('SYMBOL', s)));
+      ...['ME', 'AGENT', 'SCOPE', 'ADDRESS', 'NAME', 'LOCAL', 'SHARED', 'STATE', 'MEMBER', 'PROFILE', 'ENTRY'].map(s => t('SYMBOL', s)));
     const dna = t(S.SOCIAL_DNA, undefined, symbolTable);
     return t('DESCRIPTION', undefined, dna, capabilitiesTree({ home: true }));
   }

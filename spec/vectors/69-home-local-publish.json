@@ -1,0 +1,266 @@
+{
+  "name": "home-local-publish",
+  "agent": "did:test:alice",
+  "requires": [
+    "HOME"
+  ],
+  "steps": [
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "CREATE",
+            "children": [
+              {
+                "symbol": "SCOPE",
+                "children": [
+                  {
+                    "symbol": "NAME",
+                    "value": "mine"
+                  },
+                  {
+                    "symbol": "LOCAL"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$loc"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/SCOPE(<a:ADDRESS>,<l:LOCAL>)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "SCOPE"
+              },
+              {
+                "symbol": "a",
+                "children": [
+                  {
+                    "symbol": "ADDRESS",
+                    "value": "$loc"
+                  }
+                ]
+              },
+              {
+                "symbol": "l",
+                "children": [
+                  {
+                    "symbol": "LOCAL",
+                    "value": "$loc"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/SCOPE(SHARED)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES"
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PUBLISH",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "$loc"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT",
+        "children": [
+          {
+            "symbol": "ID",
+            "value": "$nh"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/SCOPE(<a:ADDRESS>,<l:LOCAL>,SHARED)"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES",
+        "children": [
+          {
+            "symbol": "MATCH",
+            "children": [
+              {
+                "symbol": "INSTANCE"
+              },
+              {
+                "symbol": "SHAPE",
+                "value": "SCOPE"
+              },
+              {
+                "symbol": "a",
+                "children": [
+                  {
+                    "symbol": "ADDRESS",
+                    "value": "$nh"
+                  }
+                ]
+              },
+              {
+                "symbol": "l",
+                "children": [
+                  {
+                    "symbol": "LOCAL",
+                    "value": "$loc"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PUBLISH",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "$nh"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "already-exists"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "PUBLISH/ADDRESS"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "PUBLISH",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "nope://x"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "REFUSAL",
+        "children": [
+          {
+            "symbol": "KIND",
+            "value": "not-found"
+          },
+          {
+            "symbol": "WHAT",
+            "value": "PUBLISH/ADDRESS"
+          },
+          "..."
+        ]
+      }
+    },
+    {
+      "send": {
+        "symbol": "EMIT",
+        "children": [
+          {
+            "symbol": "LEAVE",
+            "children": [
+              {
+                "symbol": "ADDRESS",
+                "value": "$loc"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "RECEIPT"
+      }
+    },
+    {
+      "send": {
+        "symbol": "ASK",
+        "children": [
+          {
+            "symbol": "PATTERN",
+            "value": "/SCOPE"
+          }
+        ]
+      },
+      "expect": {
+        "symbol": "MATCHES"
+      }
+    }
+  ]
+}

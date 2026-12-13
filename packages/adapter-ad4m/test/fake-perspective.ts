@@ -1258,11 +1258,13 @@ export class FakePerspective implements Ad4mPerspectivePort,
 
 import type {
   Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighbourhoodsPort,
-  PerspectiveHandleLike,
+  PerspectiveHandleLike, Ad4mLink,
 } from '../src/port.js';
 
 /** Which agent's node holds a perspective handle: a home lists only its own. */
 const owners = new WeakMap<PerspectiveHandleLike, string>();
+/** Public profiles (the agent language), per SharedFake. */
+const profiles = new WeakMap<SharedFake, Map<string, Ad4mLink[]>>();
 
 export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighbourhoodsPort {
   constructor(
@@ -1270,8 +1272,32 @@ export class FakeHome implements Ad4mAgentPort, Ad4mPerspectivesPort, Ad4mNeighb
     private readonly shared: SharedFake,
   ) {}
 
-  async me(): Promise<{ did: string }> {
-    return { did: this.did };
+  async me(): Promise<{ did: string; perspective: { links: { data: Ad4mLink }[] } }> {
+    return { did: this.did, perspective: { links: (profiles.get(this.shared)?.get(this.did) ?? []).map(data => ({ data })) } };
+  }
+
+  /** The agent language: every agent's public perspective, per SharedFake. */
+  async byDID(did: string): Promise<{ did: string; perspective: { links: { data: Ad4mLink }[] } } | null> {
+    const links = profiles.get(this.shared)?.get(did);
+    return links === undefined ? null : { did, perspective: { links: links.map(data => ({ data })) } };
+  }
+
+  async updatePublicPerspective(perspective: { links: Ad4mLink[] }): Promise<void> {
+    let byAgent = profiles.get(this.shared);
+    if (byAgent === undefined) profiles.set(this.shared, byAgent = new Map());
+    byAgent.set(this.did, perspective.links.map(l => ({ ...l })));
+  }
+
+  /** The other agents whose homes hold a handle for this perspective's URL. */
+  async otherAgents(perspectiveUUID: string): Promise<string[]> {
+    const url = this.shared.perspectives.get(perspectiveUUID)?.sharedUrl;
+    if (url === undefined) return [];
+    const out = new Set<string>();
+    for (const h of this.shared.perspectives.values()) {
+      const owner = owners.get(h);
+      if (h.sharedUrl === url && owner !== undefined && owner !== this.did) out.add(owner);
+    }
+    return [...out].sort();
   }
 
   private mine(h: PerspectiveHandleLike | undefined): boolean {

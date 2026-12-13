@@ -1283,8 +1283,8 @@ class Ad4mScope implements Scope {
       }
       try {
         const e = await this.expressions.get(addr);
-        const tree = JSON.parse(e.data) as Tree;
-        return { ...tree, provenance: { author: e.author, time: e.timestamp } };
+        if (e === null || e === undefined) return refusal('not-found', 'RESOLVE/GET', `no expression ${addr}`);
+        return { ...expressionTree(e.data), provenance: { author: e.author, time: e.timestamp } };
       } catch (e) {
         return this.portError('RESOLVE/GET', e);
       }
@@ -1301,7 +1301,7 @@ class Ad4mScope implements Scope {
         return refusal('invalid', 'RESOLVE/PUT/KIND', 'PUT needs a KIND language');
       }
       try {
-        const url = await this.expressions.create(JSON.stringify(payload), kind);
+        const url = await this.expressions.create(expressionContent(payload), kind);
         return receipt(url);
       } catch (e) {
         return this.portError('RESOLVE/PUT/KIND', e);
@@ -1471,4 +1471,27 @@ function errorMessage(e: unknown): string {
   const err = e as { data?: { kind?: string }; message?: string };
   const kind = err?.data?.kind;
   return kind !== undefined ? `${kind}: ${err.message ?? ''}` : (err?.message ?? String(e));
+}
+
+/** What `expression.create` is handed for a PUT payload: a `JSON <text>`
+ *  node is the language's own content (a file-storage language reads
+ *  `{data_base64, name, file_type}`, not a tree), any other tree is
+ *  stored as its JSON. */
+export function expressionContent(payload: Tree): string {
+  if (payload.symbol === 'JSON' && typeof payload.value === 'string'
+      && (payload.children ?? []).length === 0) return payload.value;
+  return JSON.stringify(payload);
+}
+
+/** An expression's data back as a tree: stored trees come back as they
+ *  were; any other content rides a `JSON <text>` node. */
+export function expressionTree(data: unknown): Tree {
+  const text = typeof data === 'string' ? data : JSON.stringify(data ?? null);
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed !== null && typeof parsed === 'object' && typeof (parsed as Tree).symbol === 'string') {
+      return parsed as Tree;
+    }
+  } catch { /* not JSON: carried as text */ }
+  return { symbol: 'JSON', value: text };
 }
