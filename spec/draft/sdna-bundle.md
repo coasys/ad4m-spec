@@ -1,6 +1,6 @@
 # Social DNA and Social DNA bundles, in agent-centric semantic trees
 
-<p class="sub"><b>Working draft 3.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
+<p class="sub"><b>Working draft 3.1.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
 
 This document specifies **social DNA**: the shapes, roles, flows, policy, themes and views that make a shared space work. Part A describes social DNA as it lives in a perspective. Part B says which parts a **social DNA bundle** carries from one perspective to another, and which stay in the space.
 
