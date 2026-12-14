@@ -1,580 +1,855 @@
-# SDNA bundles in semantic trees, and how a template asks what it can do
+# Social DNA and Social DNA bundles, in agent-centric semantic trees
 
-**Status: proposal, 14 Dec 2026.** Data, for Nico and James. It comes from the call "Semantic Trees and SDNA bundle/templates" (Nico and James, 14 Dec 2026). It builds on working draft 2 ([spec.md](spec.md)) and on [../API.md](../API.md). It upgrades the 10 Dec note "Social DNA as Semantic Trees v0.1" with the agent-centric additions of draft 2. None of the new trees in this file are built. Each section has a status tag.
+<p class="sub"><b>Working draft.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
 
-Notation: as in API.md. `/X(A, B)` is a pattern, `?X` is optional, `*X` repeats, `→` is the answer. Symbols that this file adds are in **bold** the first time.
+This document specifies **social DNA**: the shapes, flows, governance and views that make a shared space work. It also specifies the **social DNA bundle**: one signed tree that carries all of them, with what they need, so that any runtime and any host can install and run it.
 
----
-
-## 0 · In one page
-
-**A bundle is one tree.** It holds the social DNA of an app or a part of an app: shapes, flows, views, governance, and the things it needs from outside (languages, components). Nico in the call: "Views depend on … models and flows … together it's a package." The bundle is that package.
-
-```
-BUNDLE = ( HEADER, SYMBOL_TABLE, *SHAPE, *FLOW, *VIEW, ?GOVERNANCE, ?NEEDS )   + PROVENANCE, signed
-```
-
-**A bundle is exchanged as a text file in the tree notation.** JSON is an import and export format, not the spec (decision in the call).
-
-**A template never decides alone what a user may do.** It asks the scope. The scope answers with a tree: the actions open to *this agent*, on *this node*, *now*, and the reason for each action that is closed. Flows and governance make that answer. The template only chooses which actions to show and how.
-
-```
-ASK ( PATTERN /CAN(AT="<task-1>", *<a: ACTION>), LIVE )
-→ CAN ( AT <task-1>, AS <did:alice>, STATE "review",
-        ACTION ( NAME "approve", KIND accept, … ),
-        ACTION ( NAME "edit-title", KIND update, … ),
-        CLOSED ( NAME "delete", REASON ( KIND not-allowed, RULE … ) ) )
-```
-
-This is the part Nico called "the most important thing" at the end of the call. Section 4 is about it.
-
-### Where this file answers each call-out
-
-| Call-out in the call | Answered in |
-|---|---|
-| **C1** Nico, 13:35: "upgrade the social DNA ascentries document with … everything we discussed over the weekend … as a suggestion for … interoperable Social DNA bundle formats" | the whole file; the format: §2 and §3 |
-| **C2** Nico, 13:43: "that's what we just discussed is … also missing in in your documents … a way of how to express it" (what a user can do here: flows and governance) | §4, with real trees in §4.4 |
-| **C3** Nico, 13:30: the 10 Dec draft "does not yet include the agent-centric addition to semantic trees … which I think sh is needed" | §3.6 provenance and signing; §4.3 levels in the answer |
-| **C4** James, 12:26: "maybe worth uh having data just look at [the view infrastructure] and see if there's anything missing" | §5.2, the gaps for views |
-| **C5** Nico, 13:47: "you will get … one or two documents … from Dada" | this file, and the PR it is in |
-| Nico, 13:39: "What can this user do here right now, which is a combination of governance and flows?" | §4.1 to §4.4 |
-| Nico, 13:40: "If you do it in the host, then you're binding the templates to the host" | §4.5 |
-| James, 13:41: "there's like a Can uh function" | §4.6 and §5.2 |
-| Nico, 13:33: the view assumes components ("here it says card") and sharing your own component "would be a language" | §2.4 and §2.6 |
-| James, 13:35: "policy rules, packages … referencing modules … these engines … as a dependency" | §2.5 and §2.6 |
-| Nico, 13:23: limit and pagination must be in the spanning layer | §4.3 (the envelope applies to `/CAN`) |
-| Nico, 13:27: a non-agent-centric host and the level `hosted` | §3.6, §4.3 |
+Everything here is a semantic tree or a Semtrex pattern over semantic trees, as in [spec.md](spec.md) and [../API.md](../API.md). Nothing in this document needs code to be shipped with a bundle.
 
 ---
 
-## 1 · Terms
+## 0 · The parts, and how they work together
 
-These are James's terms from the call. Nico agreed to them (12:23–12:25).
+```
+BUNDLE                                              one signed tree, one address
+  HEADER          name, version, supersedes
+  SYMBOLS         the symbols it uses, each with an IRI
+  SHAPE *         what things are                         §2
+  FLOW *          how things move, and who must agree      §3
+  OPERATION *     a named write of several trees            §3.7
+  GOVERNANCE      who may do what                           §4
+  VIEW *          how things are shown and used             §6
+  THEME *         how views look
+  SEED *          trees written when a space is created
+  NEEDS           languages, components, profiles, bundles  §7.3
+```
 
-| Term | What it is | Who changes it |
-|---|---|---|
-| **app chrome** | the frame around every space: the list of spaces, the account | the app (We cartridge, Coasys app) |
-| **space template** | the layout of one space, with **slots** where views go | per space |
-| **view** | what fills one slot: a list of posts, a board of tasks | per space, swapped by its members |
-| **fragment** | a small piece of a view, often for one shape: a task card | anywhere; fragments nest |
-| **bundle** | the tree in this file: shapes, flows, views, governance, needs | published by an author, installed into a scope |
-| **runtime** | the thing that holds the scope and runs the social DNA: the AD4M executor, the reference scope, Moss later | not the template's business |
-| **host** | the app that runs a template: We, the Coasys app | |
+The parts have one job each. They meet at the scope:
 
-A bundle can carry views and fragments. A space template and the app chrome are host matters today. §6 asks whether they belong in a bundle.
+1. **Shapes** say what a thing is. A view reads things through shapes. A flow moves things of a shape.
+2. **Flows** say how a thing moves from state to state, what must be true first (guards), and who must agree (consensus rules).
+3. **Governance** says which agents may do which action.
+4. **The scope** runs shapes, flows and governance. It checks every write against them.
+5. **Capability discovery** (`/CAN`) is the scope's answer to "what can I do here, now?". It comes from flows and governance together (§5).
+6. **Views** show data (ASK with patterns) and offer actions (what `/CAN` gives). A view never holds a rule. A view names the components it uses.
+7. **The bundle** packs it all, says what it needs from outside, and is signed by its author (§7).
+
+```
+     VIEW ──ASK pattern, LIVE──────────────►  SCOPE  ◄── SHAPE, FLOW, GOVERNANCE
+       │                                        │          (installed from a BUNDLE)
+       ├──ASK /CAN(AT=<node>) ─────────────────►│  computes from flows + governance
+       │◄── ACTION ( NAME, OP … ) ──────────────┤
+       └──EMIT <OP with holes filled> ─────────►│  checks again, writes, signs
+```
+
+A host (We, the Coasys app, a Moss tool, an AI agent) is only the thing in between. It passes signals on and draws components. So a view works the same in every host that speaks the five signals.
 
 ---
 
-## 2 · What a bundle is
+## 1 · Base
 
-<span class="tag de">DESIGN</span>
+### 1.1 Notation
 
-### 2.1 The tree
+As in API.md §0.1.
 
 ```
-BUNDLE
-  HEADER
-    NAME        "Tasks"
-    VERSION     "1.2.0"
-    ?SUPERSEDES <address of 1.1.0>
-    ?DESCRIPTION "…"
-    ?LICENSE    "…"
-  SYMBOL_TABLE ( *SYMBOL ( NAME, IRI ) )
-  *SHAPE       ( … )                    what instances look like        §2.2
-  *FLOW        ( … )                    how instances move              §2.3
-  *VIEW        ( … )                    how instances are shown          §2.4
-  ?GOVERNANCE  ( … )                    who may do what                  §2.5
-  ?NEEDS       ( … )                    languages, components, bundles   §2.6
+TREE  = ( SYMBOL, ?VALUE, *TREE, ?PROVENANCE )
+/X(A, B)      a pattern: X with children A and B       ?X optional, *X repeats, +X one or more
+<n: X>        capture X as n                          $self, $this, $scope   bound names
+X{by:…}       a provenance clause                      →   the answer
+%X            walk: X at any depth
 ```
 
-The whole tree is one statement with provenance. It is signed by its author (§3.6).
+A tree is written `X ( A, B )` on one line, or indented, one child per line. The two are the same tree.
 
-Each part has a Semtrex pattern. A scope checks an incoming bundle against them. A reader uses them to find a part:
+### 1.2 Provenance clauses
 
-| Part | Pattern |
-|---|---|
-| the bundle | `/BUNDLE(HEADER, SYMBOL_TABLE, *SHAPE, *FLOW, *VIEW, ?GOVERNANCE, ?NEEDS)` |
-| the header | `/BUNDLE/HEADER(NAME, VERSION, ?SUPERSEDES, ?DESCRIPTION, ?LICENSE)` |
-| a symbol | `/BUNDLE/SYMBOL_TABLE/SYMBOL(NAME, IRI)` |
-| a shape | `/BUNDLE/SHAPE(NAME, ?CLASS, *PROPERTY, *RELATION, ?INTERPRETATION_HINT)` |
-| a flow | `/BUNDLE/FLOW(NAME, *INPUT_TYPES, +STATE, *TRANSITION)` |
-| a view | `/BUNDLE/VIEW(NAME, ?FOR, ?SLOT, BODY)` |
-| governance | `/BUNDLE/GOVERNANCE(*ROLE, *PERMISSION, ?AMEND)` |
-| needs | `/BUNDLE/NEEDS(*LANGUAGE, *COMPONENT, *BUNDLE)` |
-| all shapes a view uses | `/BUNDLE/VIEW/%<s: EACH>` (walk, capture every `EACH`) |
+Every node can carry provenance: author, time, optional host (`VIA`), optional proof. A pattern can test it (API.md §0.3):
 
-The **symbol table** is the bridge to the graph. Each symbol has an IRI (draft §3.7). So the same bundle reads as a tree and maps to RDF: the base node is the subject, the symbol is the predicate, the subtree is the object (Nico, 12:55). Two bundles that use the same IRI for a symbol mean the same thing. Two that use different IRIs can still match by structure. That is semantic alternation, and the bundle allows both.
+```
+X{by:"did:…"}   X{by:$self}   X{by:@ROLE}    who said it
+X{level>=signed}                             how much stands behind it
+X{at>="T"}  X{at<"T"}                        when
+X{distinct:by}                               count authors, not statements   (new, §3.4)
+```
 
-### 2.2 Shapes
+`LEVEL` is `unsigned < hosted < signed < verified`. A clause list joined by `,` must all hold.
 
-As draft §5.1 and API.md §3.7. Nothing new. One rule for bundles:
+`@ROLE` means: an author who holds the role now. The scope runs the role pattern of governance (§4.2) to decide.
 
-- **No flags.** A shape says what an instance *is* by its structure and its `CLASS` IRI. A bundle MUST NOT need a marker link (a `we://flag`) to find its instances. An index that a runtime builds for speed is its own business, not part of the bundle. (Call, 12:38–12:47; the coexistence of structure and symbol is §2.1.)
+### 1.3 The five signals
+
+`ASK` reads, `EMIT` writes, `DESCRIBE` explains, `SIGNAL` sends a message that is not stored, `RESOLVE` fetches by address. Every answer is `MATCHES`, `RECEIPT`, `DESCRIPTION`, `REFUSAL` or the fetched tree. Social DNA adds no signal. It adds trees that these signals carry.
+
+---
+
+## 2 · Shapes
+
+A shape says what an instance is. It is a pattern with names and types.
 
 ```
 SHAPE
-  NAME  "Task"
-  CLASS <https://coasys.org/sdna/task#Task>
-  PROPERTY ( NAME "title",  TYPE string, REQUIRED, READ latest, WRITABLE_BY "{by:@MEMBER}" )
-  PROPERTY ( NAME "pr",     TYPE address )
+  NAME   "Task"
+  CLASS  <https://coasys.org/sdna/task#Task>
+  HINT   "A piece of work the group tracks."
+  PROPERTY ( NAME "title", TYPE string, REQUIRED, READ latest,
+             VALIDATE ( MAX_LENGTH 200 ) )
+  PROPERTY ( NAME "pr",    TYPE address, RESOLVE_VIA <language> )
+  PROPERTY ( NAME "due",   TYPE time )
   RELATION ( NAME "comments", SHAPE "Comment", MANY )
-  INTERPRETATION_HINT "A piece of work the group tracks."
+  RELATION ( NAME "assignee", SHAPE "Agent", ONE )
 ```
 
-### 2.3 Flows
+| Child | Meaning |
+|---|---|
+| `NAME` | the name in this bundle |
+| `CLASS` | the IRI. Two bundles with the same `CLASS` mean the same thing |
+| `PROPERTY` | a value: `TYPE string \| number \| boolean \| time \| address \| tree` |
+| `RELATION` | a link to instances of another shape, `ONE` or `MANY`, ordered with `ORDERED` |
+| `READ` | the reading rule when several agents wrote a value: `latest`, `mine`, `agreement`, `all` |
+| `VALIDATE` | rules a write must pass: `REQUIRED`, `MIN`, `MAX`, `MAX_LENGTH`, `MATCHES <regex>`, `ONE_OF` |
+| `RESOLVE_VIA` | the language that holds the value behind an address |
+| `HINT` | plain text for people and AI agents |
 
-As draft §5.2 and API.md §3.8. A flow is a state machine over instances. Its `REQUIRES` and `FROM_ROLE` are patterns.
+**The instance pattern.** Every shape is also a pattern. `/TASK(TITLE, ?PR, ?DUE, *COMMENTS)` finds every Task. A scope finds instances by structure and by `CLASS`. It needs no marker on the data. Two versions of a bundle find the same data if its structure fits.
+
+**Validation is the scope's.** `VALIDATE` is checked on every EMIT. A view can read it to build a form (§6.9), but the scope is the check.
+
+---
+
+## 3 · Flows
+
+A flow says how an instance moves. It is a state machine whose guards and consensus rules are patterns over the scope.
+
+### 3.1 The definition
 
 ```
 FLOW
-  NAME "Delivery"
-  INPUT_TYPES "Task"
-  STATE ( NAME "todo",        VALUE 0 )
-  STATE ( NAME "in progress", VALUE 0.5 )
-  STATE ( NAME "review",      VALUE 0.8, REQUIRES "/TASK(PR)" )
-  STATE ( NAME "done",        VALUE 1,
-          CONSENSUS_RULE ( N 2, FROM_ROLE "/ROLE_HOLDER(ROLE=\"reviewer\", <who: AGENT>)" ) )
-  TRANSITION ( ACTION_NAME "start",   FROM_STATE "todo",        TO_STATE "in progress" )
-  TRANSITION ( ACTION_NAME "submit",  FROM_STATE "in progress", TO_STATE "review" )
-  TRANSITION ( ACTION_NAME "approve", FROM_STATE "review",      TO_STATE "done" )
+  NAME         "Delivery"
+  FOR          /TASK                      the instances it runs on
+  HINT         "From idea to merged work."
+  STATE ( NAME "todo",        INITIAL )
+  STATE ( NAME "in progress" )
+  STATE ( NAME "review",      REQUIRES /TASK(PR) )
+  STATE ( NAME "done",        FINAL )
+  STATE ( NAME "dropped",     FINAL )
+  TRANSITION ( NAME "start",   FROM "todo",        TO "in progress",
+               BY @MEMBER )
+  TRANSITION ( NAME "submit",  FROM "in progress", TO "review",
+               BY $this/ASSIGNEE )
+  TRANSITION ( NAME "approve", FROM "review",      TO "done",
+               CONSENSUS ( AT_LEAST 2, OF @REVIEWER ),
+               WRITES ( UPDATE ( INSTANCE $this, SET ( DONE_AT $now ) ) ) )
+  TRANSITION ( NAME "drop",    FROM *,             TO "dropped",
+               CONSENSUS ( ALL_OF ( AT_LEAST 1, OF @LEAD ), NO_VETO ( OF @MEMBER ) ),
+               WINDOW ( OPEN_FOR P3D ) )
 ```
 
-A flow is "the way to describe dynamics and store them" (Nico, 13:41). A bundle that adds a new dynamic adds a flow. It does not add code.
+| Part | Meaning |
+|---|---|
+| `STATE` | a state. One is `INITIAL`. `FINAL` states have no way out |
+| `REQUIRES` on a state | a guard: the instance must match this pattern to enter the state |
+| `TRANSITION` | an allowed move with a `NAME`, `FROM` (a state or `*`) and `TO` |
+| `BY` | who may propose the move (a provenance clause target) |
+| `GUARD` on a transition | a pattern over the scope that must match when the move is taken |
+| `CONSENSUS` | who must agree before the move counts. No `CONSENSUS` = the proposal alone counts |
+| `WINDOW` | when votes count |
+| `WRITES` | what the move writes, as EMIT trees with holes |
 
-### 2.4 Views
+### 3.2 Requirements and guards
 
-A view is a tree with patterns in it (draft §5.3). In a bundle it also says three things that draft 2 left out:
+A requirement is a Semtrex pattern. It is run against the scope with these names bound:
+
+| Name | Bound to |
+|---|---|
+| `$this` | the instance the run is on |
+| `$run` | the run tree |
+| `$self` | the agent who proposes or votes |
+| `$scope` | the scope |
+| `$now` | the time of the statement being checked |
+
+Examples:
 
 ```
-VIEW
-  NAME  "Task board"
-  FOR   "Task"                                   the shape it shows
-  SLOT  "main"                                   where in a space template it may go
-  BODY
-    COLUMNS ( BY STATE, FLOW "Delivery" )
-      EACH /TASK
-        CARD ( TITLE <TITLE>,
-               ACTIONS ( FROM /CAN(AT=$this, *<a: ACTION>) ) )
+REQUIRES /TASK(PR)                                         the task has a PR link
+REQUIRES /TASK(ASSIGNEE)                                   somebody is assigned
+GUARD    $this/COMMENTS/COMMENT{by:@REVIEWER}              a reviewer commented
+GUARD    NONE $scope/%TASK(PARENT=$this, ~STATE="done")    no open subtask
+GUARD    $this/PR{level>=verified}                         the PR link is verified
+GUARD    $self/ROLE_GRANT(ROLE="lead"){at<$run/STARTED}    a lead since before the run started
 ```
 
-1. **`FOR`** names the shape. A host can offer the view wherever an instance of that shape is.
-2. **The view's actions come from `/CAN`** (§4), not from rules in the view. The view says *where* actions go and *how* they look. The scope says *which* actions exist.
-3. **The view names its components.** `COLUMNS` and `CARD` are components. A view assumes that the host has them (Nico, 13:33: "here it says card … that's the available components … that we assume to be available"). §2.6 makes that a declared need.
+`NONE p` holds when `p` has no match. `ALL ( p, q )` and `ANY ( p, q )` combine guards.
 
-The node names in `BODY` are open on purpose. The format of the body is James's ground. We's template schema is one body format. This file only fixes the frame: `NAME`, `FOR`, `SLOT`, `BODY`, and the rule that actions come from `/CAN`.
+`BY` is a short form of a guard on the proposer: `BY @MEMBER` is `GUARD $self{by:@MEMBER}`.
 
-### 2.5 Governance
+**When guards are checked.** A guard is checked when a proposal is made **and** when the run is reduced (§3.5). If the instance stops matching before the consensus is met, the move is not taken.
 
-<span class="tag de">DESIGN</span> · We has this today as a space **policy** (`packages/backend-system/shared/src/policy.ts`). The tree below is that policy, said as a tree.
+### 3.3 Votes are signed statements
 
-Governance in a bundle is a *default*. When a bundle is installed, its governance becomes the scope's policy unless the scope has one. After that, the group changes it the same way it changes anything: with an EMIT that the policy allows.
+A run is filled with statements. Each is a tree with the author's provenance:
+
+```
+PROPOSAL ( RUN <run-1>, TRANSITION "approve", ?RATIONALE "…" )   {by:did:carol, at:T1, level:signed}
+VOTE     ( PROPOSAL <p-1>, VALUE accept )                         {by:did:alice, at:T2, level:signed}
+VOTE     ( PROPOSAL <p-1>, VALUE reject )                         {by:did:dan,   at:T3, level:signed}
+VOTE     ( PROPOSAL <p-1>, VALUE abstain )
+```
+
+- `VALUE` is `accept`, `reject` or `abstain`.
+- The proposer's proposal is also an `accept` vote by the proposer.
+- An agent's last vote on a proposal counts. Taking a vote back is a `VOTE` with `VALUE withdrawn`, or deleting one's own statement.
+- Only votes at level `signed` or higher count, unless the flow says `MIN_LEVEL hosted`.
+- A vote by an agent who does not match the rule's `OF` pattern **at the time of the vote** does not count.
+
+### 3.4 Consensus rules
+
+A consensus rule is a test over the set of votes on one proposal. Each form below is a short name for a Semtrex count. `V` stands for the votes on the proposal: `$run/PROPOSAL(ID=$p)/VOTE`.
+
+| Form | Meaning | As a pattern count |
+|---|---|---|
+| `AT_LEAST n, OF who` | quorum: n distinct agents of `who` accept | `count( V(VALUE=accept){by:who, distinct:by} ) >= n` |
+| `ALL_OF who` | every agent who holds `who` accepts | `count(accept by who) = count( $scope/%ROLE_GRANT(ROLE=who){distinct:AGENT} )` |
+| `RATIO r, OF who` | threshold: a share of `who` accepts | `count(accept by who) >= r × count(who)` |
+| `MAJORITY, OF who` | more accept than reject | `count(accept by who) > count(reject by who)` |
+| `NO_VETO ( OF who )` | nobody in `who` rejects | `NONE V(VALUE=reject){by:who}` |
+| `ALL_OF ( r1, r2 … )` | every rule holds | and |
+| `ANY_OF ( r1, r2 … )` | one rule holds | or |
+| `NONE` | no vote needed beyond the proposal | `AT_LEAST 1, OF BY` |
+
+`who` is a role (`@REVIEWER`), an agent (`"did:…"`), `$this/ASSIGNEE`, `@MEMBER` or a pattern that captures agents (`/TEAM(NAME="core")/MEMBER(<a: AGENT>)`).
+
+**Time windows.** `WINDOW` limits which votes count:
+
+```
+WINDOW ( OPEN_FOR P7D )            votes count until 7 days after the proposal
+WINDOW ( NOT_BEFORE P1D )          the move cannot be taken earlier than 1 day after the proposal
+WINDOW ( CLOSES "2026-12-31T00:00:00Z" )
+```
+
+A rule with `NOT_BEFORE` is met at the later of: the time the count holds, and the time the window allows. With `OPEN_FOR`, a vote after the window does not count, and a proposal whose rule is not met by then is **expired**.
+
+**Two worked rules.**
+
+Quorum of reviewers, no veto by the lead, at least one day of discussion:
+
+```
+CONSENSUS ( ALL_OF ( AT_LEAST 2, OF @REVIEWER ), NO_VETO ( OF @LEAD ) )
+WINDOW    ( NOT_BEFORE P1D, OPEN_FOR P14D )
+```
+
+Two thirds of all members, for a change to governance:
+
+```
+CONSENSUS ( RATIO 0.67, OF @MEMBER )
+WINDOW    ( OPEN_FOR P7D )
+MIN_LEVEL verified
+```
+
+### 3.5 The run tree and how it is reduced
+
+A **run** is the flow definition with its open slots filled by statements from many agents. No agent owns it. Every peer reduces it from the statements it holds. Two peers with the same statements MUST get the same state.
+
+```
+RUN                                         {by:did:carol, at:T0}
+  FLOW     <flow address>#Delivery
+  INSTANCE <task-1>
+  PROPOSAL ( ID p-0, TRANSITION "start" )   {by:did:carol, at:T0}
+  PROPOSAL ( ID p-1, TRANSITION "submit" )  {by:did:carol, at:T1}
+  PROPOSAL ( ID p-2, TRANSITION "approve" ) {by:did:carol, at:T2}
+    VOTE ( VALUE accept )                   {by:did:alice, at:T3}
+    VOTE ( VALUE accept )                   {by:did:bob,   at:T4}
+```
+
+Reduction:
+
+1. Start in the `INITIAL` state, at the time of the `RUN` statement.
+2. In the current state `S`, take every proposal whose transition has `FROM S` (or `FROM *`).
+3. For each, find the **time it is met**: the earliest time at which its guards match and its consensus rule holds over the votes up to that time, inside its window.
+4. Take the proposal that is met earliest. Ties: by time, then by target state name, then by proposal ID.
+5. The transition's `WRITES` take effect at that time (§3.6). Move to its `TO` state. A proposal that was used is not used again.
+6. Repeat from step 2, but only with times after the move.
+7. Stop when no proposal is met. That state is the **state of the run**.
+
+The state is never stored. If a vote is withdrawn, the reduction runs again, and the run can move back. Writes that a move made are then undone the same way (§3.6).
+
+Ask for the state:
+
+```
+ASK ( PATTERN /RUN(INSTANCE=<task-1>, <s: STATE>, *<p: PROPOSAL>), LIVE )
+→ MATCHES ( MATCH ( INSTANCE <run-1>, SHAPE "RUN",
+    s ( STATE "done" ),
+    p ( PROPOSAL ( ID p-2, TRANSITION "approve", STATUS met, MET_AT T4,
+                   COUNT ( ACCEPT 2, REJECT 0, NEED 2 ) ) ) ) )
+```
+
+`STATUS` is `open`, `met`, `expired`, `superseded` (another move left the state first) or `blocked` (a guard fails).
+
+Start a run, propose, vote:
+
+```
+EMIT ( CREATE ( RUN ( FLOW "Delivery", INSTANCE <task-1> ) ) )    → RECEIPT ( ID <run-1> )
+EMIT ( PROPOSE ( RUN <run-1>, TRANSITION "approve", ?RATIONALE ) )  → RECEIPT ( ID <p-2> )
+EMIT ( VOTE ( PROPOSAL <p-2>, VALUE accept ) )                      → RECEIPT
+```
+
+Refusals: `not-allowed PROPOSE` (BY or GUARD fails; `WHAT` points to the failing pattern), `invalid PROPOSE/TRANSITION` (no such move from the current state), `not-allowed VOTE` (window closed).
+
+### 3.6 What a transition writes
+
+`WRITES` holds EMIT trees with holes. The holes are filled from the bound names and from the proposal's `OUTPUTS`:
+
+```
+TRANSITION ( NAME "approve", FROM "review", TO "done",
+  WRITES (
+    UPDATE ( INSTANCE $this, SET ( DONE_AT $met_at ) ),
+    CREATE ( SHAPE "Changelog", TEXT $proposal/OUTPUTS/TEXT, ON $this ) ) )
+```
+
+Rules:
+
+- The writes are **derived statements**. Their provenance is `AUTHOR $run`, `DERIVED_FROM ( PROPOSAL <p>, *VOTE )`. No agent signs them. Each peer computes them in the reduction. Their level is the lowest level among the votes that met the rule.
+- A reader sees them as normal trees. A pattern can ask `{by:$run}` to find them.
+- If the run moves back, the derived statements of the undone move are gone.
+- `WRITES` may only touch `$this`, its relations, and new instances. A bundle validator refuses others.
+
+### 3.7 Operations: a flow with no states
+
+An **operation** is a named write of several trees, with parameters. It is a flow with one transition and no states. We has this today as declared operations.
+
+```
+OPERATION
+  NAME   "Vote in poll"
+  FOR    /POLL
+  PARAM  ( NAME "option", TYPE address, REQUIRED )
+  BY     @MEMBER
+  GUARD  $this/OPTION(ID=$param/option)
+  WRITES (
+    DELETE ( %VOTE(POLL=$this){by:$self} ),
+    CREATE ( SHAPE "PollVote", POLL $this, OPTION $param/option ) )
+```
+
+An operation is run with `EMIT ( RUN_OPERATION ( NAME "Vote in poll", ON <poll-1>, PARAMS ( OPTION <o> ) ) )`. The scope runs it in one batch, signed by the caller. The `WRITES` list is closed, so a reader can tell what an operation may write before it runs.
+
+### 3.8 Worked example: a decision with a veto and a window
+
+```
+FLOW
+  NAME "Decision"
+  FOR  /PROPOSAL_DOC
+  STATE ( NAME "draft", INITIAL )
+  STATE ( NAME "open",  REQUIRES /PROPOSAL_DOC(TEXT, SUMMARY) )
+  STATE ( NAME "adopted", FINAL )
+  STATE ( NAME "rejected", FINAL )
+  TRANSITION ( NAME "open",   FROM "draft", TO "open", BY $this{by:^} )
+  TRANSITION ( NAME "adopt",  FROM "open",  TO "adopted",
+               CONSENSUS ( ALL_OF ( RATIO 0.5, OF @MEMBER ), NO_VETO ( OF @STEWARD ) ),
+               WINDOW ( NOT_BEFORE P2D, OPEN_FOR P10D ),
+               WRITES ( UPDATE ( INSTANCE $this, SET ( ADOPTED_AT $met_at ) ) ) )
+  TRANSITION ( NAME "reject", FROM "open",  TO "rejected",
+               CONSENSUS ( ANY_OF ( MAJORITY, OF @MEMBER ), ( AT_LEAST 1, OF @STEWARD ) ) )
+```
+
+`$this{by:^}` means: the author of the instance. A space has 6 members, one of them a steward. Alice opens the document on Monday. By Tuesday, 4 members accept "adopt". The rule's count holds, but `NOT_BEFORE P2D` keeps it closed until Wednesday. On Wednesday morning the steward rejects "adopt": `NO_VETO` fails, so "adopt" is not met. The same reject is not a vote on "reject" (a vote is on one proposal). If the steward also proposes "reject", that proposal is met at once (`AT_LEAST 1, OF @STEWARD`), and the run ends in "rejected".
+
+---
+
+## 4 · Governance
+
+Governance says which agent may take which action. It is a tree in the bundle and becomes the scope's policy at install. The group can change it later through a flow.
+
+### 4.1 Actions have names
+
+Every action has a name from the social DNA. Nobody invents them:
+
+| Source | Action names |
+|---|---|
+| a shape `Task` | `Task.create`, `Task.update`, `Task.delete`, `Task.<relation>.add`, `Task.<relation>.remove` |
+| a flow `Delivery` | `Delivery.start` (create a run), `Delivery.<transition>.propose`, `Delivery.<transition>.vote` |
+| an operation | `<operation name>` |
+| the scope | `Policy.amend`, `Bundle.install`, `Role.grant`, `Role.revoke` |
+
+### 4.2 The policy tree
 
 ```
 GOVERNANCE
-  ROLE ( NAME "reviewer", ?DESCRIPTION "…" )
+  ROLE ( NAME "reviewer", HINT "Approves finished work." )
+  ROLE ( NAME "lead" )
   ROLE ( NAME "muted" )
-  PERMISSION ( ACTION "Task.create",   BY member )
-  PERMISSION ( ACTION "Task.edit",     BY author, BY ( ROLE "reviewer" ),
-               WHEN ( CHANGE ( NOT "title" ) ) )
-  PERMISSION ( ACTION "*.create",      BY member, EXCEPT ( ROLE "muted" ) )
-  PERMISSION ( ACTION "Delivery.approve", BY ( ROLE "reviewer" ) )
-  AMEND ( FLOW "Amendment" )            how this governance itself is changed
+  MEMBER /MEMBERSHIP(<a: AGENT>)                         who @MEMBER is
+  ALLOW ( ACTION "Task.create",      BY @MEMBER )
+  ALLOW ( ACTION "Task.update",      BY $this{by:^} )
+  ALLOW ( ACTION "Task.update",      BY @REVIEWER,
+          WHEN /UPDATE(SET(~TITLE)) )                    reviewers may not change the title
+  ALLOW ( ACTION "*.create",         BY @MEMBER, EXCEPT @MUTED )
+  ALLOW ( ACTION "Delivery.*",       BY @MEMBER )
+  ALLOW ( ACTION "Role.grant",       BY @LEAD )
+  AMEND ( FLOW "Decision" )                              how the policy is changed
 ```
 
-- **Actions are named, not invented.** Every shape has `<Shape>.create`, `.edit`, `.delete`, and `<Shape>.<relation>.add` / `.remove`. Every flow transition is `<Flow>.<action name>`. This is We's rule, and it extends to flows with one line.
-- **Only allow, no deny.** Nothing is allowed that no permission allows. `EXCEPT` takes people out of a permission (a mute). This is We's rule.
-- **Governance is not in the template.** Nico, 13:41: "it doesn't make sense to describe governance in the template." It is in the bundle, beside the shapes and flows, and the scope runs it.
-- **Governance changes through a flow.** `AMEND` names the flow that changes the policy. This joins the two halves that Nico named: flows are the dynamics, governance says who may move them, and the change of governance is itself a dynamic. We has the classes for this today (`Policy`, `Amendment`, `Role`, `RoleGrant` in the Coasys Team neighbourhood).
-- **Grants are the per-agent part.** A `GRANT` (draft §8.16) is a signed tree in the giver's home scope: "this bot may EMIT `/UPDATE(INSTANCE, SET(RATING))`". Governance says what a role may do in the scope. A grant says what one agent lets another agent do in its name. `/CAN` uses both (§4.2).
+Rules:
 
-Pattern for governance parts:
+- **Allow only.** An action that no `ALLOW` matches is closed. `EXCEPT` removes agents from one `ALLOW`.
+- **`BY`** is a provenance target: a role, `$this{by:^}` (the instance's author), an agent, or a pattern.
+- **`WHEN`** is a pattern over the EMIT tree itself. It narrows what the action may write.
+- **Roles are statements.** `ROLE_GRANT ( ROLE "reviewer", AGENT <did> )` by an agent whom `Role.grant` allows. `@REVIEWER` is: an agent with a live grant.
+- **Wildcards never reach the scope actions.** `*.create` does not cover `Policy.amend` or `Bundle.install`.
+- **Governance and flows add up.** A flow move needs both: the `ALLOW` for `<flow>.<transition>.propose` and the transition's own `BY` and `GUARD`.
+- **Grants narrow agents who act for others.** A `GRANT` in an agent's home scope (spec.md §8.16) lets a bot act in that agent's name for listed actions. The bot gets the intersection.
+
+### 4.3 Changing governance
+
+`AMEND ( FLOW "Decision" )` says: `Policy.amend` is a move of the flow "Decision". The proposal carries the new policy in `OUTPUTS`, and the move's `WRITES` replaces the policy. So the rules about who may change the rules are themselves a flow, with a consensus rule.
+
+---
+
+## 5 · Capability discovery: what can I do here?
+
+A view needs to know which actions to offer. It must not compute this itself, and it must not rely on one host. So it asks the scope.
+
+### 5.1 The question
+
+`/CAN` is a derived tree. The scope computes it for the agent who asks, for one node, now:
 
 ```
-/GOVERNANCE/PERMISSION(ACTION, +BY, *EXCEPT, ?WHEN)
-BY = member | author | anyone | ROLE "<name>"
+ASK ( PATTERN /CAN(AT=<node>, *<a: ACTION>, *<c: CLOSED>),
+      ?ENVELOPE ( LIMIT n, OFFSET n ),
+      ?LIVE )
 ```
 
-### 2.6 Needs: languages, components, other bundles
+- `AT` is any node: an instance, a run, a collection (`<channel-7>`: may I post here?), or the scope (may I create a Task? may I change the policy?).
+- The answer is for the caller. There is no `AS`. A bot gets its own answer, narrowed by its grants.
+- With `LIVE`, the scope sends a new answer when a vote, a role grant, the policy or the instance changes.
+- `DESCRIBE ( AT <node> )` gives the node's shape, its runs and its `/CAN` in one answer.
 
-A bundle says what it needs from outside. A runtime that does not have something refuses the install with a reason, or installs and marks the part that cannot work.
+### 5.2 The answer
+
+```
+CAN
+  AT    <node>
+  STATE "review"                                    if a run is on the node
+  ACTION
+    NAME   "Delivery.approve.vote"
+    KIND   vote                                     create | update | delete | add | remove
+                                                    | start | propose | vote | run
+    LABEL  "approve"
+    FLOW   "Delivery", TRANSITION "approve", TO "done"
+    OP     EMIT ( VOTE ( PROPOSAL <p-2>, VALUE ?value ) )     a tree with holes
+    PARAMS ( PARAM ( NAME "value", ONE_OF ( accept, reject, abstain ) ) )
+    COUNTS ( YES, ACCEPT 1, NEED 2 )                 whether my vote counts, and the tally
+    CONFIRM                                          the host asks before sending (delete, irreversible)
+    BECAUSE ( RULE <address of the ALLOW>, RULE <address of the TRANSITION> )
+  CLOSED
+    NAME   "Task.delete"
+    REASON ( KIND not-allowed, RULE …, ?MISSING <pattern> )
+```
+
+`REASON/KIND`:
+
+| Kind | Meaning |
+|---|---|
+| `not-allowed` | no `ALLOW` matches, or `EXCEPT` removes the agent |
+| `wrong-state` | the run is not in the transition's `FROM` state |
+| `requires` | a guard or `REQUIRES` fails; `MISSING` is the pattern that must match |
+| `role` | the agent does not match `BY` or the consensus `OF` |
+| `level` | the agent's statements are below the flow's minimum level |
+| `window` | the voting window is not open, or has closed |
+| `grant` | the agent acts for another, and no grant covers this |
+
+### 5.3 How the scope computes it
+
+1. **Candidates.** From the shapes of the node (`create`, `update`, …), the runs on it (open transitions, open proposals), the flows whose `FOR` it matches (`start`), and operations whose `FOR` it matches.
+2. **Flow checks.** For each flow candidate: the current state, `BY`, `GUARD`, `REQUIRES` of the target, `WINDOW`.
+3. **Governance.** For each candidate: an `ALLOW` that matches, with `WHEN` folded into the `OP` (fields it forbids are left out of the holes).
+4. **Agent.** Grants and level.
+
+The open ones become `ACTION`, the rest `CLOSED`.
+
+### 5.4 Rules
+
+1. The scope MUST compute `/CAN` from the same rules it uses to check writes. They cannot disagree.
+2. An `ACTION`'s `OP`, with its holes filled, MUST be accepted if nothing changed in between. `/CAN` is advice; the write is the check.
+3. `CLOSED` is optional. A view that does not ask for it does not get it.
+4. `/CAN` is never stored and never synced.
+5. A host MAY hide actions. It MUST NOT add actions that `/CAN` did not give.
+
+### 5.5 Worked example
+
+Run `<run-1>` of "Delivery" on `<task-1>` is in "review". Carol proposed "approve" (`p-2`). Alice holds `reviewer`. Dan is a member. Erin is a member and holds `muted`.
+
+Alice asks:
+
+```
+ASK ( PATTERN /CAN(AT=<task-1>, *<a: ACTION>, *<c: CLOSED>) )
+→ CAN ( AT <task-1>, STATE "review",
+    ACTION ( NAME "Delivery.approve.vote", KIND vote, LABEL "approve",
+             OP EMIT ( VOTE ( PROPOSAL <p-2>, VALUE ?value ) ),
+             COUNTS ( YES, ACCEPT 1, NEED 2 ) ),
+    ACTION ( NAME "Task.update", KIND update,
+             OP EMIT ( UPDATE ( INSTANCE <task-1>, SET ( PR ?pr, DUE ?due ) ) ) ),
+    ACTION ( NAME "Task.comments.add", KIND add,
+             OP EMIT ( CREATE ( SHAPE "Comment", TEXT ?text, ON <task-1> ) ) ),
+    CLOSED ( NAME "Task.delete", REASON ( KIND not-allowed ) ) )
+```
+
+`SET` has no `TITLE` hole: the `WHEN` of the reviewer's `ALLOW` forbids it.
+
+Dan asks. Dan may vote, because `Delivery.*` allows members. But his vote does not count toward `AT_LEAST 2, OF @REVIEWER`. So the action is open with `COUNTS ( NO, REASON ( KIND role, MISSING @REVIEWER ) )`. A view can show "your vote is advisory" or hide the button.
+
+Erin asks: `Task.comments.add` is `CLOSED ( REASON ( KIND not-allowed, RULE <the *.create ALLOW> ) )`.
+
+Bob, a reviewer, votes accept. The rule is met. The run is in "done". Every `LIVE` `/CAN` on `<task-1>` gets a new answer without the vote action. The views change their buttons without doing anything.
+
+---
+
+## 6 · Views and templates
+
+A view is a tree that says what to draw, which data fills it, and which actions it offers. The host draws it with its components. This section covers every part of a template.
+
+### 6.1 The view tree
+
+```
+VIEW
+  NAME        "Task board"
+  DESCRIPTION "Tasks in columns by state."
+  ICON        "kanban"
+  FORMAT      1
+  ROLE        view
+  FOR         /TASK
+  SLOT        "main"
+  NEEDS ( COMPONENT "Columns", COMPONENT "Card", PROFILE "navigation" )
+  BODY
+    …
+```
+
+| Child | Meaning |
+|---|---|
+| `FORMAT` | the view format version. A reader checks it first |
+| `ROLE` | `app` (the chrome around all spaces), `space` (the layout of one space), `view` (fills one slot of a space), `fragment` (a small part, nests anywhere), `page` (a page of an app) |
+| `FOR` | for a view or fragment: the shape pattern it shows. A host can offer it wherever such an instance is |
+| `SLOT` | where it may go: a slot that the parent level declares |
+| `NEEDS` | components, profiles and functions it uses (§6.7) |
+| `BODY` | the node tree |
+
+### 6.2 Levels and slots
+
+The four levels nest:
+
+```
+APP ( BODY ( …, SPACE_OUTLET ) )
+  SPACE ( BODY ( …, SLOT "main", SLOT "side" ) )
+    VIEW ( SLOT "main", FOR /TASK, BODY … )
+      FRAGMENT ( FOR /COMMENT, BODY … )
+```
+
+- A level declares slots with `SLOT_OUTLET ( NAME "main", ?ACCEPTS <shape pattern> )`.
+- A view fits a slot if its `SLOT` names it and its `FOR` matches `ACCEPTS`.
+- A host may also fill a slot of its own with `OUTLET ( ANCHOR "call-controls" )`. The view only names the anchor.
+- **Display choice.** A bundle installed in an app says whether its space template renders every space (`DISPLAY ours`) or each space keeps its own (`DISPLAY theirs`).
+
+### 6.3 Nodes
+
+A node of the body is a tree:
+
+```
+Card ( KEY $task/ID, PROP ( TONE "muted" ), PROP ( GAP 2 ),
+       SLOT_FILL ( NAME "header", Text ( VALUE <TITLE> ) ),
+       Text ( VALUE "Due " ), Text ( VALUE <DUE> ) )
+```
+
+- The symbol is the component (`Card`, `Text`, `Button`).
+- `PROP ( NAME value )` sets a prop. A value is a literal, a hole `<X>` (from the current match), an expression (§6.5) or a `DO` (§6.6).
+- `SLOT_FILL` puts content in a named slot of the component.
+- `KEY` names the node among its siblings. `ID` names it in the tree.
+- `DEF ( NAME "taskCard", … )` at the root, and `REF "taskCard"` where it is used: a shape used more than once.
+
+### 6.4 Data binding: ASK and LIVE
+
+Every data read in a view is a Semtrex pattern that the host sends as an `ASK` with `LIVE`. The view never names a backend.
+
+```
+EACH ( PATTERN /TASK(<t: TITLE>, ?<d: DUE>){by:@MEMBER},
+       AS task,
+       ENVELOPE ( ORDER ( DUE asc ), LIMIT 50 ),
+       Card ( Text ( VALUE <t> ) ) )
+
+ONE  ( PATTERN /PROFILE(AGENT=$task/AUTHOR, <n: NAME>), AS author,
+       Text ( VALUE <n> ) )
+```
+
+| Template need | In trees |
+|---|---|
+| a list of records | `EACH ( PATTERN …, AS name, … )` = `ASK ( PATTERN …, LIVE )` |
+| one record | `ONE ( PATTERN …, AS name )` |
+| where / conditions | the pattern: values `X="v"`, sets `X={…}`, ranges `X>=5`, `~( … )`, `X~"text"` |
+| order, limit, offset | `ENVELOPE ( ORDER ( KEY dir ), LIMIT n, OFFSET n )` |
+| include related records | nested captures in the pattern: `/TASK(<t: TITLE>, *<c: COMMENTS/COMMENT>)` |
+| select fields | the captures are the selection |
+| several shapes at once | `A\|B` in the pattern |
+| walk a relation, transitive, levels, per anchor | `%` walk; `ENVELOPE ( DEPTH n, PER_ANCHOR n )` |
+| counts, order by count | `ENVELOPE ( COUNT <capture> )`; `ORDER ( COUNT(c) desc )` with `LIMIT` |
+| live | `LIVE` (default in a view). The host sends `CANCEL` when the node is gone |
+| who wrote it | provenance clauses `{by:…}`, `{level>=…}`, `{at…}` |
+| profile of a person | `ONE /PROFILE(AGENT=…)` to that agent's public scope |
+| a query used by several nodes | `ASK ( NAME "tasks", PATTERN … )` on a node; read it as `$tasks` below |
+| a query whose inputs are not known yet | if a hole in the pattern is unbound, the ASK is not sent; the result is empty |
+| a backend that cannot answer | the scope answers `REFUSAL ( KIND not-supported, WHAT … )`; the view shows its `EMPTY` or `ERROR` child |
+
+`EACH` binds, per match: `AS`, `$index`, `$prev`. `EACH` and `ONE` can carry `EMPTY ( … )`, `LOADING ( … )` and `ERROR ( … )` children.
+
+### 6.5 Expressions and conditions
+
+An expression computes a value for a prop. It is total and inert: it cannot write, call an action, or loop forever.
+
+```
+PROP ( LABEL EXPR "task.title + ' (' + count(task.comments) + ')'" )
+IF ( TEST <pattern or EXPR>, THEN ( … ), ELSE ( … ) )
+```
+
+- `IF ( TEST /CAN(AT=$task, ACTION(NAME="Task.update")) … )`: a test can be a pattern. It holds if the pattern has a match. This is how a view says "only if I may edit".
+- Names: `$self` (the agent viewing), `$scope` (the space on screen), the `AS` names, `$local` (§6.9), and in a handler `$event` and `$result`.
+- Functions: the core library (text, numbers, time, lists) every host has. Other functions are a `NEEDS FUNCTION` (§6.7).
+- A failing expression gives no value. The node draws its fallback.
+
+### 6.6 Actions: DO
+
+An event prop runs a `DO` list when a person acts:
+
+```
+Button ( LABEL <a/LABEL>,
+         ON ( EVENT click,
+              DO ( SEND <a/OP>, FILL ( value accept ),
+                   THEN ( SET_LOCAL ( NAME "voted", VALUE true ) ),
+                   ELSE ( SET_LOCAL ( NAME "error", VALUE $result/MESSAGE ) ) ) ) )
+```
+
+| `DO` step | Meaning |
+|---|---|
+| `SEND <op>` | send an `OP` from `/CAN`, with `FILL` for its holes. This is the only way a view writes to the scope |
+| `THEN`, `ELSE`, `FINALLY` | run after a `RECEIPT`, a `REFUSAL`, or either. `$result` is the answer |
+| `SIGNAL <tree>` | send a SIGNAL (presence, typing), from the profile `presence` |
+| `CALL ( PROFILE …, NAME …, ARGS … )` | call a host action from a profile: navigate, open a panel, set the theme (§6.7) |
+| `SET_LOCAL`, `TOGGLE_LOCAL`, `TOGGLE_IN`, `TOUCH`, `RESET_LOCAL`, `CALL_LOCAL` | change local state (§6.9) |
+| `IF ( TEST, THEN, ELSE )` | choose a step when the event fires |
+
+Where actions come from:
+
+```
+EACH ( PATTERN /CAN(AT=$task, *<a: ACTION(KIND={"vote","propose"})>), AS a,
+       Button ( LABEL <a/LABEL>, ON ( EVENT click, DO ( SEND <a/OP> ) ) ) )
+```
+
+- Create, update and delete of a record, flow moves, votes, and operations all come as `ACTION`s of `/CAN`. A view picks the ones it wants and decides how to show them.
+- A view MAY build an EMIT itself, but the scope checks it like any other. The view then loses the reasons and the live update. A validator SHOULD warn.
+
+### 6.7 Components, catalogs and profiles
+
+A view names what it uses. The bundle's `NEEDS` (§7.3) lists it with addresses.
+
+| Kind | Example | How it is named |
+|---|---|---|
+| core component | `Column`, `Row`, `Grid`, `Card`, `Button`, `Text`, `Input`, `Select`, `Icon` | by name. Every host has the core catalog. No address needed |
+| extension component | `Columns` (a kanban), `Calendar` | `COMPONENT ( NAME, ADDRESS <component language>:<cid>, ?FALLBACK "Column" )` |
+| part of a module | `Board.lane` with inputs | `PART ( COMPONENT "Board", NAME "lane", INPUT ( … ) )` |
+| host profile | `navigation`, `view-state`, `layout`, `presence`, `identity`, `space-settings`, `appearance` | `PROFILE ( NAME, VERSION )`. Members are read in expressions and called with `CALL` |
+| host function | `calendarMonth` | `FUNCTION ( NAME, CATALOG <address> )` |
+
+A component is published to a **component language**. Its address is how a host that lacks it gets it. A host that has a component of that name built in may use its own.
+
+### 6.8 Routes, surfaces and panels
+
+```
+ROUTES (
+  ROUTE ( PATH "",           REDIRECT "board" ),
+  ROUTE ( PATH "board",      KEEP_ALIVE, BODY ( … ) ),
+  ROUTE ( PATH "task/:id",   BODY ( ONE ( PATTERN /TASK(ID=$param/id), … ) ) ) )
+ROUTE_OUTLET
+SURFACE ( AS pane, … )                     a sheet, pane or dialog that the host draws
+PANEL   ( LANE inspector, WIDTH 320, … )   a suggestion; the host decides where it docks
+```
+
+Paths are relative to the view's place. `$param` holds the route parameters. Moving is `CALL ( PROFILE navigation, NAME go, ARGS ( PATH … ) )`.
+
+### 6.9 Local state and forms
+
+A view's own memory is a `LOCAL` tree on a node. It is never stored in the scope.
+
+```
+LOCAL (
+  FIELD ( NAME "draft",   TYPE string, INITIAL "", VALIDATE ( REQUIRED, MAX_LENGTH 200 ) ),
+  FIELD ( NAME "filter",  TYPE string, INITIAL "", SYNC_PARAM "q" ),
+  FIELD ( NAME "folded",  TYPE boolean, INITIAL false, PERSIST "board.folded" ) )
+```
+
+- `SYNC_PARAM` mirrors a field in the address. `PERSIST` keeps it on the device.
+- **Forms from shapes.** A field can take its rules from a shape: `FIELD ( NAME "title", FROM <Task.title> )`. Its type and `VALIDATE` come from the shape, so the form and the scope check the same rules.
+- **Forms from `/CAN`.** An `OP`'s holes and `PARAMS` are the fields a form needs. A host can draw a form for any `ACTION` with no view.
+- Readers: `error(field)`, `valid(field)`, `touched(field)`, `form_valid()`.
+
+### 6.10 Theme, style and motion
+
+```
+THEME ( NAME "Coasys dark", FAMILY dark, TOKEN ( COLOR_ACCENT "#5b7fd6" ), BRAND ( LOGO <address> ) )
+Card ( THEME ( TONE calm ), STYLE ( BORDER_RADIUS 12 ), … )
+ANIMATE ( TEST $local/open, ENTER reveal, EXIT fade, … )
+```
+
+- A bundle can carry themes. A view can suggest a theme (`THEME_REF`). The person's choice wins.
+- `THEME` on a node scopes theme parameters to its subtree. The vocabulary is the core catalog's.
+- `STYLE` is an escape hatch. A host MAY ignore it.
+
+### 6.11 Safety
+
+A view must be safe to install from a stranger. These rules hold in every host:
+
+1. **Grants.** A view can reach only the profiles and components it was granted at install. What it was not granted is **absent**: a read gives no value, a call does nothing. No error tells it that something exists.
+2. **Gestures.** A `SEND` or a `CALL` that writes or leaves the device runs only when a person acted (a press, a key, typing). Continuations (`THEN`, `ELSE`) count as part of that act. Changes to what is on screen (navigate, open a panel) are exempt. Local state is exempt.
+3. **Confirmation.** An `ACTION` with `CONFIRM` is confirmed by a dialog the host draws, not the view.
+4. **Protected pieces.** The credential field and the way back to the host's own views cannot be drawn, covered or read by a view.
+5. **Elements and URLs.** The renderer allows only known elements and safe URL schemes.
+6. **Expressions are inert** (§6.5).
+7. **Scope pinning.** An `OP` acts on the scope on screen. A view cannot send it to another scope unless it was granted that.
+
+The scope keeps its own checks. A view that breaks out of the host still cannot do more than `/CAN` allows.
+
+### 6.12 Degradation and forks
+
+- A component the host does not know draws its `FALLBACK`, or a missing marker. The rest of the view still draws.
+- A `FORMAT` the reader does not know: it refuses the view and says so.
+- A node copied from another view or module keeps `DERIVED_FROM <address>` in its provenance. Forks are views with their own author.
+
+---
+
+## 7 · The bundle
+
+### 7.1 The tree
+
+```
+BUNDLE {PROVENANCE ( AUTHOR <did>, TIME …, COVERS tree, COVERED <cid>, PROOF ( … ) )}
+  HEADER ( NAME "Tasks", VERSION "1.2.0", ?SUPERSEDES <address>, ?DESCRIPTION, ?ICON, ?LICENSE )
+  SYMBOLS ( *SYMBOL ( NAME, IRI ) )
+  *SHAPE  *FLOW  *OPERATION  ?GOVERNANCE
+  *VIEW   *THEME
+  *SEED ( ON create-space, <EMIT trees> )
+  ?NEEDS
+```
+
+Patterns for each part:
+
+| Part | Pattern |
+|---|---|
+| bundle | `/BUNDLE(HEADER, SYMBOLS, *SHAPE, *FLOW, *OPERATION, ?GOVERNANCE, *VIEW, *THEME, *SEED, ?NEEDS)` |
+| a view of a role | `/BUNDLE/VIEW(ROLE=view, <n: NAME>)` |
+| every component a view uses | `/BUNDLE/VIEW/%<c: COMPONENT_REF>` |
+
+`SEED` holds trees the scope writes when a space is created from the bundle (starter content). They are signed by the agent who creates the space.
+
+### 7.2 Symbols and names
+
+- Each symbol has an IRI. The bundle reads as RDF: the base node is the subject, the symbol the predicate, the subtree the object.
+- Names inside the bundle (`"Task"`, `"Delivery"`) are relative to the bundle's address. `<bundle address>#Task` names the shape from outside. Two bundles cannot collide.
+
+### 7.3 Needs: languages, components, profiles, bundles
 
 ```
 NEEDS
-  LANGUAGE  ( ADDRESS bafybei…q4a, FOR "Task.pr", ?ROLE resolver )
-  COMPONENT ( NAME "CARD",    ADDRESS bafybei…k2m, ?FALLBACK "LIST_ITEM" )
-  COMPONENT ( NAME "COLUMNS", ADDRESS bafybei…7xz )
-  BUNDLE    ( ADDRESS bafybei…comments, VERSION "^1" )
+  LANGUAGE  ( ADDRESS <cid>, FOR "Task.pr", ROLE resolver )
+  COMPONENT ( NAME "Columns", ADDRESS <component language>:<cid>, ?FALLBACK "Column" )
+  PROFILE   ( NAME "navigation", VERSION "1" )
+  FUNCTION  ( NAME "calendarMonth", CATALOG <address> )
+  CAPABILITY ( GROUP "content.write" )           what the views ask to be granted
+  BUNDLE    ( ADDRESS <cid>, VERSION "^1" )       another bundle it builds on
 ```
 
-- **A language** by its address (draft §6.5). A property with `RESOLVE_VIA` or a shape with `STORED_BY` needs that language.
-- **A component** by name and address. Nico, 13:33: if I make my own component and want others to use it "in an agent centric peer to peer way that doesn't exclude centralized stores. That would be a language." So a component is published to a language, and its address names that language. A host that has a component of that name built in can use its own. The address is how a host that does not have it gets it.
-- **Another bundle**, for example a Comments bundle that a Tasks bundle reuses. A version range says which versions fit.
-- James's "modules" and "engines" (13:35) are needs of this kind. Whether a host module is a `COMPONENT` or a fourth kind is open (§6, Q5).
+- A runtime or host checks `NEEDS` against a walk of the bundle. The walk wins: a list the author writes is a claim.
+- A missing `LANGUAGE` or `BUNDLE` refuses the install: `REFUSAL ( KIND not-supported, WHAT "NEEDS/LANGUAGE" )`.
+- A missing `COMPONENT` with a `FALLBACK` installs; the install screen says so.
+- `CAPABILITY` groups are shown to the person in plain words at install. The person grants them.
 
-We computes "what a bundle needs" from its templates at install (`judgeBundle`) and does not trust a list in the file. The two fit: the `NEEDS` list is what the author *claims*, and a host SHOULD check it against a walk of the views (`/BUNDLE/VIEW/%<c: COMPONENT_REF>`). The install screen shows the result of the walk.
+### 7.4 Address and version
 
----
+- A bundle is an expression in a **bundle language**. Its address is `<bundle language>:<cid of the canonical encoding of the tree>`. One address is exactly one version.
+- Publish: `RESOLVE ( PUT ( LANGUAGE <bundle language>, VALUE <BUNDLE> ) )`. Fetch: `RESOLVE ( GET <address> )`.
+- **Text file.** A bundle travels as a UTF-8 file in the tree notation, ending in `.sdna`. JSON is an import and export form. The CID is over the canonical encoding, not the text.
+- **Version** is semver over meaning. Patch: views, themes, hints. Minor: added parts (an optional property, a state, a transition, a view). Major: removed or stricter parts (a required property, a removed state, a narrower `ALLOW`).
+- **`SUPERSEDES`** points to the previous version. Two versions that supersede the same one are a fork. A scope shows both.
+- Instances carry no bundle version. Data written under 1.1 is found by 1.2 if its structure fits.
 
-## 3 · The bundle as a thing that travels
+### 7.5 Signature and levels
 
-### 3.1 By receptor
+The root's provenance covers the whole tree (`COVERS tree`). One signature proves every part.
 
-| Receptor | What it does with a bundle |
-|---|---|
-| **AGENT** | signs it as author; installs it in a scope; holds grants that `/CAN` reads |
-| **LANGUAGE** | stores it and gives it an address (a resolver); a component language holds components |
-| **PERSPECTIVE** | installs it (EMIT), runs it, answers DESCRIBE with it and `/CAN` from it |
-
-### 3.2 Address
-
-<span class="tag de">DESIGN</span>
-
-A bundle is an expression in a language, like a file. Its address has the form of every address (draft §6.5):
-
-```
-<bundle language>:<cid of the bundle's canonical encoding>
-bafybei…bnd:bafyrei…t9c
-```
-
-- The rest of the address is the content identifier of the canonical encoding of the tree (draft §8.5). So an address names exactly one version, and anybody can check that the bytes fit the address.
-- Fetching a bundle is `RESOLVE ( GET <address> )`. Publishing one is `RESOLVE ( PUT ( LANGUAGE <bundle language>, VALUE <BUNDLE tree> ) )`.
-- A central store can be a bundle language too. It is then a resolver that is not agent-centric, and what it returns has `VIA` (§3.6).
-
-### 3.3 The text file
-
-The exchange format is a UTF-8 text file in the tree notation of this spec (decision in the call, 12:54). Its name ends in `.sdna`. JSON import and export are allowed. A runtime reads the tree, not the text: two files that give the same tree are the same bundle, and the CID is taken over the canonical encoding, not over the text.
-
-### 3.4 Versioning
-
-```
-HEADER ( NAME "Tasks", VERSION "1.2.0", SUPERSEDES <address of 1.1.0> )
-```
-
-- **`VERSION`** is semver over the bundle's meaning:
-  - **patch**: views and descriptions change; no shape, flow or governance changes;
-  - **minor**: things are added (a property that is not required, a state, a transition, a view);
-  - **major**: something is removed or made stricter (a property becomes required, a state is removed, a permission is narrower).
-- **`SUPERSEDES`** points to the previous version by address. The chain is the history. Two authors who both supersede 1.1.0 make a fork; a scope shows both and the group picks one.
-- **A scope can run two versions at the same time.** Instances do not carry a bundle version. A shape matches by structure and by `CLASS`. So data written under 1.1.0 is still found by 1.2.0 if the structure fits. This is why bundles do not need flags: a version change does not re-tag data.
-- **An upgrade is an EMIT**: `EMIT ( INSTALL ( BUNDLE <new address>, REPLACES <old address> ) )`. The scope's governance decides who may do it (`Bundle.install` is a governance action, like `Policy.edit`: no wildcard reaches it).
-
-### 3.5 Install
-
-```
-EMIT ( INSTALL ( BUNDLE <address> ) )            → RECEIPT ( ID <installation> )
-                                                 | REFUSAL ( KIND not-supported, WHAT "NEEDS/COMPONENT" )
-                                                 | REFUSAL ( KIND not-allowed,   WHAT "INSTALL" )
-DESCRIBE → DESCRIPTION ( SOCIAL_DNA ( …, *INSTALLED ( BUNDLE <address>, VERSION, BY <did>, AT "…" ) ), … )
-```
-
-Installing puts the bundle's shapes, flows and views into the scope's social DNA, each with the bundle's provenance. Today a scope gets its social DNA with one EMIT per shape and flow (API.md §3.7, §3.8). `INSTALL` is the same, in one batch, with the bundle as the source.
-
-### 3.6 Provenance and signing (the agent-centric part)
-
-This is what the 10 Dec draft did not have (C3). It uses draft 2 §3.2 to §3.6 without change.
-
-```
-BUNDLE {PROVENANCE ( AUTHOR <did:key:z6MkNico>, TIME "2026-12-14T15:00:00.000Z",
-                     COVERS tree, COVERED <cid>,
-                     PROOF ( PROOF_KEY …, PROOF_SIGNATURE …, ?PROOF_ANCHOR … ) )}
-  …
-```
-
-- **The root covers the whole tree** (`COVERS tree`). One signature proves every shape, flow and view in it. A changed byte breaks the proof.
-- **Levels** (draft §3.5) say how much stands behind a bundle:
-
-| Level | When | What a scope does |
+| Level | When | The scope |
 |---|---|---|
-| `verified` | the signature checks out and the author resolves through the agent language | installs it if governance allows |
-| `signed` | the signature checks out, the author does not resolve | installs it only if the scope's governance says so |
-| `hosted` | it came from a central store, with `VIA <store>` and no proof by the author | the same, and the install screen says "from `<store>`, not signed by its author" |
-| `unsigned` | none of the above | refused by default |
+| `verified` | the signature checks and the author resolves through the agent language | installs it if governance allows |
+| `signed` | the signature checks | installs it only if the policy allows unverified authors |
+| `hosted` | it came from a store that is not agent-centric, with `VIA <store>` | the same, and the install screen says "from `<store>`, not signed by its author" |
+| `unsigned` | none | refused by default |
 
-- **A non-agent-centric source stays inside the spanning layer.** Nico, 13:27: a central server can "name their host", or name the user "but I don't have a key for that. So the signature is broken", and say so with `VIA`. It does not have to pretend. The level is `hosted`.
-- **Parts can have other authors.** A group can add a view to an installed bundle. That view is a statement by its own author. The instance rule (draft §8.17.5) gives the bundle one author (the root's) and lets each part keep its own.
-- **Flows do not count unsigned statements.** A `CONSENSUS_RULE` counts distinct authors at level `signed` or higher. So an action that is open to a `hosted` agent is still shown, and §4 says that its vote does not count (Nico, 13:29).
+Parts added later (a view a group adds) are statements of their own authors.
+
+### 7.6 Install and upgrade
+
+```
+EMIT ( INSTALL ( BUNDLE <address>, ?DISPLAY ours|theirs ) )
+→ RECEIPT ( ID <installation> )
+| REFUSAL ( KIND not-allowed,   WHAT "INSTALL" )            Bundle.install not allowed
+| REFUSAL ( KIND not-supported, WHAT "NEEDS/LANGUAGE" )
+| REFUSAL ( KIND invalid,       WHAT "BUNDLE/FLOW/TRANSITION/WRITES" )
+
+EMIT ( INSTALL ( BUNDLE <new>, REPLACES <old> ) )          upgrade
+EMIT ( UNINSTALL ( BUNDLE <address> ) )
+
+DESCRIBE → DESCRIPTION ( SOCIAL_DNA ( *INSTALLED ( BUNDLE, VERSION, BY, AT ) ), CAPABILITY "CAN", … )
+```
+
+- Install writes the shapes, flows, operations and views into the scope's social DNA, each with the bundle as its source. The bundle's governance becomes the policy if the scope has none.
+- On upgrade, the person is asked only about what is new: new needs, new capability groups.
+- Uninstall removes the social DNA. It does not remove instances.
+
+### 7.7 Views as statements, and editing them
+
+An installed view is a statement in the scope, like any instance. A group can edit it:
+
+```
+EMIT ( UPDATE ( INSTANCE <view>, SET ( BODY … ), IF_VERSION <v> ) )
+```
+
+`IF_VERSION` makes the write fail with `REFUSAL ( KIND already-exists, WHAT "UPDATE/IF_VERSION" )` if somebody else saved first. The view's edits are governed like any other: `View.update` is an action.
 
 ---
 
-## 4 · What can I do here? Capability discovery
+## 8 · By receptor
 
-<span class="tag de">DESIGN</span> · nearest code: `OPEN_TRANSITION` in the reference scope (vector 60), `flow_actions` in the AD4M executor, `can()` in We.
+| Receptor | Shapes | Flows | Governance | Views | Bundle |
+|---|---|---|---|---|---|
+| **AGENT** | — | signs proposals and votes | holds role grants; gives grants to bots | is `$self`; grants capabilities at install | signs as author; installs |
+| **PERSPECTIVE** (scope) | checks writes; answers ASK | reduces runs; runs guards and writes | checks every write; computes `/CAN` | stores views as statements | installs; answers DESCRIBE |
+| **LANGUAGE** | resolves `RESOLVE_VIA` values | — | — | holds components (component language) | holds bundles (bundle language) |
+| **HOST** (not a receptor) | — | — | — | draws views; passes signals; enforces §6.11 | shows the install screen |
 
-### 4.1 The question
+**One round trip.** A person opens the task board.
 
-Nico, 13:39: "The API needs to enable The writer of the template To say Okay. With this thing. this model or this flow. this node in the tree What can this user do here right now, which is a combination of governance and flows?"
-
-Three things follow from the call:
-
-1. **The template asks.** It does not compute the answer itself.
-2. **The runtime answers.** "all of that is happening inside the engine … But at the end … It should give the template a list of things. It can do" (13:41).
-3. **The template chooses.** "the template Developer can decide If they want to show all of them, which ones they want to show and in what way" (13:41).
-
-### 4.2 The signal
-
-There is no new signal. "What can I do here" is an ASK, like "who am I" (draft §4.4). The scope has a derived tree `/CAN` for each node, for the agent who asks:
-
-```
-ASK ( PATTERN /CAN(AT="<node>", ?FILTER, *<a: ACTION>, *<c: CLOSED>),
-      ?ENVELOPE ( LIMIT n, OFFSET n, COUNT ),
-      ?LIVE )
-→ MATCHES ( ?HANDLE h,
-    MATCH ( INSTANCE <node>, SHAPE "CAN",
-      a ( ACTION ( NAME, KIND, ?FLOW, ?TO_STATE, OP <emit template>, BECAUSE ( +RULE ) ) ),
-      c ( CLOSED ( NAME, KIND, REASON ( KIND, RULE, ?MISSING ) ) ) ) )
-```
-
-- **`AT`** is the node: an instance (`<task-1>`), a flow run (`<run-1>`), a collection (`<channel-7>` to ask "may I post here"), or the scope itself (to ask "may I create a Task here").
-- **`AS`** is never sent. The scope answers for the agent who asks (draft §8.16.2: "DESCRIBE answers for this caller"). An agent that acts for another (a bot with a grant) gets the answer for itself, narrowed by its grants.
-- **`LIVE`** keeps the answer fresh. When a vote arrives, a role is granted or the policy changes, the scope sends a new full answer. The buttons change without the template asking again.
-- **DESCRIBE stays as it is.** DESCRIBE says what the scope *can run* (social DNA, capabilities). `/CAN` says what *this agent may do on this node now*. A DESCRIBE answer gets one new capability: `CAN`.
-- **`DESCRIBE ( AT <node> )`** is a short form. It gives the same `CAN` tree with the node's shape and flows around it. A template that needs both in one round trip uses it.
-
-### 4.3 The answer
-
-Each `ACTION` is something the agent can do now:
-
-| Child | What it is |
-|---|---|
-| `NAME` | the governance action name: `Task.edit`, `Delivery.approve`, `Task.comments.add` |
-| `KIND` | `create` · `update` · `delete` · `add` · `remove` · `propose` · `accept` · `reject` · `start` |
-| `FLOW`, `TO_STATE` | for flow actions |
-| `OP` | the EMIT to send, as a tree with holes. A template fills the holes and sends it. An AI agent gets its tool from it. |
-| `BECAUSE` | the rules that opened it: the permission, the transition, the role |
-| `COUNTS` | for `propose` / `accept`: whether this agent's vote counts toward the consensus rule, and how many more are needed |
-
-Each `CLOSED` is something that exists on this node but is not open now, with the reason:
-
-| `REASON/KIND` | Meaning |
-|---|---|
-| `not-allowed` | no permission allows it for this agent (or an `EXCEPT` takes it away) |
-| `wrong-state` | the flow run is not in the transition's `FROM_STATE` |
-| `requires` | the target state's `REQUIRES` pattern does not match; `MISSING` says what is missing |
-| `role` | the agent does not hold the `FROM_ROLE` of the consensus rule |
-| `level` | the agent's statements are below `signed`, so its vote would not count |
-| `grant` | the agent acts for another, and no grant covers this |
-| `frozen` | the policy is frozen |
-
-Closed actions are in the answer so that a template can show *why* ("needs a PR link first", "only reviewers approve") and an AI agent can tell a person what to do. A template that does not want them leaves out `*<c: CLOSED>` in its pattern. The scope then MAY skip computing them.
-
-The envelope works as for any ASK (Nico, 13:23: limit and pagination belong in the spanning layer). A node with many actions can be paged.
-
-### 4.4 How flows and governance make the answer: a worked example
-
-The scope has the Tasks bundle of §2 installed. `<task-1>` is in run `<run-1>` of flow "Delivery", in state "review". It has a PR link. One "approve" proposal by Carol exists, with Carol's accept.
-
-People: **Alice** is a member and holds the role `reviewer`. **Dan** is a member. **Erin** is a member who holds `muted`. **Bot** acts for Alice with a grant to comment only.
-
-The scope computes `/CAN` in four steps. Each step is a pattern run in the scope: the one rule (draft §4.1).
-
-```
-1 · Candidates from the social DNA
-    the shape "Task"            → Task.edit, Task.delete, Task.comments.add
-    open transitions of <run-1> → Delivery.approve (review → done)            FROM_STATE = current state
-    the live proposal <p-1>     → accept <p-1>, reject <p-1>
-
-2 · Flow checks (per transition)
-    REQUIRES of "done"          → none on "done"; "review" needed /TASK(PR): already met
-    CONSENSUS_RULE of "done"    → N 2, FROM_ROLE reviewer; 1 of 2 so far (Carol)
-
-3 · Governance (per candidate, for the asking agent)
-    PERMISSION ( ACTION "Task.edit", BY author, BY ( ROLE "reviewer" ), WHEN ( CHANGE ( NOT "title" ) ) )
-    PERMISSION ( ACTION "Delivery.approve", BY ( ROLE "reviewer" ) )
-    PERMISSION ( ACTION "*.create", BY member, EXCEPT ( ROLE "muted" ) )   covers Task.comments.add
-    no permission names Task.delete                                          → closed for everyone
-
-4 · Agent checks
-    grants of the agent (if it acts for another), level of its key
-```
-
-**Alice asks:**
-
-```
-ASK ( PATTERN /CAN(AT="<task-1>", *<a: ACTION>, *<c: CLOSED>) )
-→ MATCHES ( MATCH ( INSTANCE <task-1>, SHAPE "CAN",
-    a ( ACTION ( NAME "Delivery.approve", KIND accept, FLOW "Delivery", TO_STATE "done",
-                 OP ( EMIT ( ACCEPT ( PROPOSAL <p-1> ) ) ),
-                 COUNTS ( YES, HAVE 1, NEED 2 ),
-                 BECAUSE ( RULE "/GOVERNANCE/PERMISSION(ACTION=\"Delivery.approve\")",
-                           RULE "/FLOW(NAME=\"Delivery\")/TRANSITION(ACTION_NAME=\"approve\")" ) ) ),
-    a ( ACTION ( NAME "Task.edit", KIND update,
-                 OP ( EMIT ( UPDATE ( INSTANCE <task-1>, SET ( PR ?, COMMENTS ? ) ) ) ),
-                 BECAUSE ( RULE "/GOVERNANCE/PERMISSION(ACTION=\"Task.edit\")" ) ) ),
-    a ( ACTION ( NAME "Task.comments.add", KIND add,
-                 OP ( EMIT ( CREATE ( SHAPE "Comment", TEXT ?, ON <task-1> ) ) ) ) ),
-    c ( CLOSED ( NAME "Task.delete", KIND delete,
-                 REASON ( KIND not-allowed, RULE "no permission names Task.delete" ) ) ) ) )
-```
-
-Note `SET ( PR ?, … )` without `TITLE`: the permission's `WHEN ( CHANGE ( NOT "title" ) )` is part of the `OP`. A template that builds a form from the `OP` does not show the title field as editable.
-
-**Dan asks** (member, not a reviewer, not the author):
-
-```
-→ … a ( ACTION ( NAME "Task.comments.add", KIND add, OP … ) ),
-    c ( CLOSED ( NAME "Delivery.approve", KIND accept,
-                 REASON ( KIND role, RULE "/FLOW(NAME=\"Delivery\")/STATE(NAME=\"done\")/CONSENSUS_RULE",
-                          MISSING ( ROLE "reviewer" ) ) ) ),
-    c ( CLOSED ( NAME "Task.edit", KIND update, REASON ( KIND not-allowed, … ) ) ),
-    c ( CLOSED ( NAME "Task.delete", … ) )
-```
-
-**Erin asks** (muted): `Task.comments.add` is closed with `REASON ( KIND not-allowed, RULE "…EXCEPT ( ROLE \"muted\" )" )`.
-
-**Bot asks** (acts for Alice): it gets Alice's answer cut down by its grant. Only `Task.comments.add` stays open. `Delivery.approve` is closed with `REASON ( KIND grant )`.
-
-**Then Bob, a reviewer, accepts.** The consensus rule is met. The run moves to "done". Alice's LIVE answer changes: "done" has no outgoing transition, so there is no `Delivery.approve` any more. The template did nothing; its button goes away.
-
-**When the run is in "in progress"** and the task has no PR, Alice would see:
-
-```
-c ( CLOSED ( NAME "Delivery.submit", KIND propose, TO_STATE "review",
-             REASON ( KIND requires, RULE "/TASK(PR)", MISSING ( PATTERN "/TASK(PR)" ) ) ) )
-```
-
-The template can show "add a PR link to submit". The `MISSING` pattern says what to add.
-
-### 4.5 Where the answer is computed, and why not in the host
-
-James asked (13:40) whether the host should look this up. Nico (13:40): "If you do it in the host, then you're binding the templates to the host, and then you can't have them be changed between different hosts." James then said (13:42) that by "host" he meant "whatever is able to check governance rules or … flow states".
-
-This file reads that as agreement, and places it:
-
-- **The scope computes `/CAN`.** The scope is where the flows run, where the roles and the policy are statements, and where the writes are checked again. The same code that refuses a write is the code that says the write is open. They cannot disagree.
-- **The host only passes the ASK on.** We, the Coasys app, a Moss tool and an AI agent send the same tree and get the same answer. So a template that uses `/CAN` runs in any host that speaks the five signals. That is the portability Nico asked for.
-- **The template has no rules.** It has patterns over `/CAN`. It never names a role or a permission.
-
-A host MAY cache `/CAN` answers. It MUST NOT add actions that the scope did not give. It MAY hide actions.
-
-### 4.6 What it means for a template
-
-A template uses `/CAN` in two ways.
-
-**As data in a view** (the view tree of §2.4):
-
-```
-CARD ( TITLE <TITLE>,
-       ACTIONS ( EACH /CAN(AT=$this, *<a: ACTION(KIND={"accept","propose"})>)
-                   BUTTON ( LABEL <a/NAME>, SEND <a/OP> ) ) )
-```
-
-**As a check** (what We does today with `can()`): `can("Task.edit", record)` becomes "is there an `ACTION` with `NAME "Task.edit"` in `/CAN(AT=record)`". We's `can()` can keep its signature and read from `/CAN` instead of from a policy object that the template sees. What changes is where the answer comes from:
-
-| | We `can()` today | `/CAN` |
-|---|---|---|
-| who computes | the host, from the space's policy, in the app | the scope, from policy, flows, roles, grants |
-| flows | not included | open transitions, `REQUIRES`, consensus role |
-| reasons | yes or no | `BECAUSE` and `REASON` trees |
-| live | when the template re-reads `policy` | LIVE answer |
-| portable | to hosts that run We's policy code | to any host that speaks the five signals |
-| ready-made EMIT | no | `OP` |
-
-The `OP` is also how an AI agent gets its tools. The MCP tool list for a node is the `ACTION` list. AD4M has the first half of this today in `flow_actions` (§5).
-
-### 4.7 The answer for create, and for the scope
-
-`AT` a collection or the scope answers "what can I make here":
-
-```
-ASK ( PATTERN /CAN(AT="<channel-7>", *<a: ACTION(KIND="create")>) )
-→ a ( ACTION ( NAME "Message.create", KIND create,
-               OP ( EMIT ( CREATE ( SHAPE "Message", TEXT ?, ON <channel-7> ) ) ) ) )
-  a ( ACTION ( NAME "Delivery.start", KIND start,
-               OP ( EMIT ( CREATE ( RUN ( FLOW "Delivery", INSTANCE ? ) ) ) ) ) )
-```
-
-`AT` the scope with the governance actions answers "may I change the rules":
-
-```
-ASK ( PATTERN /CAN(AT=$scope, *<a: ACTION(NAME={"Policy.edit","Bundle.install","RoleGrant.create"})>) )
-→ a ( ACTION ( NAME "Policy.edit", KIND propose, FLOW "Amendment",
-               OP ( EMIT ( PROPOSE ( RUN ?, TO_STATE "adopted", OUTPUTS ( POLICY ? ) ) ) ) ) )
-```
-
-When the policy is changed through a flow (`AMEND`), `Policy.edit` is a flow action, and `/CAN` says so.
-
-### 4.8 Rules for a scope
-
-1. A scope that lists `CAN` in its capabilities MUST answer `ASK /CAN(AT=…)` for every node it holds.
-2. Every `ACTION` it lists MUST be accepted if the agent sends its `OP` with the holes filled and nothing has changed in between. If something changed, the EMIT is refused as usual. (`/CAN` is advice, the write is the check.)
-3. A scope MUST compute `/CAN` from the same rules that it uses to check writes.
-4. `CLOSED` is optional. A scope that lists it gives the reason kinds of §4.3.
-5. `/CAN` is never stored and never synced. Each peer computes it for its own agent.
+1. The host loads the `VIEW` from the scope and checks `NEEDS` against what it has.
+2. For `EACH /TASK …`, it sends `ASK ( PATTERN …, LIVE )`. The scope answers with matches.
+3. For each card, it sends `ASK /CAN(AT=<task>, …), LIVE`. The scope runs flows and governance and answers with `ACTION`s.
+4. The person presses "approve". The host checks the gesture and sends the `OP`.
+5. The scope checks the write, stores the signed vote, reduces the run. It is now "done".
+6. Both LIVE asks get new answers. The card moves to the "done" column and the button goes away.
 
 ---
 
-## 5 · Mapping to AD4M and We today
+## 9 · Open questions
 
-### 5.1 AD4M (`coasys/ad4m@dev` at `c8208dbc3`)
-
-| Part | In AD4M today | Missing |
-|---|---|---|
-| shapes | `SHACLShape`, `@Model` classes, `add_model` | no flagless rule enforced; no bundle that groups them |
-| flows | `SHACLFlow` in the executor, proposals and accepts as signed links, the state derived; MCP tools `flow_state`, `flow_actions`, `flow_proposal_accept` | `ACTIONS` are stored, not run (draft §5.2) |
-| views | We templates, stored as `Template` instances in the neighbourhood (`template_read`) | not part of the executor's social DNA; no `FOR`/`SLOT` frame |
-| governance | none in the executor. We has it (`Policy`, `Role`, `RoleGrant`, `Amendment` instances; `policy.ts`) | the executor does not know the policy, so it cannot check it on writes or answer with it |
-| bundle | We bundles (`we-bundle` JSON, `formatVersion` 2, `bundles/*.bundle.json`), host only | no tree form, no address, no signature, no `SUPERSEDES` |
-| needs | We's `judgeBundle` walks templates for what they need | languages and components are not declared |
-| install | one `add_model` / `addFlow` call each | one signed `INSTALL` |
-| `/CAN` | `flow_actions` returns the transitions whose `fromState` is the current state | it does not check `requires`, `fromRole`, governance, grants or levels; no reasons; not live; no `OP` |
-| per-caller answers | the MCP session acts as one agent (`reading_agent`) | DESCRIBE is not per caller |
-
-`flow_actions` is the seed of `/CAN`. It has steps 1 and part of 2 of §4.4. Adding `requires` and `fromRole` is a change inside the executor that already has both (the consensus pass evaluates them). Governance needs the policy to be social DNA that the executor reads.
-
-### 5.2 We, and the gaps for views (C4)
-
-James asked me (12:26) to look at the view infrastructure for gaps. From the code (`we@dev` at `dc766a102`) and the call:
-
-1. **`can()` sees governance, not flows.** `canFrom` in `shared/spacePolicy.ts` evaluates the space policy for the viewer. Task states are a separate path (`taskWorkflow.ts`). A view that wants "what can I do with this task" has to combine two sources. `/CAN` is one source.
-2. **`can()` is computed in the host.** It is a pure function over the policy that the template reads (`policy: state('content')`). The code says the write "is checked again when it is made". So the check and the advice are two code paths. In AD4M terms neither runs in the executor.
-3. **No reasons.** `can()` returns a boolean. The policy has sentences (`sentences` in `SpacePolicyView`) but not per action and per record.
-4. **Views do not declare their components.** A bundle names modules; `judgeBundle` finds what is missing. This works inside We. A Coasys-app view or a Moss view needs the list in the bundle (§2.6).
-5. **A view has no `FOR`.** Slots are assigned by people. A host cannot offer "the views that show a Task" without reading each template.
-6. **The UX of assigning views to slots** is messy (James, 12:26). That is not a spec matter.
-
-### 5.3 The reference scope (this repo)
-
-- `OPEN_TRANSITION ( ACTION_NAME, TO_STATE, MAY_PROPOSE, ?MAY_ACCEPT )` in `packages/memory-scope/src/flow.ts`, vector 60. `MAY_ACCEPT` already depends on the viewer and the `FROM_ROLE`. That is §4.3 for flows, without governance and without reasons.
-- `GRANT` is design only (API.md §1.6).
-- So the path to a first `/CAN` here: fold `OPEN_TRANSITION` into `/CAN`, add `REQUIRES` and the reasons, then a `GOVERNANCE` tree and its check on EMIT.
-
-### 5.4 Steps, smallest first
-
-1. Reference scope: `/CAN` for flows only (from `OPEN_TRANSITION`), with `REASON` kinds `wrong-state`, `requires`, `role`. New vectors.
-2. Reference scope: `GOVERNANCE` tree, checked on EMIT and in `/CAN`. Port We's `evaluate()` rules (allow only, `EXCEPT`, exact name beats wildcard, governance actions never matched by wildcards). Vectors from We's policy tests.
-3. AD4M: `flow_actions` checks `requires` and `fromRole`, and returns reasons. (Not part of this PR. This PR does not touch AD4M or We.)
-4. Adapter: `ASK /CAN` over `flow_actions` plus a policy read.
-5. The `.sdna` text file: a writer and reader for `BUNDLE`, the CID, `INSTALL` in the reference scope.
-6. A We bundle exported as a `BUNDLE` tree, to see what does not fit.
-
----
-
-## 6 · Open questions
-
-**For Nico and James**
-
-1. **Is `/CAN` an ASK or a sixth signal?** This file says ASK, because "who am I" became an ASK too. A separate signal would make it easier to see in a log. Is that worth a sixth signal?
-2. **Should `CLOSED` be in the default answer?** It costs more to compute. It is what lets a template say why.
-3. **Who owns the policy: the bundle or the scope?** This file says: the bundle brings a default, the scope owns it after install. James said in the call that he sees governance "as being almost like something separate". Does a bundle bring governance at all, or only name the actions that a policy can refer to?
-4. **Flow actions as governance names** (`Delivery.approve`). Does a flow's `FROM_ROLE` stay, or does it move into the policy, so that there is one place that says who may do what?
-5. **Components and modules.** Is a host module (James's "engines") a `COMPONENT`, or a fourth kind of need? Is a component published to a language now, or only named?
-6. **Space template and app chrome in bundles.** We's bundle carries `app` (the chrome) and templates. Should a `BUNDLE` carry them, or are they a different kind of package that *contains* bundles?
-7. **Semver over meaning (§3.4).** Who decides that a change is major: the author, or a check that compares the two trees?
-8. **`OP` with holes.** The form of a hole in an EMIT template (`?` above) is not designed. Semtrex captures in reverse, or a separate symbol?
-
-**For James**
-
-9. Which parts of the We template API would change if `can()` read `/CAN`? This file thinks none of its signature, only its source.
-10. Does We's `WHEN ( CHANGE ( … ) )` fit in an `OP`, as in §4.4, or should a template read it from `BECAUSE`?
-
-**For Art and Eric** (17 Dec)
-
-11. Is `/CAN` a Ceptr protocol's "expectations that are open to me now"? If so, is there a Ceptr name for it?
-
----
-
-## 7 · Not verified
-
-- The AD4M and We readings are from a text search of the code, not from running it.
-- The call transcript is speech to text. The quotes are as transcribed.
-- The `.sdna` file name, the bundle language, `INSTALL`, `/CAN`, `CLOSED`, `COUNTS`, `OP`, `GOVERNANCE`, `NEEDS`, `FOR`, `SLOT` are invented here to show the form.
+1. **Expression language.** This draft keeps a small, inert expression language beside Semtrex for computed values (`EXPR "…"`). Should values be Semtrex and tree functions only?
+2. **Host geometry.** `chromeReserve`, `frame` and `edges` (room a host's chrome holds) are left to the host. Should a host-neutral form exist?
+3. **Boot screen.** A bundle can replace a host's sign-in screen today. It runs before an agent exists, so no scope, no `/CAN`. Is it part of a bundle or of a host profile?
+4. **Host module actions.** Some host actions are not data (open a board, export a transcript). Here they are `CALL`s on a profile. Should each be a profile member with a versioned name, or a language?
+5. **Localisation.** Templates have no i18n today. Proposal: `TEXT ( LANG "en" "…", LANG "de" "…" )` wherever a literal stands, and `$locale` as a bound name. Not specified.
+6. **Undoing derived writes.** When a run moves back, the writes of the undone move go away. Is that right for writes that other agents built on (a changelog that was commented)?
+7. **`ALL_OF` and role changes.** Is "every holder of the role" counted at the proposal time, the vote time, or the time the rule is met?
+8. **Expired proposals.** Is `expired` final, or can a proposal be renewed?
+9. **Advisory votes.** Should a vote that does not count be offered at all? This draft offers it with `COUNTS ( NO )` and lets the view decide.
+10. **Component languages.** What is the tree form of a component itself (code is not allowed in a bundle)? A component may need code, which then lives in a language the host trusts.
+11. **Bundle dependency resolution.** Version ranges across bundles, and what happens when two installed bundles define the same `CLASS` differently.
+12. **Pagination of `/CAN`** for nodes with many proposals.
