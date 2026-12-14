@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="360" viewBox="0 0 760 360"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f4fa0"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><rect x="14" y="14" width="380" height="330" rx="12" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.8"/>
+<text x="28" y="36" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#1d2a44" text-anchor="start" font-weight="700">APP</text>
+<text x="70" y="36" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#5b6b88" text-anchor="start">chrome around all spaces</text>
+<rect x="30" y="48" width="348" height="284" rx="10" fill="#fff8ec" stroke="#e0a13a" stroke-width="1.4"/>
+<text x="44" y="68" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#96650f" text-anchor="start" font-weight="700">SPACE</text>
+<text x="100" y="68" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#5b6b88" text-anchor="start">layout of one space</text>
+<rect x="44" y="80" width="74" height="240" rx="6" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4" stroke-dasharray="4 3"/>
+<text x="81" y="100" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#5b6b88" text-anchor="middle">SLOT</text>
+<text x="81" y="114" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#5b6b88" text-anchor="middle">"side"</text>
+<rect x="128" y="80" width="238" height="240" rx="8" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="140" y="100" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#6a44a8" text-anchor="start" font-weight="700">VIEW</text>
+<text x="186" y="100" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10.5" fill="#5b6b88" text-anchor="start">SLOT "main"</text>
+<text x="140" y="116" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#1d2a44" text-anchor="start">FOR FLOW *  ·  FOR EACH /TASK</text>
+<rect x="140" y="128" width="214" height="86" rx="6" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<text x="150" y="146" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#6a44a8" text-anchor="start" font-weight="700">FRAGMENT</text>
+<text x="222" y="146" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#1d2a44" text-anchor="start">FOR /TASK</text>
+<text x="150" y="162" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#5b6b88" text-anchor="start">$this/TITLE …</text>
+<rect x="150" y="172" width="194" height="34" rx="5" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4" stroke-dasharray="3 2"/>
+<text x="160" y="193" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#6a44a8" text-anchor="start" font-weight="700">FRAGMENT  FOR RUN</text>
+<rect x="140" y="224" width="214" height="86" rx="6" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<text x="150" y="242" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#6a44a8" text-anchor="start" font-weight="700">FRAGMENT</text>
+<text x="222" y="242" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#1d2a44" text-anchor="start">FOR /TASK</text>
+<text x="150" y="258" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="10" fill="#5b6b88" text-anchor="start">$this/TITLE …</text>
+<rect x="150" y="268" width="194" height="34" rx="5" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4" stroke-dasharray="3 2"/>
+<text x="160" y="289" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#6a44a8" text-anchor="start" font-weight="700">FRAGMENT  FOR RUN</text>
+<text x="414" y="36" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#2f4fa0" text-anchor="start" font-weight="700">The four FOR forms</text>
+<rect x="414" y="52" width="332" height="44" rx="6" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<text x="424" y="70" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">FOR /TASK</text>
+<text x="424" y="87" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#5b6b88" text-anchor="start">fragment · one instance</text>
+<text x="736" y="70" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#6a44a8" text-anchor="end" font-weight="700">$this</text>
+<rect x="414" y="104" width="332" height="44" rx="6" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="424" y="122" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">FOR EACH /TASK</text>
+<text x="424" y="139" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#5b6b88" text-anchor="start">view · a set of instances</text>
+<text x="736" y="122" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#6a44a8" text-anchor="end" font-weight="700">$all</text>
+<rect x="414" y="156" width="332" height="44" rx="6" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="424" y="174" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">FOR FLOW "Delivery"</text>
+<text x="424" y="191" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#5b6b88" text-anchor="start">view · runs of one flow</text>
+<text x="736" y="174" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#6a44a8" text-anchor="end" font-weight="700">$flow</text>
+<rect x="414" y="208" width="332" height="44" rx="6" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="424" y="226" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">FOR FLOW *</text>
+<text x="424" y="243" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#5b6b88" text-anchor="start">view · runs of any flow</text>
+<text x="736" y="226" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#6a44a8" text-anchor="end" font-weight="700">$flow</text>
+<rect x="414" y="260" width="332" height="44" rx="6" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<text x="424" y="278" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">FOR RUN</text>
+<text x="424" y="295" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#5b6b88" text-anchor="start">fragment · one run: state, votes, open moves</text>
+<text x="736" y="278" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="11.5" fill="#6a44a8" text-anchor="end" font-weight="700">$run</text>
+<text x="414" y="330" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#5b6b88" text-anchor="start">All forms also bind $self and $scope.</text>
+<text x="414" y="316" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#5b6b88" text-anchor="start">SHOW ( node ) draws a node with a matching fragment.</text></svg>
