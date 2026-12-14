@@ -1,6 +1,6 @@
 # Social DNA and Social DNA bundles, in agent-centric semantic trees
 
-<p class="sub"><b>Working draft 3.2.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
+<p class="sub"><b>Working draft 3.3.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
 
 This document specifies **social DNA**: the shapes, roles, flows, policy, themes and views that make a shared space work. Part A describes social DNA as it lives in a perspective. Part B says which parts a **social DNA bundle** carries from one perspective to another, and which stay in the space.
 
@@ -13,40 +13,44 @@ Everything here is a semantic tree or a Semtrex pattern over semantic trees, as 
 ```
 PERSPECTIVE (a space)
   BUNDLE *         installed social DNA: definitions only          §10
-    SHAPE *          what things are                        §2
-    ROLE *           named positions, and their meaning     §3
+    SHAPE *          what things are, with anchors          §2
+    NEEDS_ROLE *     role slots its flows use               §3.4
     FLOW *           how things move, who must agree,       §4
                      and what is written when they complete;
                      an OPERATION is a flow with one step   §4.7
     VIEW *           how things are shown and used          §9
   ── the space's own parts, outside every bundle ──
-  POLICY *         who may write what (versions)            §5   per space
-  ROLE_GRANT *     who holds a role, from when to when      §3   live data
+  CORE SHAPES      Role, RoleGrant, Policy, Wiring          §3   fixed core anchors
+  Role *           named positions (instances)              §3.1 per space
+  RoleGrant *      who holds a role, from when to when      §3.2 live data
+  Policy *         who may write what (versions)            §5   per space
+  Wiring *         bundle slots → the space's roles,        §10.9 per space
+                   bundle needs → shapes and flows
   RUN *            a flow on one instance: proposals,       §4.5 live data
                    votes, flow receipts
   THEME *          how things look                          §8   per space / per agent
   instances        the data itself                               live data
 ```
 
-Every definition lives in a bundle. A space that makes a shape, role, flow or view by hand writes it into its own **local bundle**: a bundle with the space as author, which every space has and which is never installed from elsewhere. It can be published later like any other bundle (§10.5). The space's own parts (policy, grants, runs, themes, instances) never live in a bundle.
+Every definition lives in a bundle. A space that makes a shape, flow or view by hand writes it into its own **local bundle**: a bundle with the space as author, which every space has and which is never installed from elsewhere. It can be published later like any other bundle (§10.5). The space's own parts (roles, grants, policy, wiring, runs, themes, instances) never live in a bundle. Roles, grants, policy versions and wirings are ordinary instances of four **core shapes** that every scope ships (§3).
 
 The parts have one job each. They meet at the scope:
 
 1. **Shapes** say what a thing is. A view reads things through shapes. A flow moves things of a shape.
-2. **Roles** name positions in the space. **Grants** say who holds them, and from when until when.
+2. **Roles** name positions in the space. **Grants** say who holds them, and from when until when. Both are instances of core shapes. A bundle defines no role: it declares **role slots**, and the space wires each slot to one of its roles (§3.4, §10.9).
 3. **Flows** say how a thing moves from state to state, what must be true first, who must agree, and which **writes** happen when it completes. Any agent may complete a flow once its rules hold, by minting its receipt with those writes. An **operation** is a flow with one step.
 4. **The policy** says who may make which write. It is held per space, in versions, and the group changes it.
 5. **The scope** runs all of them. It judges every write by the policy and the flows.
 6. **`/CAN`** is the scope's answer to "what can I do here, now?" (§7).
 7. **Views** show data (ASK with patterns) and offer the actions `/CAN` gives. A view holds no rule. **Themes** say how views look.
-8. **A bundle** carries shapes, roles, flows and views to another space (§10).
+8. **A bundle** carries shapes, flows, views and role slots to another space (§10).
 
 ```
                                                     ┌ BUNDLE * ─────────────────────┐
-                                                    │ SHAPE  ROLE  FLOW  VIEW       │
+                                                    │ SHAPE  NEEDS_ROLE  FLOW  VIEW │
                                                     └──────────────┬────────────────┘
      VIEW ──ASK pattern, LIVE──────────────►  SCOPE  ◄─────────────┘
-       │                                        │    ◄── POLICY, ROLE_GRANT, RUN, instances (the space's own)
+       │                                        │    ◄── Role, RoleGrant, Policy, Wiring, RUN, instances
        │                                        │        THEME (space / agent) ──► styles views; no bundle
        ├──ASK /CAN(AT=<node>) ─────────────────►│  computes from flows + policy + grants
        │◄── ACTION ( NAME, OP … ) ──────────────┤
@@ -59,7 +63,7 @@ A host (We, the Coasys app, a Moss tool, an AI agent) is only the thing in betwe
 
 # Part A · Social DNA in a perspective
 
-Part A defines each part as it lives in a perspective. The definitions (shapes §2, role declarations §3.1, flows §4, views §9) always live inside a `BUNDLE` in the perspective: an installed one, or the space's local bundle for what the space makes by hand. Their patterns read `/BUNDLE/SHAPE`, `/BUNDLE/FLOW`, and so on; this part writes them short. The space's own parts (grants §3.2, runs §4.5, the policy §5, themes §8, instances) sit beside the bundles.
+Part A defines each part as it lives in a perspective. The definitions (shapes §2, role slots §3.4, flows §4, views §9) always live inside a `BUNDLE` in the perspective: an installed one, or the space's local bundle for what the space makes by hand. Their patterns read `/BUNDLE/SHAPE`, `/BUNDLE/FLOW`, and so on; this part writes them short. The space's own parts (roles and grants §3, runs §4.5, the policy §5, wirings §10.9, themes §8, instances) sit beside the bundles.
 
 ## 1 · Base
 
@@ -90,7 +94,7 @@ X{distinct:by}                               count authors, not statements
 
 `LEVEL` is `unsigned < hosted < signed < verified`. A clause list joined by `,` must all hold.
 
-`@ROLE` means: an author who **held** the role at the time of the statement tested (§3.3).
+`@ROLE` means: an author who **held** the role at the time of the statement tested (§3.3). Inside a bundle, `@X` names the role slot `x`, read through the space's wiring (§3.4).
 
 ### 1.3 The five signals
 
@@ -100,16 +104,16 @@ X{distinct:by}                               count authors, not statements
 
 ## 2 · Shapes
 
-A shape says what an instance is. It is a pattern with names and types.
+A shape says what an instance is. It is a pattern with names and types. Every symbol in it has a global anchor (spec.md §3.7, §8.2).
 
 ```
 SHAPE
   NAME   "Task"
-  CLASS  <https://coasys.org/sdna/task#Task>
+  ANCHOR <https://coasys.org/sdna/task#Task>             the class
   HINT   "A piece of work the group tracks."
-  PROPERTY ( NAME "title", TYPE string, REQUIRED, READ latest,
-             VALIDATE ( MAX_LENGTH 200 ) )
-  PROPERTY ( NAME "pr",    TYPE address, RESOLVE_VIA <language> )
+  PROPERTY ( NAME "title", ANCHOR <https://schema.org/name>,
+             TYPE string, REQUIRED, READ latest, VALIDATE ( MAX_LENGTH 200 ) )
+  PROPERTY ( NAME "pr",    TYPE address, RESOLVE_VIA <language> )    anchor derived
   PROPERTY ( NAME "due",   TYPE time )
   RELATION ( NAME "comments", SHAPE "Comment", MANY )
   RELATION ( NAME "assignee", SHAPE "Agent", ONE )
@@ -117,8 +121,8 @@ SHAPE
 
 | Child | Meaning |
 |---|---|
-| `NAME` | the name in this bundle or perspective |
-| `CLASS` | the IRI. Two shapes with the same `CLASS` mean the same thing |
+| `NAME` | the local name: in this bundle for the root, in this shape for a property or relation. An alias for the anchor (spec.md §8.2, item 6) |
+| `ANCHOR` | optional, on the root and on every `PROPERTY` and `RELATION`. An IRI. The root's anchor is the **class**; a property's or relation's anchor is its **predicate** |
 | `PROPERTY` | a value: `TYPE string \| number \| boolean \| time \| address \| tree` |
 | `RELATION` | a link to instances of another shape, `ONE` or `MANY`, ordered with `ORDERED` |
 | `READ` | the reading rule when several agents wrote a value: `latest`, `mine`, `agreement`, `all` |
@@ -126,7 +130,26 @@ SHAPE
 | `RESOLVE_VIA` | the language that holds the value behind an address |
 | `HINT` | plain text for people and AI agents |
 
-**The instance pattern.** Every shape is also a pattern. `/TASK(TITLE, ?PR, ?DUE, *COMMENTS)` finds every Task. A scope finds instances by structure and by `CLASS`. It needs no marker on the data. Two versions of a shape find the same data if its structure fits.
+### 2.1 Anchors
+
+**Default anchors.** An `ANCHOR` may be left out. Then it is derived from the bundle's **namespace** `N` (§10.3) and the names:
+
+| Symbol | Default anchor |
+|---|---|
+| the root of shape `S` | `N` + `S` |
+| property or relation `p` of shape `S` | `N` + `S` + `.` + `p` |
+
+`N` is an IRI that ends in `#` or `/`. Names are used as written; a name that is not a valid IRI fragment is percent-encoded. In the example, with `N = <https://coasys.org/sdna/task#>`, `pr` has the anchor `<https://coasys.org/sdna/task#Task.pr>`. A derived anchor is an ordinary named anchor: once a bundle is published, renaming a symbol changes its anchor unless the new version writes the old one out as `ANCHOR`.
+
+**Matching is per symbol.** Two shapes mean the same thing where their anchors match, and only there. Two shapes with the same root anchor are two readings of one class. Two shapes with different root anchors can still share fields: a `Task` and an `Event` that both give `title` the anchor `<https://schema.org/name>` both read and write the same value. A field with its own anchor belongs to its shape alone. A claim that two different anchors mean the same is a statement with provenance (spec.md §8.2, item 8); a scope MAY accept it.
+
+**Standards.** An anchor may be any IRI: a schema.org term, an ODRL term, a content-addressed anchor that pins one definition. A shape that reuses a public vocabulary is read by everybody who reads that vocabulary.
+
+### 2.2 The instance pattern
+
+Every shape is also a pattern. `/TASK(TITLE, ?PR, ?DUE, *COMMENTS)` finds every Task. The scope reads its symbols as anchors: `TASK` is the root's anchor, `TITLE` the anchor of `title`, and so on. So the pattern matches **by anchors and structure**: a node whose class anchor is the root's, with the required children under their anchors. The scope keeps a **type index** from anchors to the nodes that carry them, so this is a lookup, not a scan.
+
+There is **no marker** on the data: no flag, no bundle version, no type tag beyond the anchors themselves. Two versions of a shape find the same data if its structure fits. Two bundles that share anchors find each other's data.
 
 **Validation is the scope's.** `VALIDATE` is checked on every EMIT. A view can read it to build a form (§9.9), but the scope is the check.
 
@@ -134,39 +157,60 @@ SHAPE
 
 ## 3 · Roles
 
-A role is a named position in a space: `admin`, `reviewer`, `steward`, `muted`. The policy (§5) and the flows (§4) name roles. Grants say who holds them.
+A role is a named position in a space: `admin`, `reviewer`, `steward`, `muted`. Roles and grants are **data of the space**, not definitions: instances of two ordinary shapes that every scope ships. The policy (§5) names roles. A flow names a **role slot** of its bundle, which the space wires to one of its roles (§3.4).
 
-### 3.1 Declaring a role
+### 3.1 The core shapes
+
+The core is a bundle every scope has, with fixed anchors under `<https://ad4m.dev/sdna/core#>` (written `core:` below). It holds four shapes:
 
 ```
-ROLE
-  SLUG  "reviewer"
-  NAME  "Reviewer"
-  HINT  "Approves finished work. Two reviewers must accept before a task is done."
+SHAPE ( NAME "Role", ANCHOR <core:Role>,
+  PROPERTY ( NAME "slug", ANCHOR <core:Role.slug>, TYPE string, REQUIRED ),
+  PROPERTY ( NAME "name", ANCHOR <core:Role.name>, TYPE string, REQUIRED ),
+  PROPERTY ( NAME "hint", ANCHOR <core:Role.hint>, TYPE string ) )
+
+SHAPE ( NAME "RoleGrant", ANCHOR <core:RoleGrant>,
+  RELATION ( NAME "role",  ANCHOR <core:RoleGrant.role>,  SHAPE "Role", ONE, REQUIRED ),
+  PROPERTY ( NAME "agent", ANCHOR <core:RoleGrant.agent>, TYPE address, REQUIRED ),
+  PROPERTY ( NAME "revokedAt", ANCHOR <core:RoleGrant.revokedAt>, TYPE time ) )
+
+SHAPE ( NAME "Policy", ANCHOR <core:Policy>, …  )        §5.1
+SHAPE ( NAME "Wiring", ANCHOR <core:Wiring>, …  )        §10.9
 ```
 
-| Child | Meaning |
+A role is an instance of `Role`:
+
+```
+ROLE ( SLUG "reviewer", NAME "Reviewer",
+       HINT "Approves finished work. Two reviewers must accept before a task is done." )
+                                                       {by:did:carol, at:T0, level:signed}
+```
+
+| Field | Meaning |
 |---|---|
-| `SLUG` | the name the policy and the flows use. Unique in a perspective |
-| `NAME` | the name shown to people |
+| `SLUG` | the name the policy uses. Unique in a space, fixed once written |
+| `NAME` | the name shown to people. May be edited |
 | `HINT` | what holding the role means, in plain words. A group reads it before it grants the role |
 
-`admin` is always declared. A perspective needs no declaration for it.
+`admin` is always there. The scope writes it when the space is made.
+
+**Recognised by anchor, not by a flag or a guess.** A node is a role or a grant because its class anchor is `core:Role` or `core:RoleGrant` and its structure fits, like any instance (§2.2). There is no marker. The scope does **not** infer "a grant" from "has a DID field": an assignee, an author, an invitee and a reviewer of one task all carry DIDs, and none of them grants anything. Only the core anchors do.
 
 ### 3.2 Grants
 
-A grant is a statement that an agent holds a role:
+A grant is an instance of `RoleGrant`: a statement that an agent holds a role.
 
 ```
-ROLE_GRANT ( ROLE "reviewer", AGENT <did:alice> )            {by:did:carol, at:T1, level:signed}
-ROLE_GRANT ( ROLE "reviewer", AGENT <did:alice>,
-             REVOKED_AT T9 )                                  the same grant, later
+ROLE_GRANT ( ROLE <role-reviewer>, AGENT <did:alice> )        {by:did:carol, at:T1, level:signed}
+ROLE_GRANT ( ROLE <role-reviewer>, AGENT <did:alice>,
+             REVOKED_AT T9 )                                    the same grant, later
 ```
 
 - An agent **holds** a role from the time the grant was written until its `REVOKED_AT`. With no `REVOKED_AT`, the agent holds it now.
 - A grant is revoked by writing its `REVOKED_AT`. It is **never deleted**. Who held what, and when, is what the judgement of earlier policy versions and of earlier votes reads.
-- Writing a `ROLE` or a `ROLE_GRANT` is a governance action (§5.3). The policy says who may do it.
 - The agent who created the space holds `admin` while nobody else does. So a new space always has somebody who can change its rules.
+
+**Why writes to them are governance.** The scope knows the core anchors. A write to an instance of `core:Role`, `core:RoleGrant`, `core:Policy` or `core:Wiring` is a **governance action** (§5.3): no wildcard reaches it, only permissions that name it exactly. Roles and grants are never deleted; a role is retired by revoking its grants. Every such write is judged by the policy in force with the roles its writer held **at the time of the write**. That is all that makes them special. Their storage, sync, query and views are those of any instance.
 
 ### 3.3 Roles in time
 
@@ -185,6 +229,22 @@ held(agent, role, T)  ⇔  some ROLE_GRANT(ROLE=role, AGENT=agent){at<=T}
 | a `/CAN` answer | now |
 
 The time of a statement is the time in its provenance. The writer chooses it. Open question 3 (§13) is about that.
+
+### 3.4 Role slots: what a bundle declares
+
+A bundle does not define roles. A bundle author cannot know which positions a group has, or what it calls them. A bundle declares the **slots** its flows need:
+
+```
+NEEDS_ROLE ( SLOT "reviewer",
+             HINT "Approves finished work. Two must accept before a task is done." )
+NEEDS_ROLE ( SLOT "lead", HINT "Can drop a task." )
+```
+
+Inside the bundle, flows and views use the slot: `OF @REVIEWER` is the slot `reviewer`. The space **wires** each slot to one of its `Role` instances (§10.9): `reviewer` → the space's `Reviewer`, or its `Maintainer`, or its `admin`. The wiring is the space's decision, made at install or later in the social DNA editor. Changing it is a governance action.
+
+- `@MEMBER` and `@ADMIN` are not slots. They need no wiring.
+- `@SLOT` in a flow reads as: an agent who held **the role the slot is wired to** at the time of the statement. The wiring in force at that time is used, so rewiring does not reach back into earlier votes.
+- An **unwired** slot matches nobody. A flow that needs it cannot move; `/CAN` says why (§7.2).
 
 ---
 
@@ -280,7 +340,7 @@ A consensus rule is a test over the votes on one proposal. Each form is a short 
 | `ALL_OF ( r1, r2 … )` | every rule holds | and |
 | `ANY_OF ( r1, r2 … )` | one rule holds | or |
 
-`who` is a role (`@REVIEWER`), `@MEMBER`, an agent (`"did:…"`), `$this/ASSIGNEE`, or a pattern that captures agents.
+`who` is a role slot (`@REVIEWER`), `@MEMBER`, an agent (`"did:…"`), `$this/ASSIGNEE`, or a pattern that captures agents.
 
 **Who counts, and when.** A vote counts only if its author matched `who` **at the time of the vote** (§3.3). A reviewer whose grant is revoked after voting: the vote still counts. An agent granted the role after voting: a new vote counts. `holders(who)`, for `RATIO` and `EVERY`, is taken at the time the rule is tested, at each vote in time order (§4.5).
 
@@ -350,7 +410,7 @@ Rules:
 - **Readers check it.** A receipt counts only if a reader, refolding its `EVIDENCE` under the flow definition the reader holds, reaches the receipt's `STATE` at or before the receipt's time, and the batch's writes are exactly the `ON_COMPLETE WRITES` with those holes. A write whose `DERIVED_FROM` names a receipt that does not count does not count either. A write with no receipt is an ordinary write.
 - **At most one counted receipt per run.** Two agents may mint at the same time. Every receipt that passes the check is valid, but only one **counts**: the one with the lowest content address. The writes of the other receipts do not count. Every reader picks the same one without coordination.
 - **A ratchet.** A counted receipt stays counted. A vote withdrawn after completion moves the live reduction, not the receipt. Undoing a completion is a new write.
-- **No governance writes.** `ON_COMPLETE WRITES` MUST NOT touch `POLICY`, `ROLE` or `ROLE_GRANT`. A bundle validator refuses it; the scope refuses the batch again.
+- **No governance writes.** `ON_COMPLETE WRITES` MUST NOT write an instance of a core shape (`core:Role`, `core:RoleGrant`, `core:Policy`, `core:Wiring`, §3.1). A bundle validator refuses it; the scope refuses the batch again, by anchor.
 - **Closed list.** `ON_COMPLETE WRITES` may only touch `$this`, its relations, and new instances.
 
 There is no derived statement and no run author anywhere: every statement in a space is signed by an agent.
@@ -423,7 +483,7 @@ FLOW
 
 ## 5 · The space policy
 
-The policy says who may make which write in a space. It is held in the space, as versions, and the group changes it. It is not part of a flow and not part of a bundle.
+The policy says who may make which write in a space. It is held in the space, as versions, and the group changes it. It is not part of a flow and not part of a bundle. Each version is an instance of the core shape `Policy` (anchor `core:Policy`, §3.1), so it is found, synced and signed like any instance, and the scope knows writes to it are governance.
 
 This section is the policy of We's [policy spec](https://github.com/coasys/we/tree/dev/docs/spec/policy) ([format](https://github.com/coasys/we/blob/dev/docs/spec/policy/format.md), [judgement](https://github.com/coasys/we/blob/dev/docs/spec/policy/judgement.md), [ODRL reading](https://github.com/coasys/we/blob/dev/docs/spec/policy/odrl.md)), written as semantic trees. The semantics and the refusal reasons are the same. The decision behind it is We's [a space policy is an allow-list judged at the write](https://github.com/coasys/we/blob/dev/docs/architecture/decisions/2026-10-25-a-space-policy-is-an-allow-list-judged-at-the-write.md). Where the tree form adds or loses something, §5.8 says so.
 
@@ -438,7 +498,10 @@ POLICY ( FORMAT 1, ?FROZEN )                                   {by:did:carol, at
   PERMISSION ( ACTION "Policy.edit", BY ( ROLE "admin" ) )
   PERMISSION ( ACTION "RoleGrant.create", BY ( ROLE "admin" ) )
   PERMISSION ( ACTION "RoleGrant.edit",   BY ( ROLE "admin" ) )
+  PERMISSION ( ACTION "Wiring.edit",      BY ( ROLE "admin" ) )
 ```
+
+`ROLE "slug"` names a `Role` instance of the space by its slug. A policy never names a bundle's slot: slots reach the policy only through the wiring.
 
 | Child | Meaning |
 |---|---|
@@ -462,7 +525,7 @@ An action is a kind of write to instances of one shape. Nobody invents action na
 |---|---|
 | a shape `T` | `T.create`, `T.edit`, `T.delete`, `T.r.add`, `T.r.remove` (relation `r`) |
 | a flow or operation `F` | `F.start` (create a run), `F.t.propose`, `F.t.vote` (transition `t`), `F.complete` (mint the receipt). Running an operation is `F.start` and `F.complete` together. The completion writes are judged as well, each under its own action |
-| governance | `Policy.edit`, `Role.create`, `Role.edit`, `Role.delete`, `RoleGrant.create`, `RoleGrant.edit`, `RoleGrant.delete` |
+| governance (writes to the core shapes) | `Policy.edit`, `Role.create`, `Role.edit`, `RoleGrant.create`, `RoleGrant.edit`, `Wiring.edit`. There is no `Role.delete` or `RoleGrant.delete`: they are never deleted (§3.2) |
 | the scope | `Bundle.install`, `Bundle.uninstall` |
 
 Every write to a `POLICY` (create, edit or delete) is the one action `Policy.edit`.
@@ -490,7 +553,7 @@ Every write to a `POLICY` (create, edit or delete) is the one action `Policy.edi
 
 Values are compared by equality only: text, number or boolean, the same scalar written either way. A field with no value meets no condition. `CHANGE` is only for an edit.
 
-**Governance actions.** The actions on `Policy`, `Role` and `RoleGrant` are governance actions. **No wildcard reaches them.** Who may change the policy, define roles or grant them is said only by permissions that name those actions exactly. So a rule that opens everything to members cannot hand them the rules. `Bundle.install` and `Bundle.uninstall` are governance actions too (an addition of this draft).
+**Governance actions.** The actions on instances of the core shapes (`Policy`, `Role`, `RoleGrant`, `Wiring`, §3.1) are governance actions. The scope recognises them by the core anchors, not by a name a bundle could reuse: a bundle shape named `Role` with its own anchor is an ordinary shape. **No wildcard reaches them.** Who may change the policy, define roles or grant them is said only by permissions that name those actions exactly. So a rule that opens everything to members cannot hand them the rules. `Bundle.install` and `Bundle.uninstall` are governance actions too (an addition of this draft).
 
 A policy with `FROZEN` refuses `Policy.edit` to everybody. A policy that is not frozen MUST let some actor take `Policy.edit`, or it is not valid.
 
@@ -524,7 +587,7 @@ REFUSAL ( KIND condition,     ACTION "Task.edit", PERMISSION <address> )
 | `condition` | a permission reaches the writer, and its condition does not hold |
 | `frozen` | the policy is frozen, and the write would change it |
 | `newer-format` | the policy is in a format this reader does not know |
-| `unreadable` | the policy versions, roles or grants could not be read. A failed read MUST NOT count as "no policy" |
+| `unreadable` | the policy versions, roles, grants or wirings could not be read. A failed read MUST NOT count as "no policy" |
 | `needs-agreement` | the write would set by hand what a flow with consensus decides. Propose the move instead (§4.5) |
 
 A refusal is data. A host writes its own words for it.
@@ -571,9 +634,11 @@ A group that wants to decide first runs a flow (for example "Decision", §4.8) o
 
 | Part | Written by | Changes | Example |
 |---|---|---|---|
-| shapes, flows, views, role declarations | always inside a bundle: an installed one, or the space's local bundle when a member writes one by hand | with a new bundle version, or by edits to the local bundle the policy allows | `BUNDLE/SHAPE "Task"` |
-| policy versions | whoever `Policy.edit` reaches | new version per change, never edited | `POLICY ( … )` |
-| role grants | whoever `RoleGrant.create` reaches | `REVOKED_AT` written, never deleted | `ROLE_GRANT ( … )` |
+| shapes, flows, views, role slots | always inside a bundle: an installed one, or the space's local bundle when a member writes one by hand | with a new bundle version, or by edits to the local bundle the policy allows | `BUNDLE/SHAPE "Task"` |
+| policy versions | whoever `Policy.edit` reaches | new version per change, never edited | `POLICY ( … )`, a `core:Policy` |
+| roles | whoever `Role.create` reaches | name and hint edited; never deleted | `ROLE ( … )`, a `core:Role` |
+| role grants | whoever `RoleGrant.create` reaches | `REVOKED_AT` written, never deleted | `ROLE_GRANT ( … )`, a `core:RoleGrant` |
+| wirings | whoever `Wiring.edit` reaches | rewired; each version kept, like the policy | `WIRING ( … )`, a `core:Wiring` |
 | runs, proposals, votes, flow receipts and completion writes | members; a receipt and its writes by whoever minted it | grow; a run is reduced, never stored as state; a counted receipt is a ratchet | `RUN`, `VOTE`, `FLOW_RECEIPT` |
 | themes | a member (space theme) or the agent (own choice) | any time | `THEME ( … )` |
 | instances | members | any time the policy allows | a `Task` |
@@ -596,7 +661,7 @@ ASK ( PATTERN /CAN(AT=<node>, *<a: ACTION>, *<c: CLOSED>),
 
 - `AT` is any node: an instance, a run, a collection (`<channel-7>`: may I post here?), or the scope (may I create a Task? may I change the policy?).
 - The answer is for the caller. There is no `AS`. A bot gets its own answer, narrowed by its grant.
-- With `LIVE`, the scope sends a new answer when a vote, a role grant, the policy in force or the instance changes.
+- With `LIVE`, the scope sends a new answer when a vote, a role grant, a wiring, the policy in force or the instance changes.
 - `DESCRIBE ( AT <node> )` gives the node's shape, its runs and its `/CAN` in one answer.
 
 ### 7.2 The answer
@@ -623,7 +688,7 @@ CAN
     REASON ( KIND not-permitted )
 ```
 
-`REASON/KIND` is a refusal kind of the policy (§5.5) or of the flow (§4.5): `not-permitted`, `condition`, `frozen`, `unreadable`, `needs-agreement`, `wrong-state`, `requires` (with `MISSING <pattern>`), `level`, `grant`. An action `KIND complete` (`OP EMIT ( COMPLETE ( RUN <run> ) )`, with the completion `WRITES` it will sign) appears once the run is ready to complete (§4.6), for every caller the policy allows `F.complete` and each completion write. An operation with no consensus appears as `KIND start`: running it completes it. While the scope cannot read the rules yet, it answers `PENDING` instead of `ACTION` or `CLOSED`. `PENDING` is not a refusal: the answer may change by itself.
+`REASON/KIND` is a refusal kind of the policy (§5.5) or of the flow (§4.5): `not-permitted`, `condition`, `frozen`, `unreadable`, `needs-agreement`, `wrong-state`, `requires` (with `MISSING <pattern>`), `unwired` (with `SLOT "reviewer"`: the flow needs a role slot the space has not wired, §3.4), `level`, `grant`. An action `KIND complete` (`OP EMIT ( COMPLETE ( RUN <run> ) )`, with the completion `WRITES` it will sign) appears once the run is ready to complete (§4.6), for every caller the policy allows `F.complete` and each completion write. An operation with no consensus appears as `KIND start`: running it completes it. While the scope cannot read the rules yet, it answers `PENDING` instead of `ACTION` or `CLOSED`. `PENDING` is not a refusal: the answer may change by itself.
 
 ### 7.3 How the scope computes it
 
@@ -909,7 +974,7 @@ The scope keeps its own checks. A view that breaks out of the host still cannot 
 
 ## 10 · The bundle
 
-A bundle carries social DNA from one space to another. It carries **definitions**: what things are, how they move, which positions they need, and how they are shown. It does not carry what a group decided or did in its space.
+A bundle carries social DNA from one space to another. It carries **definitions**: what things are, how they move, which positions they need (as slots), and how they are shown. It does not carry what a group decided or did in its space.
 
 ### 10.1 In the bundle, and not
 
@@ -918,40 +983,52 @@ A bundle carries social DNA from one space to another. It carries **definitions*
 | shapes | yes | they say what the data is. Two spaces with the same shape read the same data |
 | flows and operations, with their `ON_COMPLETE WRITES` | yes | they are how the data moves. The writes belong to the completion that makes them |
 | views | yes | they are how the data is shown and used |
-| roles (declared: slug, name, meaning) | yes, the ones its flows and views need | a flow says `OF @REVIEWER`. The space must know what a reviewer is, to decide who gets the role |
+| role slots (`NEEDS_ROLE`: slot, hint) | yes, the ones its flows and views use | a flow says `OF @REVIEWER`. The space must know what the bundle means by it, to wire it to a role |
+| roles | no | a role is the group's position, an instance of `core:Role` in the space. Two bundles' `reviewer` slots may go to one role or two |
+| wirings | no | which role fills a slot, and which shapes and flows fill a bundle's needs, is the space's decision (§10.9) |
 | the space policy | no | it is the group's, per space, in versions, judged by who wrote it when. A bundle author cannot sign for a group. A bundle that changed it at install would bypass `Policy.edit` |
 | role grants | no | who holds a role is a decision of each space |
 | runs, proposals, votes, flow receipts | no | they are the live data of one space |
 | themes | no | a theme is chosen per space or per agent. Many bundles share one theme. A view may name one (`THEME_REF`) |
 | instances | no, except `SEED` | the data of a space. `SEED` is starter content, written by whoever creates the space |
 
-So the line between bundle and space is the line between definition and the rest. Everything Part A defines (shapes, roles, flows, views) lives in a bundle inside the perspective; a space's hand-made definitions live in its local bundle (§0). Policy, grants, runs, themes and instances sit next to the bundles, never in one.
+So the line between bundle and space is the line between definition and the rest. Everything Part A defines (shapes, role slots, flows, views) lives in a bundle inside the perspective; a space's hand-made definitions live in its local bundle (§0). Roles, grants, policy, wirings, runs, themes and instances sit next to the bundles, never in one.
 
 ### 10.2 The tree
 
 ```
 BUNDLE {PROVENANCE ( AUTHOR <did>, TIME …, COVERS tree, COVERED <cid>, PROOF ( … ) )}
-  HEADER ( NAME "Tasks", VERSION "1.2.0", ?SUPERSEDES <address>, ?DESCRIPTION, ?ICON, ?LICENSE )
+  HEADER ( NAME "Tasks", VERSION "1.2.0", NAMESPACE <https://coasys.org/sdna/task#>,
+           ?SUPERSEDES <address>, ?DESCRIPTION, ?ICON, ?LICENSE )
   SYMBOLS ( *SYMBOL ( NAME, IRI ) )
-  *SHAPE  *ROLE  *FLOW  *VIEW
+  *SHAPE  *NEEDS_ROLE  *FLOW  *VIEW
   *SEED ( ON create-space, <EMIT trees> )
   ?NEEDS
 ```
 
 | Part | Pattern |
 |---|---|
-| bundle | `/BUNDLE(HEADER, SYMBOLS, *SHAPE, *ROLE, *FLOW, *VIEW, *SEED, ?NEEDS)` |
+| bundle | `/BUNDLE(HEADER, SYMBOLS, *SHAPE, *NEEDS_ROLE, *FLOW, *VIEW, *SEED, ?NEEDS)` |
 | a view of a level | `/BUNDLE/VIEW(ROLE=view, <n: NAME>)` |
-| every role a flow names | `/BUNDLE/FLOW/%<r: @*>` |
+| every role slot a flow names | `/BUNDLE/FLOW/%<r: @*>` |
+| every anchor a shape declares | `/BUNDLE/SHAPE/%<a: ANCHOR>` |
 | every component a view uses | `/BUNDLE/VIEW/%<c: COMPONENT_REF>` |
 
-A bundle validator refuses a bundle that has a `POLICY`, `ROLE_GRANT`, `RUN` or `THEME` child, a flow that names a role the bundle does not declare (except `admin` and `MEMBER`), a `TRANSITION` with writes, or completion `WRITES` that touch `POLICY`, `ROLE` or `ROLE_GRANT`.
+A bundle validator refuses a bundle that:
+
+- has a `POLICY`, `ROLE`, `ROLE_GRANT`, `WIRING`, `RUN` or `THEME` child;
+- has a flow or view that names a slot the bundle does not declare with `NEEDS_ROLE` (except `@MEMBER` and `@ADMIN`), or two `NEEDS_ROLE` with one `SLOT`;
+- has a `TRANSITION` with writes, or completion `WRITES` to an instance of a core shape (§3.1);
+- has a shape whose root anchor, or a property's or relation's anchor, is under the core namespace `core:`. A bundle cannot make its data a governance record;
+- gives two symbols of one shape the same anchor.
 
 ### 10.3 Symbols and names
 
-- Each symbol has an IRI. The bundle reads as RDF: the base node is the subject, the symbol the predicate, the subtree the object.
-- Names inside the bundle (`"Task"`, `"Delivery"`, `"reviewer"`) are relative to the bundle's address. `<bundle address>#Task` names the shape from outside.
-- **Role slugs are the exception.** The policy names roles by slug, per space. Two bundles that declare `reviewer` declare the same role in a space. If their `HINT`s differ, the install screen shows both.
+- Each symbol has an anchor, an IRI (spec.md §3.7). The bundle reads as RDF: the base node is the subject, the symbol the predicate, the subtree the object.
+- `NAMESPACE` is the bundle's namespace `N` for default anchors (§2.1). It SHOULD be an IRI its author controls. Without it, `N` is `<bundle language>:<cid of the first version>#`, so the derived anchors stay the same across versions that name it in `SUPERSEDES`.
+- Names inside the bundle (`"Task"`, `"Delivery"`, `"reviewer"`) are local aliases. `<bundle address>#Task` names the definition from outside; the anchor of the shape names the class.
+- **Meaning goes by anchor, not by name.** Two bundles that both name a shape `Task` share nothing unless their anchors match. Two that give different names to one anchor read the same data.
+- **Role slots are local.** `SLOT "reviewer"` means nothing outside its bundle until the space wires it (§10.9). Two bundles' `reviewer` slots do not collide.
 
 ### 10.4 Needs: languages, components, profiles, bundles
 
@@ -966,6 +1043,7 @@ NEEDS
 ```
 
 - A runtime or host checks `NEEDS` against a walk of the bundle. The walk wins: a list the author writes is a claim.
+- A `BUNDLE` need names what this bundle uses of the other (a shape, a flow) by its name there. Which installed bundle fills it is wired by the space (§10.9). Where the anchors already match, the wiring is found without a person.
 - A missing `LANGUAGE` or `BUNDLE` refuses the install: `REFUSAL ( KIND not-supported, WHAT "NEEDS/LANGUAGE" )`.
 - A missing `COMPONENT` with a `FALLBACK` installs; the install screen says so.
 - `CAPABILITY` groups are shown to the person in plain words at install. The person grants them.
@@ -975,7 +1053,7 @@ NEEDS
 - A bundle is an expression in a **bundle language**. Its address is `<bundle language>:<cid of the canonical encoding of the tree>`. One address is exactly one version.
 - Publish: `RESOLVE ( PUT ( LANGUAGE <bundle language>, VALUE <BUNDLE> ) )`. Fetch: `RESOLVE ( GET <address> )`.
 - **Text file.** A bundle travels as a UTF-8 file in the tree notation, ending in `.sdna`. JSON is an import and export form. The CID is over the canonical encoding, not the text.
-- **Version** is semver over meaning. Patch: views, hints. Minor: added parts (an optional property, a state, a transition, a role, a view). Major: removed or stricter parts (a required property, a removed state, a stricter consensus rule).
+- **Version** is semver over meaning. Patch: views, hints. Minor: added parts (an optional property, a state, a transition, a role slot, a view). Major: removed or stricter parts (a required property, a removed state, a stricter consensus rule, a changed anchor).
 - **`SUPERSEDES`** points to the previous version. Two versions that supersede the same one are a fork. A scope shows both.
 - Instances carry no bundle version. Data written under 1.1 is found by 1.2 if its structure fits.
 
@@ -995,8 +1073,8 @@ Parts added later (a view a group adds) are statements of their own authors.
 ### 10.7 Install and upgrade
 
 ```
-EMIT ( INSTALL ( BUNDLE <address>, ?DISPLAY ours|theirs ) )
-→ RECEIPT ( ID <installation>, ROLES_NEW ( *SLUG ), ROLES_UNHELD ( *SLUG ) )
+EMIT ( INSTALL ( BUNDLE <address>, ?DISPLAY ours|theirs, ?WIRE ( *SLOT ( NAME, ROLE <role> ) ) ) )
+→ RECEIPT ( ID <installation>, UNWIRED ( *SLOT ), ROLES_UNHELD ( *SLUG ) )
 | REFUSAL ( KIND not-permitted, ACTION "Bundle.install" )
 | REFUSAL ( KIND not-supported, WHAT "NEEDS/LANGUAGE" )
 | REFUSAL ( KIND invalid,       WHAT "BUNDLE/FLOW/ON_COMPLETE/WRITES" )
@@ -1007,14 +1085,14 @@ EMIT ( UNINSTALL ( BUNDLE <address> ) )
 DESCRIBE → DESCRIPTION ( SOCIAL_DNA ( *INSTALLED ( BUNDLE, VERSION, BY, AT ) ), CAPABILITY "CAN", … )
 ```
 
-- Install writes the shapes, roles, flows and views into the scope's social DNA, each with the bundle as its source.
-- Install writes **no** policy version and **no** grant. A new space is governed by the open policy (§5.6) until the group writes one. A space that has a policy keeps it.
-- `ROLES_NEW` lists the roles the space did not have. `ROLES_UNHELD` lists roles that nobody holds. A flow that needs `@REVIEWER` cannot move until somebody holds it. A host shows this after install, with the way to grant roles.
+- Install writes the shapes, role slots, flows and views into the scope's social DNA, each with the bundle as its source.
+- Install writes **no** policy version, **no** role and **no** grant. With `WIRE`, it also writes a `Wiring` (§10.9), and is then judged as `Wiring.edit` as well. A new space is governed by the open policy (§5.6) until the group writes one. A space that has a policy keeps it.
+- `UNWIRED` lists the slots no role fills yet. `ROLES_UNHELD` lists wired roles that nobody holds. A flow that needs `@REVIEWER` cannot move until the slot is wired and somebody holds that role. A host shows both after install, with the way to wire slots (the social DNA editor) and grant roles. A host MAY offer to wire a slot to a role with the same slug, or to create that role; it is still the group's write.
 - An action of a new shape or flow is covered by the wildcards of the policy in force, until the group names it. So a new bundle is as open as the policy already is, and no more.
-- On upgrade, the person is asked only about what is new: new needs, new capability groups, new roles.
-- Uninstall removes the social DNA. It does not remove instances, runs, grants or policy versions.
+- On upgrade, the person is asked only about what is new: new needs, new capability groups, new slots. Existing wirings stay.
+- Uninstall removes the social DNA. It does not remove instances, runs, roles, grants, wirings or policy versions.
 
-**Suggested policy.** A bundle author who wants to say how the bundle is meant to be governed writes it in the `HINT` of the roles and flows. A suggested policy tree that the group can adopt is open question 5 (§13).
+**Suggested policy.** A bundle author who wants to say how the bundle is meant to be governed writes it in the `HINT` of the slots and flows. A suggested policy tree that the group can adopt is open question 5 (§13).
 
 ### 10.8 Views as statements, and editing them
 
@@ -1025,6 +1103,28 @@ EMIT ( UPDATE ( INSTANCE <view>, SET ( BODY … ), IF_VERSION <v> ) )
 ```
 
 `IF_VERSION` makes the write fail with `REFUSAL ( KIND already-exists, WHAT "UPDATE/IF_VERSION" )` if somebody else saved first. Editing a view is the action `View.edit`, judged like any other.
+
+### 10.9 Wiring bundles
+
+A bundle names what it needs by its own local names: role slots (§3.4), and the shapes and flows of other bundles (`NEEDS/BUNDLE`, §10.4). The space says what fills each of them. That is the **wiring**, an instance of the core shape `Wiring` (anchor `core:Wiring`), one per installed bundle:
+
+```
+WIRING                                                    {by:did:carol, at:T2, level:signed}
+  BUNDLE <tasks 1.2.0>
+  SLOT  ( NAME "reviewer", ROLE <role-maintainer> )        a Role instance of the space
+  SLOT  ( NAME "lead",     ROLE <role-admin> )
+  NEED  ( NAME "Comment",  SHAPE <comments 2.0>#Comment )  another bundle's shape
+  NEED  ( NAME "Review",   FLOW  <reviews 1.0>#Review )    another bundle's flow
+```
+
+- The wiring lives in the space, outside every bundle. A bundle never ships one.
+- It is made at install (`WIRE`, §10.7) or later in the **social DNA editor**, the host's screen for it. Making or changing it is the governance action `Wiring.edit` (§5.3).
+- It is kept in versions like the policy. A test of `@SLOT` at time `T` uses the wiring in force at `T` (§3.4), so rewiring does not change who counted for an earlier vote.
+- A slot may be wired to any `Role`, including `admin`. Several slots, from one bundle or many, may be wired to one role.
+- A `NEED` is filled by a shape or flow of an installed bundle. The editor proposes matches by anchor (§2.1): a shape whose root anchor is the one the need expects fills it without a choice. A need with no match is listed, like an unwired slot.
+- An unwired slot matches nobody; an unfilled need makes the parts that use it fail with `unwired` (§7.2). Nothing is guessed.
+
+---
 
 ---
 
@@ -1054,10 +1154,10 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 
 ### 12.1 AD4M
 
-1. **No space policy in the executor.** `rust-executor/src/perspectives/` has no policy, no permission and no write judgement. Every link a member can sign is accepted. *Change:* add the policy of §5 to the perspective: `Policy`, `Role`, `RoleGrant` as SHACL classes; `policy_in_force` as of a time; `judge` on every write path (`add_links`, `link_mutations`, class instance writes). Run We's policy conformance vectors against it. A failed read refuses with `unreadable`.
+1. **No space policy in the executor.** `rust-executor/src/perspectives/` has no policy, no permission and no write judgement. Every link a member can sign is accepted. *Change:* add the policy of §5 to the perspective: the core shapes `Role`, `RoleGrant`, `Policy`, `Wiring` (§3.1) as SHACL classes with fixed `core:` anchors, recognised by `target_class`; `policy_in_force` as of a time; `judge` on every write path (`add_links`, `link_mutations`, class instance writes). Run We's policy conformance vectors against it. A failed read refuses with `unreadable`.
 2. **`flow_actions` does not check who may act.** `rust-executor/src/mcp/tools/flows.rs:399` returns `available_transitions(&flow, &instance.current_state)`: every transition out of the current state, for every caller. It checks no role, no guard and no policy. *Change:* replace it with `/CAN` (§7): the policy judgement, `BY`, `GUARD`, `REQUIRES`, and `COUNTS` for votes, per caller, with reasons.
 3. **Consensus is a threshold only.** `ConsensusRule { n, fromRole }` in `rust-executor/src/perspectives/shacl_parser.rs:332` counts distinct accepting DIDs. *Change:* add `RATIO`, `MAJORITY`, `EVERY`, `NO_VETO`, `ALL_OF`, `ANY_OF` (§4.4). Count rejects as well as accepts.
-4. **Roles in time: already close.** `rust-executor/src/perspectives/flow_instance/roles/mod.rs` and `roles/window.rs` judge a vote's `fromRole` as of the vote's own timestamp, and revoke by a signed tombstone, never by deletion. This is §3.3. *Change:* use one grant record for flows and the policy. AD4M's role is any class a `ModelQuery` matches, revoked by a `ROLE_GRANT_REVOKED_PREDICATE` link (`flow_instance/atom.rs`). We's is a `RoleGrant` with `revokedAt`. Pick one; this draft uses `ROLE_GRANT` with `REVOKED_AT`.
+4. **Roles in time: already close.** `rust-executor/src/perspectives/flow_instance/roles/mod.rs` and `roles/window.rs` judge a vote's `fromRole` as of the vote's own timestamp, and revoke by a signed tombstone, never by deletion. This is §3.3. *Change:* use one grant record for flows and the policy: the core `RoleGrant` shape (§3.2). Today AD4M's role is any class a `ModelQuery` matches, revoked by a `ROLE_GRANT_REVOKED_PREDICATE` link (`flow_instance/atom.rs`). So a flow's `fromRole` may name any class, and the scope cannot tell a grant from any other record that holds a DID. Replace that with the core `RoleGrant` anchor; read `fromRole` as a role slot of the flow's bundle, resolved through the space's `Wiring` (§10.9). Old flows whose `fromRole` names a class can be read as a slot wired to it, until migrated.
 5. **Flow receipts exist and fit; completion writes do not.** `rust-executor/src/perspectives/flow_instance/receipt/` already has the anchor of §4.6. `FlowReceipt::mint` (`receipt/mint.rs:45`) derives the terminal state by refolding the carried read-set and refuses any other state. The URI is derived from the content. "Anyone may mint", and duplicate mints are benign (`receipt/mod.rs`, "Anyone may mint"). Completion is a ratchet. `verify_receipt` re-checks signatures, the DNA hash and the fold, and `flow_valid_outputs` (`produced.rs`) fails closed. What differs: AD4M's receipt does not write. Its `outputs` are instances that exist before completion, bound by an `outputs_hash` the final edge's voters sign. Identical twins collapse by URI, and differing twins "sit side by side". `FlowTransition.actions: Vec<AD4MAction>` (`shacl_parser.rs:466`) is stored as `ad4m://transitionActions` (`:795`, `:1509`; `core/src/shacl/SHACLFlow.ts:846`), but no code path on `dev` runs it. Every flow-instance test uses `"actions": []`. *Change:*
    - Move the actions from transitions to `ON_COMPLETE` on the flow.
    - Let `mint` write them in the same batch as the receipt, signed by the minter, each with a `DERIVED_FROM` link to the receipt, and judged by the policy for the minter.
@@ -1066,7 +1166,8 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
    - Keep `outputs`/`outputs_hash` for flows whose outputs exist before completion (role grants via `producedByFlow`).
    - Read old `transitionActions` on a final edge as `ON_COMPLETE`, and refuse them on other edges.
 6. **Operations are one-step flows.** Shapes carry `constructor_actions` and `destructor_actions` (`shacl_parser.rs:40,44`). Other multi-write actions have no declared form. *Change:* add `OPERATION` as short for a one-step flow (§4.7). With no consensus, run and mint happen in one call. Keep constructors as the `create` of a shape. `flow_actions` (item 2) becomes `/CAN`, with `complete` once a run is ready.
-7. **No bundle.** There is no bundle tree, no bundle language and no `INSTALL` in the executor. SDNA is added per class (`add_flow`, `add_model`). *Change:* add `INSTALL`/`UNINSTALL` of a bundle (§10.7), judged as `Bundle.install`, with the validator of §10.2.
+7. **Anchors: already there for properties, a default rule is missing.** A SHACL shape has `target_class` (`shacl_parser.rs:33`) and each property a `path` (`:94`): the root anchor and the predicate anchor of §2.1. Relations have a `path` too. The shape URI defaults to `{namespace}{ClassName}Shape` (`:27`). *Change:* none to the model. Write `ANCHOR` as `target_class` and `path`; derive a missing `path` by §2.1 (`N` + shape + `.` + name) instead of each SDK's own rule; let the type index find instances by `target_class` and required `path`s, and drop any extra marker link where one is used to find instances.
+8. **No bundle.** There is no bundle tree, no bundle language and no `INSTALL` in the executor. SDNA is added per class (`add_flow`, `add_model`). *Change:* add `INSTALL`/`UNINSTALL` of a bundle (§10.7), judged as `Bundle.install`, with the validator of §10.2.
 
 ### 12.2 We
 
@@ -1076,7 +1177,9 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 4. **Agreement is beside the policy.** The `needs-agreement` rule and `AGREEMENT_FIELDS` (`docs/architecture/space-policy.md`, "A task's agreement") guard a task's state with fields on `TaskState` (`approvals`, `approverKind`). *Change:* express agreement as a flow with a consensus rule (§4.4). `needs-agreement` stays as the refusal for a direct write into such a state.
 5. **No flow actions in the policy.** We's actions are per record type (`T.create`, `T.edit`, …). *Change:* add `F.start`, `F.t.propose`, `F.t.vote`, `F.complete` and the `F.*` wildcard (§5.2) to the profile and the vectors.
 6. **No `Bundle.install` action.** Installing a bundle is not judged by the policy. *Change:* add it as a governance action.
-7. **Bundles declare no roles.** A bundle cannot say which roles its workflows need, and install does not report unheld roles. *Change:* add `roles` (slug, name, hint) to the bundle manifest and the install report of §10.7.
+7. **Role and RoleGrant are already record types.** `Role` (`packages/entities/src/manifest/Role.ts`: `slug`, `name`, `description`) and `RoleGrant` (`manifest/RoleGrant.ts`: `role` as a slug, `agent`, `revokedAt`, never deleted) are core entities, and `Policy`, `Role`, `RoleGrant` are the protected set (`src/operations/values.ts:34`, `PROTECTED_ENTITIES`). This is §3.1 almost as is. *Change:* (a) recognise them by anchor instead of the `we://flag` predicate each carries (`flag: { predicate: 'we://flag', value: 'we://role_grant' }`, the same for `we://role` and `we://policy`); (b) give them the `core:` anchors; (c) `RoleGrant.role` is a slug, here a relation to the `Role` instance: keep the slug as the stable key or move to the relation; (d) add `Wiring` to the protected set.
+8. **Bundles declare no role slots and nothing is wired.** A bundle cannot say which roles its workflows need, and install does not report them. *Change:* add `needsRoles` (slot, hint) to the bundle manifest, a `Wiring` record, a wiring step in install and in the social DNA editor, and `UNWIRED` in the install report (§10.7).
+9. **Instances are found by flag.** Every core entity carries a `we://flag` link with a fixed value, and queries look for it. *Change:* find instances by class anchor and required predicates (§2.2). The flag can stay as a redundant link during migration; it is not part of the shape.
 
 ---
 
@@ -1087,7 +1190,7 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 3. **Judging at the statement's own moment.** Grants, votes and policy versions are judged by the time in their provenance. The writer chooses it, so a demoted agent can backdate. We's policy spec has the same open question. Causal position (what the writer had seen) fixes it, and needs the statement to name it.
 4. **Policy changes through a flow.** A flow's completion writes may not touch `Policy`. A group that adopts a new policy by a "Decision" flow still needs one agent with `Policy.edit` to write it. Should a flow's completion be allowed to hold `Policy.edit` when the policy names that flow?
 5. **Suggested policy in a bundle.** A bundle cannot carry policy. Should it carry a `SUGGESTED_POLICY` that the install screen offers and the group adopts with `Policy.edit`?
-6. **Role slug collisions.** Two bundles that declare `reviewer` with different meanings share one role. Namespaced slugs, or a mapping at install?
+6. **Default wiring.** Slots are local and wired by the space (§10.9), so two bundles' `reviewer` never collide. Should a host wire a slot to a role with the same slug without asking, or always ask? And should a bundle be able to suggest a well-known role anchor for a slot?
 7. **Completion writes that exist before completion.** AD4M binds outputs that already exist (`outputs_hash`); this draft writes them at completion. Should a flow be able to declare both?
 8. **Advisory votes.** Should a vote that does not count be offered at all? This draft offers it with `COUNTS ( NO )` and lets the view decide.
 9. **Richer conditions.** `WHEN` holds equality only, as in We. A Semtrex pattern would serve queries, guards and policy with one grammar, and changes the judgement.
@@ -1097,5 +1200,7 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 13. **Host module actions.** Some host actions are not data (open a board, export a transcript). Here they are `CALL`s on a profile. Should each be a profile member with a versioned name, or a language?
 14. **Localisation.** Proposal: `TEXT ( LANG "en" "…", LANG "de" "…" )` wherever a literal stands, and `$locale`. Not specified.
 15. **Component languages.** What is the tree form of a component itself? A component may need code, which then lives in a language the host trusts.
-16. **Bundle dependencies.** Version ranges across bundles, and two installed bundles that define the same `CLASS` differently.
+16. **Bundle dependencies.** Version ranges across bundles, and two installed bundles that give the same anchor different structures (one says `title` is required, the other not). Which `VALIDATE` wins at the write?
 17. **Pagination of `/CAN`** for nodes with many proposals.
+18. **Default anchors and renames.** A derived anchor changes when a name changes (§2.1). Should a new version have to write the old anchor out, or should `SUPERSEDES` carry a rename map?
+19. **Wiring through a flow.** A wiring is kept in versions and judged like the policy. Should a wiring change be able to go through a flow, as open question 4 asks for the policy?
