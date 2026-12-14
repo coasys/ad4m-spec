@@ -1,6 +1,6 @@
 # Social DNA and Social DNA bundles, in agent-centric semantic trees
 
-<p class="sub"><b>Working draft 3.1.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
+<p class="sub"><b>Working draft 3.2.</b> Not final. The notation is not parsed by any tool yet. 14 Dec 2026.</p>
 
 This document specifies **social DNA**: the shapes, roles, flows, policy, themes and views that make a shared space work. Part A describes social DNA as it lives in a perspective. Part B says which parts a **social DNA bundle** carries from one perspective to another, and which stay in the space.
 
@@ -15,39 +15,38 @@ PERSPECTIVE (a space)
   BUNDLE *         installed social DNA: definitions only          §10
     SHAPE *          what things are                        §2
     ROLE *           named positions, and their meaning     §3
-    FLOW *           how things move, who must agree,       §4
-                     and what is written when they move
+    OPERATION *      named sets of writes an agent runs     §4.1
+    FLOW *           how things move, who must agree;       §4.2
+                     reads only, names the operations
     VIEW *           how things are shown and used          §9
   ── the space's own parts, outside every bundle ──
   POLICY *         who may write what (versions)            §5   per space
   ROLE_GRANT *     who holds a role, from when to when      §3   live data
-  RUN *            a flow on one instance: proposals,       §4.5 live data
-                   votes, receipts
   THEME *          how things look                          §8   per space / per agent
   instances        the data itself                               live data
 ```
 
-Every definition lives in a bundle. A space that makes a shape, role, flow or view by hand writes it into its own **local bundle**: a bundle with the space as author, which every space has and which is never installed from elsewhere. It can be published later like any other bundle (§10.5). The space's own parts (policy, grants, runs, themes, instances) never live in a bundle.
+Every definition lives in a bundle. A space that makes a shape, role, operation, flow or view by hand writes it into its own **local bundle**: a bundle with the space as author, which every space has and which is never installed from elsewhere. It can be published later like any other bundle (§10.5). The space's own parts (policy, grants, themes, instances, votes among them) never live in a bundle.
 
 The parts have one job each. They meet at the scope:
 
 1. **Shapes** say what a thing is. A view reads things through shapes. A flow moves things of a shape.
 2. **Roles** name positions in the space. **Grants** say who holds them, and from when until when.
-3. **Flows** say how a thing moves from state to state, what must be true first, who must agree, and which **writes** happen when it moves.
+3. **Operations** are named sets of writes an agent runs and signs. **Flows** say how a thing moves from state to state: what must exist for each move, and which operation writes it. A flow writes nothing.
 4. **The policy** says who may make which write. It is held per space, in versions, and the group changes it.
-5. **The scope** runs all of them. It judges every write by the policy and the flows.
+5. **The scope** runs all of them. It judges every write by the policy, and reduces each flow from what was written.
 6. **`/CAN`** is the scope's answer to "what can I do here, now?" (§7).
 7. **Views** show data (ASK with patterns) and offer the actions `/CAN` gives. A view holds no rule. **Themes** say how views look.
-8. **A bundle** carries shapes, roles, flows and views to another space (§10).
+8. **A bundle** carries shapes, roles, operations, flows and views to another space (§10).
 
 ```
                                                     ┌ BUNDLE * ─────────────────────┐
-                                                    │ SHAPE  ROLE  FLOW  VIEW       │
+                                                    │ SHAPE ROLE OPERATION FLOW VIEW│
                                                     └──────────────┬────────────────┘
      VIEW ──ASK pattern, LIVE──────────────►  SCOPE  ◄─────────────┘
-       │                                        │    ◄── POLICY, ROLE_GRANT, RUN, instances (the space's own)
+       │                                        │    ◄── POLICY, ROLE_GRANT, instances (the space's own)
        │                                        │        THEME (space / agent) ──► styles views; no bundle
-       ├──ASK /CAN(AT=<node>) ─────────────────►│  computes from flows + policy + grants
+       ├──ASK /CAN(AT=<node>) ─────────────────►│  computes from operations, flows, policy, grants
        │◄── ACTION ( NAME, OP … ) ──────────────┤
        └──EMIT <OP with holes filled> ─────────►│  judges again, writes, signs
 ```
@@ -58,7 +57,7 @@ A host (We, the Coasys app, a Moss tool, an AI agent) is only the thing in betwe
 
 # Part A · Social DNA in a perspective
 
-Part A defines each part as it lives in a perspective. The definitions (shapes §2, role declarations §3.1, flows §4, views §9) always live inside a `BUNDLE` in the perspective: an installed one, or the space's local bundle for what the space makes by hand. Their patterns read `/BUNDLE/SHAPE`, `/BUNDLE/FLOW`, and so on; this part writes them short. The space's own parts (grants §3.2, runs §4.5, the policy §5, themes §8, instances) sit beside the bundles.
+Part A defines each part as it lives in a perspective. The definitions (shapes §2, role declarations §3.1, operations and flows §4, views §9) always live inside a `BUNDLE` in the perspective: an installed one, or the space's local bundle for what the space makes by hand. Their patterns read `/BUNDLE/SHAPE`, `/BUNDLE/FLOW`, and so on; this part writes them short. The space's own parts (grants §3.2, the policy §5, themes §8, instances) sit beside the bundles.
 
 ## 1 · Base
 
@@ -133,7 +132,7 @@ SHAPE
 
 ## 3 · Roles
 
-A role is a named position in a space: `admin`, `reviewer`, `steward`, `muted`. The policy (§5) and the flows (§4) name roles. Grants say who holds them.
+A role is a named position in a space: `admin`, `reviewer`, `steward`, `muted`. The policy (§5) and the flow requirements (§4) name roles. Grants say who holds them.
 
 ### 3.1 Declaring a role
 
@@ -187,99 +186,121 @@ The time of a statement is the time in its provenance. The writer chooses it. Op
 
 ---
 
-## 4 · Flows
+## 4 · Operations and flows
 
-A flow says how an instance moves. It is a state machine. Its guards and consensus rules are patterns over the scope. Its transitions, and its completion, carry **WRITES**: the ordinary instance writes (create, update, delete, add, remove) that happen when the flow moves.
+Two parts work in tandem. An **operation** writes. A **flow** does not write: it says which states an instance moves through, and what must exist for each move. The writes that make a move true come from operations, and the flow names them.
 
-### 4.1 The definition
+### 4.1 Operations
+
+An operation is a named set of ordinary instance writes. They are the same writes a host makes today (AD4M model create, update, delete; collection add, remove), as `EMIT` trees with holes:
+
+```
+OPERATION
+  NAME   "approve"
+  FOR    /TASK                                   the instance it runs on: $this
+  HINT   "Approve finished work."
+  PARAM  ( NAME "text", TYPE string )
+  GUARD  $this/PR
+  WRITES (
+    CREATE ( SHAPE "Approval", TASK $this ),
+    CREATE ( SHAPE "Changelog", TEXT $param/text, ON $this ) )
+```
+
+| Part | Meaning |
+|---|---|
+| `NAME` | the name in this bundle |
+| `FOR` | the instances it runs on. No `FOR`: it runs on the scope |
+| `PARAM` | a value the caller gives: `PARAM ( NAME, TYPE, ?REQUIRED )`. Read as `$param/<name>` |
+| `GUARD` | a pattern that must match when it runs (§4.3) |
+| `WRITES` | the writes: `CREATE`, `UPDATE`, `DELETE`, `ADD`, `REMOVE`, with holes `$this`, `$self`, `$param/…` |
+
+Run it:
+
+```
+EMIT ( RUN ( OPERATION "approve", ON <task-1>, PARAMS ( TEXT "…" ) ) )
+→ RECEIPT ( WROTE ( *<address> ) )
+```
+
+Rules:
+
+- **Who writes.** The agent who runs the operation authors and signs every write, as one batch. There is no other author: no derived statement, no `$run`.
+- **All or nothing.** If one write is refused, none land.
+- **Judged like any write.** The policy judges each write as if that agent had made it alone (We: [space-policy.md, "Operations and the write check"](https://github.com/coasys/we/blob/dev/docs/architecture/space-policy.md)). An operation can do nothing its caller could not do one write at a time. It is a convenience and a name, not a permission.
+- **No governance writes.** `WRITES` MUST NOT touch `POLICY`, `ROLE` or `ROLE_GRANT`. A bundle validator refuses it; the scope refuses it again at run time.
+- **Closed list.** `WRITES` may only touch `$this`, its relations, and new instances. A reader can tell what an operation may write before it runs.
+
+A vote is an operation too:
+
+```
+OPERATION
+  NAME   "vote on approval"
+  FOR    /TASK
+  PARAM  ( NAME "value", ONE_OF ( accept, reject, abstain ), REQUIRED )
+  WRITES (
+    DELETE ( %VOTE(ON=$this, MOVE="approve"){by:$self} ),
+    CREATE ( SHAPE "Vote", ON $this, MOVE "approve", VALUE $param/value ) )
+```
+
+### 4.2 Flows
+
+A flow says how an instance moves. It is a state machine over what operations wrote. It writes nothing.
 
 ```
 FLOW
   NAME         "Delivery"
-  FOR          /TASK                      the instances it runs on
+  FOR          /TASK
   HINT         "From idea to merged work."
   STATE ( NAME "todo",        INITIAL )
   STATE ( NAME "in progress" )
-  STATE ( NAME "review",      REQUIRES /TASK(PR) )
+  STATE ( NAME "review" )
   STATE ( NAME "done",        FINAL )
-  STATE ( NAME "dropped",     FINAL )
   TRANSITION ( NAME "start",   FROM "todo",        TO "in progress",
-               BY @MEMBER,
-               WRITES ( UPDATE ( INSTANCE $this, SET ( ASSIGNEE $self ) ) ) )
+               REQUIRES $this/ASSIGNEE,
+               SATISFIED_BY "assign" )
   TRANSITION ( NAME "submit",  FROM "in progress", TO "review",
-               BY $this/ASSIGNEE )
+               REQUIRES $this/PR{by:$this/ASSIGNEE},
+               SATISFIED_BY "link PR" )
   TRANSITION ( NAME "approve", FROM "review",      TO "done",
-               CONSENSUS ( AT_LEAST 2, OF @REVIEWER ) )
-  TRANSITION ( NAME "drop",    FROM *,             TO "dropped",
-               CONSENSUS ( ALL_OF ( AT_LEAST 1, OF @LEAD ), NO_VETO ( OF @MEMBER ) ) )
-  ON_COMPLETE ( STATE "done",
-               WRITES ( UPDATE ( INSTANCE $this, SET ( DONE_AT $met_at ) ) ) )
+               REQUIRES AT_LEAST 2, OF @REVIEWER, IN $this/VOTE(MOVE="approve"),
+               SATISFIED_BY "vote on approval" )
 ```
 
 | Part | Meaning |
 |---|---|
 | `STATE` | a state. One is `INITIAL`. `FINAL` states have no way out |
-| `REQUIRES` on a state | a guard: the instance must match this pattern to enter the state |
-| `TRANSITION` | an allowed move with a `NAME`, `FROM` (a state or `*`) and `TO` |
-| `BY` | who may propose the move |
-| `GUARD` on a transition | a pattern over the scope that must match when the move is taken |
-| `PARAM` on a transition | a value the proposer gives: `PARAM ( NAME, TYPE, ?REQUIRED )`. Read as `$param/<name>` |
-| `CONSENSUS` | who must agree before the move is taken. No `CONSENSUS`: the proposal alone takes it |
-| `WRITES` on a transition | the writes that land when the move is taken (§4.6) |
-| `ON_COMPLETE` | the writes that run when the run enters a `FINAL` state, optionally only a named one |
+| `TRANSITION` | a move with a `NAME`, `FROM` (a state or `*`) and `TO` |
+| `REQUIRES` | the **requirement**: a Semtrex pattern over the scope. The move is taken when it first matches |
+| `SATISFIED_BY` | the operation or operations whose writes can make the requirement match: `SATISFIED_BY ( "a", "b" )` |
 
-### 4.2 Requirements and guards
+A flow has no `WRITES`, no `ON_COMPLETE`, no `PROPOSAL` and no run author. `SATISFIED_BY` is what lets a host say: *this is a flow; to complete this step, run operation X.* It is a pointer, not a check: a write that makes the requirement match moves the flow whichever operation made it.
 
-A requirement is a Semtrex pattern. It is run against the scope with these names bound:
+### 4.3 Requirements and guards
+
+A requirement, and an operation's `GUARD`, is a Semtrex pattern run against the scope with these names bound:
 
 | Name | Bound to |
 |---|---|
-| `$this` | the instance the run is on |
-| `$run` | the run tree |
-| `$self` | the agent who proposes or votes |
-| `$param` | the proposal's parameters |
+| `$this` | the instance |
+| `$self` | the agent who runs the operation (in `GUARD` and `WRITES`) |
+| `$param` | the operation's parameters |
 | `$scope` | the scope |
-| `$met_at` | the time the move is taken (in `WRITES` only) |
-
-Examples:
 
 ```
-REQUIRES /TASK(PR)                                         the task has a PR link
-REQUIRES /TASK(ASSIGNEE)                                   somebody is assigned
-GUARD    $this/COMMENTS/COMMENT{by:@REVIEWER}              a reviewer commented
-GUARD    NONE $scope/%TASK(PARENT=$this, ~STATE="done")    no open subtask
-GUARD    $this/PR{level>=verified}                         the PR link is verified
+REQUIRES $this/PR                                         the task has a PR link
+REQUIRES $this/COMMENTS/COMMENT{by:@REVIEWER}             a reviewer commented
+REQUIRES NONE $scope/%TASK(PARENT=$this, ~STATE="done")    no open subtask
+REQUIRES $this/PR{level>=verified}                        the PR link is verified
 ```
 
-`NONE p` holds when `p` has no match. `ALL ( p, q )` and `ANY ( p, q )` combine guards.
+`NONE p` holds when `p` has no match. `ALL ( p, q )` and `ANY ( p, q )` combine them. Provenance clauses (§1.2) say who must have written what: `{by:@REVIEWER}` is an author who held the role at the time of that statement (§3.3).
 
-`BY` is a short form of a guard on the proposer: `BY @MEMBER` is `GUARD $self{by:@MEMBER}`.
+### 4.4 Consensus rules are requirements over signed votes
 
-**When guards are checked.** A guard is checked when a proposal is made **and** when the run is reduced (§4.5). If the instance stops matching before the consensus is met, the move is not taken.
-
-### 4.3 Votes are signed statements
-
-A run is filled with statements. Each is a tree with the author's provenance:
-
-```
-PROPOSAL ( RUN <run-1>, TRANSITION "approve", ?PARAMS, ?RATIONALE "…" )  {by:did:carol, at:T1, level:signed}
-VOTE     ( PROPOSAL <p-1>, VALUE accept )                                {by:did:alice, at:T2, level:signed}
-VOTE     ( PROPOSAL <p-1>, VALUE reject )                                {by:did:dan,   at:T3, level:signed}
-```
-
-- `VALUE` is `accept`, `reject`, `abstain` or `withdrawn`.
-- The proposal is also an `accept` vote by the proposer.
-- An agent's last vote on a proposal counts. `withdrawn` takes a vote back.
-- Only votes at level `signed` or higher count, unless the flow says `MIN_LEVEL hosted`.
-- Votes are never deleted, like grants. The run is reduced from all of them.
-
-### 4.4 Consensus rules
-
-A consensus rule is a test over the votes on one proposal. Each form below is a short name for a Semtrex count. `V` stands for the votes on the proposal: `$run/PROPOSAL(ID=$p)/VOTE`.
+A vote is an instance a vote operation wrote, signed by its author (§4.1). A consensus rule is a requirement: a count over those votes. `V` stands for the votes the rule names (`IN $this/VOTE(MOVE="approve")`).
 
 | Form | Meaning | As a pattern count |
 |---|---|---|
-| `AT_LEAST n, OF who` | quorum: n distinct agents of `who` accept | `count( V(VALUE=accept){by:who, distinct:by} ) >= n` |
+| `AT_LEAST n, OF who` | n distinct agents of `who` accept | `count( V(VALUE=accept){by:who, distinct:by} ) >= n` |
 | `RATIO r, OF who` | a share of `who` accepts | `count(accept by who) >= r × holders(who)` |
 | `MAJORITY, OF who` | more of `who` accept than reject | `count(accept by who) > count(reject by who)` |
 | `EVERY, OF who` | every holder of `who` accepts | `count(accept by who) = holders(who)` |
@@ -287,166 +308,78 @@ A consensus rule is a test over the votes on one proposal. Each form below is a 
 | `ALL_OF ( r1, r2 … )` | every rule holds | and |
 | `ANY_OF ( r1, r2 … )` | one rule holds | or |
 
-`who` is a role (`@REVIEWER`), `@MEMBER`, an agent (`"did:…"`), `$this/ASSIGNEE`, or a pattern that captures agents.
+- An agent's last vote counts. Only votes at level `signed` or higher count, unless the rule says `MIN_LEVEL hosted`.
+- A vote counts only if its author matched `who` **at the time of the vote** (§3.3). A reviewer whose grant is revoked after voting: the vote still counts. An agent granted the role after voting: a new vote counts.
+- `holders(who)`, for `RATIO` and `EVERY`, is taken at the time the rule is tested, at each vote in time order.
+- A consensus rule writes nothing. Who writes the *outcome* of a decision (a `DONE_AT`, an adopted text) is not designed yet (§4.7).
 
-**Who counts, and when.** A vote counts only if its author matched `who` **at the time of the vote** (§3.3). This is the same rule as the policy in force: a statement is judged by the roles held when it was written.
+### 4.5 The state of a flow, and how it is reduced
 
-- A reviewer whose grant is revoked after voting: the vote still counts.
-- An agent granted the role after voting: the earlier vote does not count. A new vote counts.
-- `holders(who)`, for `RATIO` and `EVERY`, is the number of agents who hold `who` at the time the rule is tested. The rule is tested at each vote, in time order (§4.5).
+The state of a flow on an instance is never stored. Every peer reduces it from the statements it holds. Two peers with the same statements MUST get the same state.
 
-There is no time window. A proposal stays open until it is met, or another move leaves its `FROM` state. A deadline is an open question (§13).
+1. Start in the `INITIAL` state, at the time the instance was created.
+2. In the current state `S`, take every transition with `FROM S` (or `FROM *`).
+3. For each, find the earliest time its `REQUIRES` matches over the statements up to that time.
+4. Take the transition that matches earliest. Ties: by target state name, then by transition name.
+5. Move to its `TO` state, and repeat from step 2 with times after the move only.
+6. Stop when no transition matches. That is the state.
 
-**Two worked rules.**
-
-Two reviewers, and no veto by the lead:
-
-```
-CONSENSUS ( ALL_OF ( AT_LEAST 2, OF @REVIEWER ), NO_VETO ( OF @LEAD ) )
-```
-
-Two thirds of all members, with verified votes only:
+Because the state is computed from what exists, a withdrawn vote or a deleted PR link can move it back. Nothing is undone: the flow wrote nothing.
 
 ```
-CONSENSUS ( RATIO 0.67, OF @MEMBER )
-MIN_LEVEL verified
+ASK ( PATTERN /FLOW_STATE(INSTANCE=<task-1>, FLOW="Delivery", <s: STATE>, *<t: TRANSITION>), LIVE )
+→ MATCHES ( MATCH ( s ( STATE "review" ),
+    t ( TRANSITION ( NAME "approve", STATUS open, SATISFIED_BY "vote on approval",
+                     COUNT ( ACCEPT 1, REJECT 0, NEED 2 ) ) ) ) )
 ```
 
-### 4.5 Runs, and how a run is reduced
+`STATUS` is `open` or `met` (with `MET_AT`). There are no run, proposal or receipt statements: the history of a flow is the reduction over the signed writes, and a view can ask for the times each move was met.
 
-A **run** is a flow on one instance, filled with statements from many agents. No agent owns it. Every peer reduces it from the statements it holds. Two peers with the same statements MUST get the same state.
+A write is judged by the policy only (§5.4). A flow refuses nothing. A shape or policy that wants to forbid a direct write into a state uses the `needs-agreement` refusal (§5.5).
 
-```
-RUN                                         {by:did:carol, at:T0}
-  FLOW     <Delivery>
-  INSTANCE <task-1>
-  PROPOSAL ( ID p-0, TRANSITION "start" )   {by:did:carol, at:T0}
-  PROPOSAL ( ID p-1, TRANSITION "submit" )  {by:did:carol, at:T1}
-  PROPOSAL ( ID p-2, TRANSITION "approve" ) {by:did:carol, at:T2}
-    VOTE ( VALUE accept )                   {by:did:alice, at:T3}
-    VOTE ( VALUE accept )                   {by:did:bob,   at:T4}
-```
-
-Reduction:
-
-1. Start in the `INITIAL` state, at the time of the `RUN` statement.
-2. In the current state `S`, take every proposal whose transition has `FROM S` (or `FROM *`).
-3. For each, find the **time it is met**: the time of the earliest vote after which its guards match and its consensus rule holds over the votes up to that time.
-4. Take the proposal that is met earliest. Ties: by time, then by target state name, then by proposal ID.
-5. The transition's `WRITES` land at that time (§4.6). Move to its `TO` state. If `TO` is `FINAL`, the `ON_COMPLETE` `WRITES` land too. A used proposal is not used again.
-6. Repeat from step 2, with times after the move only.
-7. Stop when no proposal is met. That state is the **state of the run**.
-
-The state is never stored. If a vote is withdrawn, the reduction runs again, and the run can move back. The writes of an undone move are undone the same way (§4.6).
-
-Ask for the state:
-
-```
-ASK ( PATTERN /RUN(INSTANCE=<task-1>, <s: STATE>, *<p: PROPOSAL>), LIVE )
-→ MATCHES ( MATCH ( INSTANCE <run-1>, SHAPE "RUN",
-    s ( STATE "done" ),
-    p ( PROPOSAL ( ID p-2, TRANSITION "approve", STATUS met, MET_AT T4,
-                   COUNT ( ACCEPT 2, REJECT 0, NEED 2 ) ) ) ) )
-```
-
-`STATUS` is `open`, `met`, `superseded` (another move left the state first) or `blocked` (a guard fails).
-
-Start a run, propose, vote:
-
-```
-EMIT ( CREATE ( RUN ( FLOW "Delivery", INSTANCE <task-1> ) ) )      → RECEIPT ( ID <run-1> )
-EMIT ( PROPOSE ( RUN <run-1>, TRANSITION "approve", ?PARAMS, ?RATIONALE ) ) → RECEIPT ( ID <p-2> )
-EMIT ( VOTE ( PROPOSAL <p-2>, VALUE accept ) )                        → RECEIPT
-```
-
-Each is a write. The policy judges it first (§5.4), then the flow:
-
-| Refusal | When |
-|---|---|
-| `not-permitted`, `condition`, `unreadable` … | the policy refuses the write (§5.5) |
-| `wrong-state` | no such move from the run's current state |
-| `requires` | a `BY`, `GUARD` or `REQUIRES` does not match. `WHAT` points to the pattern |
-
-A vote from an agent who does not match `who` is **not** refused. It is stored and does not count (§7.2 shows this as `COUNTS ( NO )`).
-
-**Receipts.** When a move is taken, the scope gives each peer the same derived statement:
-
-```
-FIRED ( RUN <run-1>, TRANSITION "approve", PROPOSAL <p-2>, MET_AT T4, TO "done",
-        WROTE ( *<address> ) )                       {by:$run, derived_from:(p-2, votes)}
-```
-
-A view asks for `/FIRED(RUN=<run-1>)` to show history. Runs, proposals, votes and receipts are the live data of a space. They are never in a bundle.
-
-### 4.6 Writes
-
-`WRITES` is not a new kind of thing. It is a list of the same instance writes a host makes today (AD4M model create, update, delete; collection add, remove), as ordinary `EMIT` trees (`CREATE`, `UPDATE`, `DELETE`, `ADD`, `REMOVE`) with holes such as `$this`, `$param/…` and `$met_at`. A transition carries them; `ON_COMPLETE` carries them for the end of the run:
-
-```
-TRANSITION ( NAME "approve", FROM "review", TO "done",
-  CONSENSUS ( AT_LEAST 2, OF @REVIEWER ),
-  WRITES (
-    UPDATE ( INSTANCE $this, SET ( DONE_AT $met_at ) ),
-    CREATE ( SHAPE "Changelog", TEXT $param/text, ON $this ) ) )
-```
-
-Rules:
-
-- **Who writes.** With no `CONSENSUS`, the proposer makes the writes in one batch, signed by the proposer. With `CONSENSUS`, the writes are **derived statements**: their author is `$run`, they are `DERIVED_FROM ( PROPOSAL, *VOTE )`, and each peer computes them in the reduction. Their level is the lowest level among the votes that met the rule. If the run moves back, they are gone.
-- **All or nothing.** If one write is refused, none land, and the move is not taken.
-- **Judged like any write.** Each write is judged by the policy as if the proposer had made it alone (We: [space-policy.md, "Operations and the write check"](https://github.com/coasys/we/blob/dev/docs/architecture/space-policy.md)). For a derived write, the policy is judged for the proposer, at `$met_at`. A flow's `WRITES` can do nothing its proposer could not do one write at a time.
-- **No governance writes.** `WRITES` MUST NOT touch `POLICY`, `ROLE` or `ROLE_GRANT`. A bundle validator refuses it; the scope refuses it again at run time. Changing the rules stays an act on its own.
-- **Closed list.** `WRITES` may only touch `$this`, its relations, and new instances. A reader can tell what a flow may write before it runs.
-
-### 4.7 One-step flows
-
-A write of several trees that needs no states is a **one-step flow**: no `STATE`, one `TRANSITION` with no `FROM` and no `TO`. Running it is proposing it. With no `CONSENSUS`, it runs at once:
-
-```
-FLOW
-  NAME   "Vote in poll"
-  FOR    /POLL
-  TRANSITION ( NAME "vote",
-    PARAM  ( NAME "option", TYPE address, REQUIRED ),
-    BY     @MEMBER,
-    GUARD  $this/OPTION(ID=$param/option),
-    WRITES (
-      DELETE ( %POLL_VOTE(POLL=$this){by:$self} ),
-      CREATE ( SHAPE "PollVote", POLL $this, OPTION $param/option ) ) )
-```
-
-```
-EMIT ( PROPOSE ( FLOW "Vote in poll", ON <poll-1>, TRANSITION "vote", PARAMS ( OPTION <o> ) ) )
-→ RECEIPT ( FIRED ( … ) )
-```
-
-A one-step flow leaves no run. Its receipt is the `FIRED` statement. We has this today as declared operations; here they are one-step flows whose `WRITES` are the same record writes (§12.2).
-
-### 4.8 Worked example: a decision with a veto
+### 4.6 Worked example: a decision with a veto
 
 ```
 FLOW
   NAME "Decision"
   FOR  /PROPOSAL_DOC
-  STATE ( NAME "draft", INITIAL )
-  STATE ( NAME "open",  REQUIRES /PROPOSAL_DOC(TEXT, SUMMARY) )
-  STATE ( NAME "adopted", FINAL )
+  STATE ( NAME "draft",    INITIAL )
+  STATE ( NAME "open" )
+  STATE ( NAME "adopted",  FINAL )
   STATE ( NAME "rejected", FINAL )
-  TRANSITION ( NAME "open",   FROM "draft", TO "open", BY $this{by:^} )
+  TRANSITION ( NAME "open",   FROM "draft", TO "open",
+               REQUIRES $this(TEXT, SUMMARY, OPENED{by:^}),   SATISFIED_BY "open for vote" )
   TRANSITION ( NAME "adopt",  FROM "open",  TO "adopted",
-               CONSENSUS ( ALL_OF ( RATIO 0.5, OF @MEMBER ), NO_VETO ( OF @STEWARD ) ) )
+               REQUIRES ALL_OF ( RATIO 0.5, OF @MEMBER ), NO_VETO ( OF @STEWARD ),
+                        IN $this/VOTE(MOVE="adopt"),
+               SATISFIED_BY "vote on adoption" )
   TRANSITION ( NAME "reject", FROM "open",  TO "rejected",
-               CONSENSUS ( ANY_OF ( MAJORITY, OF @MEMBER ), ( AT_LEAST 1, OF @STEWARD ) ) )
-  ON_COMPLETE ( STATE "adopted",
-               WRITES ( UPDATE ( INSTANCE $this, SET ( ADOPTED_AT $met_at ) ) ) )
+               REQUIRES ANY_OF ( MAJORITY, OF @MEMBER ), ( AT_LEAST 1, OF @STEWARD ),
+                        IN $this/VOTE(MOVE="reject"),
+               SATISFIED_BY "vote on rejection" )
 ```
 
-`$this{by:^}` means: the author of the instance. A space has 6 members. Erin holds `steward`. Alice opens the document on Monday.
+`{by:^}` means: the author of the instance. A space has 6 members. Erin holds `steward`. Alice opens the document on Monday.
 
-1. On Monday Alice proposes "adopt". By Tuesday, 3 members accept: half of 6. But the steward has not voted, and `NO_VETO` is still true, so "adopt" is met on Tuesday, at the third vote.
-2. Suppose instead Erin rejects "adopt" on Monday evening, before the third vote. `NO_VETO` fails. "adopt" is not met. Her reject is not a vote on "reject": a vote is on one proposal.
-3. Erin proposes "reject". It is met at once (`AT_LEAST 1, OF @STEWARD`). The run ends in "rejected".
-4. Suppose Erin's `steward` grant was revoked on Monday at noon, before her reject. Her reject then does not count as a steward's. `NO_VETO` holds, and "adopt" is met on Tuesday.
+1. By Tuesday, 3 members run "vote on adoption" with `accept`: half of 6. No steward has rejected, so "adopt" is met on Tuesday, at the third vote.
+2. Suppose instead Erin votes `reject` on adoption on Monday evening. `NO_VETO` fails, and "adopt" is not met.
+3. Erin runs "vote on rejection" with `accept`. `AT_LEAST 1, OF @STEWARD` holds at once. The flow is in "rejected".
+4. Suppose Erin's `steward` grant was revoked on Monday at noon, before her vote. Her reject then does not count as a steward's, and "adopt" is met on Tuesday.
+
+Each vote was written by its voter, signed, and judged by the policy as that voter's own write. The flow only reads them.
+
+### 4.7 Flows: still to design
+
+This draft keeps flows to what works today: a flow reads, operations write. Three things are left open on purpose.
+
+- **Who authors a consensus outcome.** When "adopt" is met, something may need to be written: `ADOPTED_AT`, the adopted text, a changelog entry. Options:
+  - *derived and recomputable:* each peer computes the outcome from the votes; it is a statement with no single author, `DERIVED_FROM` the votes, and goes away if the votes change (the wd3.1 model);
+  - *the last voter signs:* the operation of the vote that meets the rule also writes the outcome, signed by that voter and judged by the policy for that voter;
+  - *anyone may write it once met:* an ordinary operation whose `GUARD` is the met requirement.
+- **Derived writes in general.** Whether a flow may ever write, and if so who signs, what level the result has, and what happens when the flow moves back.
+- **Deadlines.** A vote that closes, a proposal that expires. Options: a role held until a time; a clock statement the reduction reads; leave it to hosts.
+
+No option is chosen here.
 
 ---
 
@@ -463,7 +396,7 @@ POLICY ( FORMAT 1, ?FROZEN )                                   {by:did:carol, at
   PERMISSION ( ACTION "*.create",    BY ( MEMBER ),        EXCEPT ( ROLE "muted" ) )
   PERMISSION ( ACTION "*.delete",    BY ( AUTHOR, ROLE "moderator" ) )
   PERMISSION ( ACTION "Task.edit",   BY ( MEMBER ),        WHEN ( CHANGE ( ONLY ( "status" ) ) ) )
-  PERMISSION ( ACTION "Delivery.*",  BY ( MEMBER ) )
+  PERMISSION ( ACTION "*.run",       BY ( MEMBER ) )
   PERMISSION ( ACTION "Policy.edit", BY ( ROLE "admin" ) )
   PERMISSION ( ACTION "RoleGrant.create", BY ( ROLE "admin" ) )
   PERMISSION ( ACTION "RoleGrant.edit",   BY ( ROLE "admin" ) )
@@ -490,13 +423,13 @@ An action is a kind of write to instances of one shape. Nobody invents action na
 | Source | Actions |
 |---|---|
 | a shape `T` | `T.create`, `T.edit`, `T.delete`, `T.r.add`, `T.r.remove` (relation `r`) |
-| a flow `F` | `F.start` (create a run), `F.t.propose`, `F.t.vote` (transition `t`) |
+| an operation `O` | `O.run`. Each of its writes is judged as well, under its own action |
 | governance | `Policy.edit`, `Role.create`, `Role.edit`, `Role.delete`, `RoleGrant.create`, `RoleGrant.edit`, `RoleGrant.delete` |
 | the scope | `Bundle.install`, `Bundle.uninstall` |
 
 Every write to a `POLICY` (create, edit or delete) is the one action `Policy.edit`.
 
-**Wildcards.** `*` covers every action. `*.create`, `*.edit`, `*.delete` cover that write to every shape. `*.*.add`, `*.*.remove` cover every relation. `F.*` covers every action of flow `F`.
+**Wildcards.** `*` covers every action. `*.create`, `*.edit`, `*.delete` cover that write to every shape. `*.*.add`, `*.*.remove` cover every relation. `*.run` covers every operation.
 
 **Scope, not precedence.** An action named exactly is governed only by the permissions that name it. Once a policy names `Task.edit`, no wildcard says anything about editing a task. Every permission still only allows.
 
@@ -554,7 +487,7 @@ REFUSAL ( KIND condition,     ACTION "Task.edit", PERMISSION <address> )
 | `frozen` | the policy is frozen, and the write would change it |
 | `newer-format` | the policy is in a format this reader does not know |
 | `unreadable` | the policy versions, roles or grants could not be read. A failed read MUST NOT count as "no policy" |
-| `needs-agreement` | the write would move an instance into a flow state that needs consensus. Propose the move instead (§4.5) |
+| `needs-agreement` | the write would set by hand a field that a flow's consensus decides (We's agreement fields). Run the vote operation instead (§4.4) |
 
 A refusal is data. A host writes its own words for it.
 
@@ -578,7 +511,7 @@ ASK ( PATTERN /POLICY_IN_FORCE(<p: POLICY>), LIVE )      a derived tree, like /C
 
 `Policy.edit` is an ordinary permission. Whoever it reaches writes a new version. There is no second amendment mechanism.
 
-A group that wants to decide first runs a flow (for example "Decision", §4.8) on a draft of the new policy. When it is adopted, an agent whom `Policy.edit` reaches writes the version. The flow's `WRITES` do not write it (§4.6). The `FIRED` receipt of the decision is the record that the group agreed. Whether a flow may hold `Policy.edit` itself is open question 4 (§13).
+A group that wants to decide first runs a flow (for example "Decision", §4.6) on a draft of the new policy. When it is adopted, an agent whom `Policy.edit` reaches writes the version. No operation may write it (§4.1), and a flow writes nothing. The signed votes that met the rule are the record that the group agreed. Whether a met decision may ever stand in for `Policy.edit` is open question 4 (§13) and part of §4.7.
 
 ### 5.8 What the tree form adds and loses
 
@@ -588,7 +521,7 @@ A group that wants to decide first runs a flow (for example "Decision", §4.8) o
 | author and time of a version | `createdAt` and the record's creator | the node's provenance. The time is still the writer's choice, so the backdating problem is the same |
 | which permission failed | an index into the list | the permission's address. Stays valid when versions are compared |
 | signatures | from the backend, if any | each version is signed by its author. A peer can check who wrote it, not only when |
-| flow actions `F.t.propose`, `F.t.vote` | not in We's profile | added. They follow the same scope rule |
+| `O.run` | We judges an operation by its writes only | added as an optional gate: a space can name who may run an operation. The writes are still judged one by one |
 | `Bundle.install` | not in We's profile | added, as a governance action |
 | conditions | equality only | equality only. A Semtrex pattern in `WHEN` would be richer but would change the semantics. Left as We's open question |
 | lenient reading | defined on JSON | the same, on trees |
@@ -600,10 +533,10 @@ A group that wants to decide first runs a flow (for example "Decision", §4.8) o
 
 | Part | Written by | Changes | Example |
 |---|---|---|---|
-| shapes, flows, views, role declarations | always inside a bundle: an installed one, or the space's local bundle when a member writes one by hand | with a new bundle version, or by edits to the local bundle the policy allows | `BUNDLE/SHAPE "Task"` |
+| shapes, operations, flows, views, role declarations | always inside a bundle: an installed one, or the space's local bundle when a member writes one by hand | with a new bundle version, or by edits to the local bundle the policy allows | `BUNDLE/SHAPE "Task"` |
 | policy versions | whoever `Policy.edit` reaches | new version per change, never edited | `POLICY ( … )` |
 | role grants | whoever `RoleGrant.create` reaches | `REVOKED_AT` written, never deleted | `ROLE_GRANT ( … )` |
-| runs, proposals, votes, receipts | members, and derived by the scope | grow; reduced, never stored as state | `RUN`, `VOTE`, `FIRED` |
+| votes and other operation writes | the agent who runs the operation, signed | any time the policy allows; flow state is reduced from them, never stored | a `Vote` |
 | themes | a member (space theme) or the agent (own choice) | any time | `THEME ( … )` |
 | instances | members | any time the policy allows | a `Task` |
 
@@ -623,42 +556,52 @@ ASK ( PATTERN /CAN(AT=<node>, *<a: ACTION>, *<c: CLOSED>),
       ?LIVE )
 ```
 
-- `AT` is any node: an instance, a run, a collection (`<channel-7>`: may I post here?), or the scope (may I create a Task? may I change the policy?).
+- `AT` is any node: an instance, a collection (`<channel-7>`: may I post here?), or the scope (may I create a Task? may I change the policy?).
 - The answer is for the caller. There is no `AS`. A bot gets its own answer, narrowed by its grant.
 - With `LIVE`, the scope sends a new answer when a vote, a role grant, the policy in force or the instance changes.
-- `DESCRIBE ( AT <node> )` gives the node's shape, its runs and its `/CAN` in one answer.
+- `DESCRIBE ( AT <node> )` gives the node's shape, the state of its flows and its `/CAN` in one answer.
 
 ### 7.2 The answer
+
+The UI sees **one list** of things it can do. Every entry is an operation: a declared one (§4.1), or the plain write of a shape (`create`, `edit`, `delete`, `add`, `remove`), which is an operation of one write. An entry that moves a flow says which step.
 
 ```
 CAN
   AT    <node>
-  STATE "review"                                    if a run is on the node
   ACTION
-    NAME   "Delivery.approve.vote"
-    KIND   vote                                     create | edit | delete | add | remove
-                                                    | start | propose | vote
+    NAME   "vote on approval"
+    KIND   operation                                operation | create | edit | delete | add | remove
     LABEL  "approve"
-    FLOW   "Delivery", TRANSITION "approve", TO "done"
-    OP     EMIT ( VOTE ( PROPOSAL <p-2>, VALUE ?value ) )     a tree with holes
+    OP     EMIT ( RUN ( OPERATION "vote on approval", ON <task-1>, PARAMS ( VALUE ?value ) ) )
     PARAMS ( PARAM ( NAME "value", ONE_OF ( accept, reject, abstain ) ) )
-    COUNTS ( YES, ACCEPT 1, NEED 2 )                 whether my vote counts, and the tally
-    WRITES ( UPDATE ( INSTANCE <task-1>, SET ( DONE_AT ) ) )   the writes it may make
-    CONFIRM                                          the host asks before sending
-    BECAUSE ( PERMISSION <address>, TRANSITION <address> )
+    WRITES ( CREATE ( SHAPE "Vote", ON <task-1>, MOVE "approve" ) )   what it will write
+    FLOW   ( NAME "Delivery", STATE "review", TRANSITION "approve", TO "done",
+             COUNTS ( YES, ACCEPT 1, NEED 2 ) )     the step it moves, and whether my part counts
+    CONFIRM                                         the host asks before sending
+    BECAUSE ( PERMISSION <address> )
   CLOSED
     NAME   "Task.delete"
     REASON ( KIND not-permitted )
 ```
 
-`REASON/KIND` is a refusal kind of the policy (§5.5) or of the flow (§4.5): `not-permitted`, `condition`, `frozen`, `unreadable`, `needs-agreement`, `wrong-state`, `requires` (with `MISSING <pattern>`), `level`, `grant`. While the scope cannot read the rules yet, it answers `PENDING` instead of `ACTION` or `CLOSED`. `PENDING` is not a refusal: the answer may change by itself.
+| Child | Meaning |
+|---|---|
+| `OP` | a tree with holes. Filled and sent, it runs the operation |
+| `WRITES` | the writes it will make, with holes left open. Each was judged for the caller |
+| `FLOW` | if a flow names this operation in `SATISFIED_BY` for a transition out of the current state: the flow, its state, the transition, the target state. `COUNTS` says whether this caller's write can count toward the requirement, and the tally |
+| `CLOSED` / `REASON` | why an operation is not open |
+
+`REASON/KIND` is a refusal kind of the policy (§5.5), or `requires` (a `GUARD` does not match, with `MISSING <pattern>`), `level`, `grant`. While the scope cannot read the rules yet, it answers `PENDING` instead of `ACTION` or `CLOSED`. `PENDING` is not a refusal: the answer may change by itself.
+
+A view that wants "this is a flow; to finish this step, do X" groups the list by `FLOW/TRANSITION`. A view that wants plain buttons ignores `FLOW`. There is no second list for flows: a flow has nothing to run of its own.
 
 ### 7.3 How the scope computes it
 
-1. **Candidates.** From the shape of the node (`create`, `edit`, …), the runs on it (open transitions, open proposals), and the flows whose `FOR` it matches (`start`, and one-step flows).
-2. **Policy.** For each candidate: the judgement of §5.4 under the policy in force, with the caller's roles now. `WHEN` is folded into the `OP`: fields it forbids are left out of the holes.
-3. **Flow.** For flow candidates: the current state, `BY`, `GUARD`, `REQUIRES` of the target. Each of the transition's `WRITES` is judged too (§4.6).
-4. **Agent.** The grant of an agent acting for another, and level.
+1. **Candidates.** The plain writes of the node's shape, and every operation whose `FOR` matches the node.
+2. **Policy.** For each candidate: `O.run` if the policy names it, and each of its `WRITES`, judged by §5.4 under the policy in force, with the caller's roles now. `WHEN` is folded into the `OP`: fields it forbids are left out of the holes. One refused write closes the operation.
+3. **Guard.** The operation's `GUARD`, for the caller and the node.
+4. **Flow context.** For each flow on the node: its state (§4.5), the open transitions, and their `SATISFIED_BY`. Each named operation gets its `FLOW` child. `COUNTS` tests the requirement's `who` against the caller.
+5. **Agent.** The grant of an agent acting for another, and level.
 
 The open ones become `ACTION`, the rest `CLOSED`.
 
@@ -672,16 +615,17 @@ The open ones become `ACTION`, the rest `CLOSED`.
 
 ### 7.5 Worked example
 
-Run `<run-1>` of "Delivery" on `<task-1>` is in "review". Carol proposed "approve" (`p-2`). The policy is §5.1. Alice holds `reviewer`. Dan is a member. Erin is a member and holds `muted`.
+`<task-1>` is in "review" in "Delivery" (§4.2). Carol voted accept on approval. The policy is §5.1. Alice holds `reviewer`. Dan is a member. Erin is a member and holds `muted`.
 
 Alice asks:
 
 ```
 ASK ( PATTERN /CAN(AT=<task-1>, *<a: ACTION>, *<c: CLOSED>) )
-→ CAN ( AT <task-1>, STATE "review",
-    ACTION ( NAME "Delivery.approve.vote", KIND vote, LABEL "approve",
-             OP EMIT ( VOTE ( PROPOSAL <p-2>, VALUE ?value ) ),
-             COUNTS ( YES, ACCEPT 1, NEED 2 ) ),
+→ CAN ( AT <task-1>,
+    ACTION ( NAME "vote on approval", KIND operation, LABEL "approve",
+             OP EMIT ( RUN ( OPERATION "vote on approval", ON <task-1>, PARAMS ( VALUE ?value ) ) ),
+             FLOW ( NAME "Delivery", STATE "review", TRANSITION "approve", TO "done",
+                    COUNTS ( YES, ACCEPT 1, NEED 2 ) ) ),
     ACTION ( NAME "Task.edit", KIND edit,
              OP EMIT ( UPDATE ( INSTANCE <task-1>, SET ( STATUS ?status ) ) ) ),
     ACTION ( NAME "Comment.create", KIND create,
@@ -691,11 +635,11 @@ ASK ( PATTERN /CAN(AT=<task-1>, *<a: ACTION>, *<c: CLOSED>) )
 
 `SET` has only a `STATUS` hole: `CHANGE ( ONLY ( "status" ) )` forbids the rest.
 
-Dan asks. Dan may vote, because `Delivery.*` reaches members. But his vote does not count toward `AT_LEAST 2, OF @REVIEWER`. So the action is open with `COUNTS ( NO, REASON ( KIND requires, MISSING @REVIEWER ) )`. A view can show "your vote is advisory" or hide the button.
+Dan asks. Dan may run "vote on approval": `*.run` and `Vote.create` reach members. But his vote does not count toward `AT_LEAST 2, OF @REVIEWER`. So the action is open with `FLOW ( …, COUNTS ( NO, REASON ( KIND requires, MISSING @REVIEWER ) ) )`. A view can show "your vote is advisory" or hide the button.
 
 Erin asks: `Comment.create` is `CLOSED ( REASON ( KIND not-permitted ) )`. The `EXCEPT ( ROLE "muted" )` takes her out of the only permission that covers it.
 
-Bob, a reviewer, votes accept. The rule is met. The run is in "done". Every `LIVE` `/CAN` on `<task-1>` gets a new answer without the vote action.
+Bob, a reviewer, runs "vote on approval" with `accept`. The requirement matches. The flow is in "done". Every `LIVE` `/CAN` on `<task-1>` gets a new answer: the vote operation has no `FLOW` child any more.
 
 ---
 
@@ -848,11 +792,11 @@ Button ( LABEL <a/LABEL>,
 Where actions come from:
 
 ```
-EACH ( PATTERN /CAN(AT=$task, *<a: ACTION(KIND={"vote","propose"})>), AS a,
+EACH ( PATTERN /CAN(AT=$task, *<a: ACTION(FLOW)>), AS a,
        Button ( LABEL <a/LABEL>, ON ( EVENT click, DO ( SEND <a/OP> ) ) ) )
 ```
 
-- Create, edit and delete of a record, flow starts, moves and votes all come as `ACTION`s of `/CAN`. A view picks the ones it wants and decides how to show them.
+- Create, edit and delete of a record, operations, and the operations that move a flow (votes among them) all come as `ACTION`s of `/CAN`. A view picks the ones it wants and decides how to show them.
 - A view MAY build an EMIT itself, but the scope checks it like any other. The view then loses the reasons and the live update. A validator SHOULD warn.
 
 ### 9.7 Components, catalogs and profiles
@@ -944,16 +888,17 @@ A bundle carries social DNA from one space to another. It carries **definitions*
 | Part | In a bundle | Why |
 |---|---|---|
 | shapes | yes | they say what the data is. Two spaces with the same shape read the same data |
-| flows, with their `WRITES` | yes | they are how the data moves. The writes belong to the transitions and completions that make them |
+| operations | yes | they are the named writes a space offers. An agent runs them; the policy judges each write |
+| flows | yes | they say how the data moves and which operations move it. They write nothing |
 | views | yes | they are how the data is shown and used |
 | roles (declared: slug, name, meaning) | yes, the ones its flows and views need | a flow says `OF @REVIEWER`. The space must know what a reviewer is, to decide who gets the role |
 | the space policy | no | it is the group's, per space, in versions, judged by who wrote it when. A bundle author cannot sign for a group. A bundle that changed it at install would bypass `Policy.edit` |
 | role grants | no | who holds a role is a decision of each space |
-| runs, proposals, votes, receipts | no | they are the live data of one space |
+| votes and every other operation write | no | they are the live data of one space |
 | themes | no | a theme is chosen per space or per agent. Many bundles share one theme. A view may name one (`THEME_REF`) |
 | instances | no, except `SEED` | the data of a space. `SEED` is starter content, written by whoever creates the space |
 
-So the line between bundle and space is the line between definition and the rest. Everything Part A defines (shapes, roles, flows, views) lives in a bundle inside the perspective; a space's hand-made definitions live in its local bundle (§0). Policy, grants, runs, themes and instances sit next to the bundles, never in one.
+So the line between bundle and space is the line between definition and the rest. Everything Part A defines (shapes, roles, operations, flows, views) lives in a bundle inside the perspective; a space's hand-made definitions live in its local bundle (§0). Policy, grants, themes and instances sit next to the bundles, never in one.
 
 ### 10.2 The tree
 
@@ -961,19 +906,19 @@ So the line between bundle and space is the line between definition and the rest
 BUNDLE {PROVENANCE ( AUTHOR <did>, TIME …, COVERS tree, COVERED <cid>, PROOF ( … ) )}
   HEADER ( NAME "Tasks", VERSION "1.2.0", ?SUPERSEDES <address>, ?DESCRIPTION, ?ICON, ?LICENSE )
   SYMBOLS ( *SYMBOL ( NAME, IRI ) )
-  *SHAPE  *ROLE  *FLOW  *VIEW
+  *SHAPE  *ROLE  *OPERATION  *FLOW  *VIEW
   *SEED ( ON create-space, <EMIT trees> )
   ?NEEDS
 ```
 
 | Part | Pattern |
 |---|---|
-| bundle | `/BUNDLE(HEADER, SYMBOLS, *SHAPE, *ROLE, *FLOW, *VIEW, *SEED, ?NEEDS)` |
+| bundle | `/BUNDLE(HEADER, SYMBOLS, *SHAPE, *ROLE, *OPERATION, *FLOW, *VIEW, *SEED, ?NEEDS)` |
 | a view of a level | `/BUNDLE/VIEW(ROLE=view, <n: NAME>)` |
 | every role a flow names | `/BUNDLE/FLOW/%<r: @*>` |
 | every component a view uses | `/BUNDLE/VIEW/%<c: COMPONENT_REF>` |
 
-A bundle validator refuses a bundle that has a `POLICY`, `ROLE_GRANT`, `RUN` or `THEME` child, a flow that names a role the bundle does not declare (except `admin` and `MEMBER`), or `WRITES` that touch `POLICY`, `ROLE` or `ROLE_GRANT`.
+A bundle validator refuses a bundle that has a `POLICY`, `ROLE_GRANT` or `THEME` child, a flow that names a role the bundle does not declare (except `admin` and `MEMBER`), a flow with `WRITES`, a `SATISFIED_BY` that names no operation of the bundle or its `NEEDS`, or an operation whose `WRITES` touch `POLICY`, `ROLE` or `ROLE_GRANT`.
 
 ### 10.3 Symbols and names
 
@@ -1027,7 +972,7 @@ EMIT ( INSTALL ( BUNDLE <address>, ?DISPLAY ours|theirs ) )
 → RECEIPT ( ID <installation>, ROLES_NEW ( *SLUG ), ROLES_UNHELD ( *SLUG ) )
 | REFUSAL ( KIND not-permitted, ACTION "Bundle.install" )
 | REFUSAL ( KIND not-supported, WHAT "NEEDS/LANGUAGE" )
-| REFUSAL ( KIND invalid,       WHAT "BUNDLE/FLOW/TRANSITION/WRITES" )
+| REFUSAL ( KIND invalid,       WHAT "BUNDLE/OPERATION/WRITES" )
 
 EMIT ( INSTALL ( BUNDLE <new>, REPLACES <old> ) )          upgrade
 EMIT ( UNINSTALL ( BUNDLE <address> ) )
@@ -1035,14 +980,14 @@ EMIT ( UNINSTALL ( BUNDLE <address> ) )
 DESCRIBE → DESCRIPTION ( SOCIAL_DNA ( *INSTALLED ( BUNDLE, VERSION, BY, AT ) ), CAPABILITY "CAN", … )
 ```
 
-- Install writes the shapes, roles, flows and views into the scope's social DNA, each with the bundle as its source.
+- Install writes the shapes, roles, operations, flows and views into the scope's social DNA, each with the bundle as its source.
 - Install writes **no** policy version and **no** grant. A new space is governed by the open policy (§5.6) until the group writes one. A space that has a policy keeps it.
 - `ROLES_NEW` lists the roles the space did not have. `ROLES_UNHELD` lists roles that nobody holds. A flow that needs `@REVIEWER` cannot move until somebody holds it. A host shows this after install, with the way to grant roles.
-- An action of a new shape or flow is covered by the wildcards of the policy in force, until the group names it. So a new bundle is as open as the policy already is, and no more.
+- An action of a new shape or operation is covered by the wildcards of the policy in force, until the group names it. So a new bundle is as open as the policy already is, and no more.
 - On upgrade, the person is asked only about what is new: new needs, new capability groups, new roles.
-- Uninstall removes the social DNA. It does not remove instances, runs, grants or policy versions.
+- Uninstall removes the social DNA. It does not remove instances, votes, grants or policy versions.
 
-**Suggested policy.** A bundle author who wants to say how the bundle is meant to be governed writes it in the `HINT` of the roles and flows. A suggested policy tree that the group can adopt is open question 5 (§13).
+**Suggested policy.** A bundle author who wants to say how the bundle is meant to be governed writes it in the `HINT` of the roles, operations and flows. A suggested policy tree that the group can adopt is open question 5 (§13).
 
 ### 10.8 Views as statements, and editing them
 
@@ -1058,10 +1003,10 @@ EMIT ( UPDATE ( INSTANCE <view>, SET ( BODY … ), IF_VERSION <v> ) )
 
 ## 11 · By receptor
 
-| Receptor | Shapes | Roles | Flows | Policy | Views | Bundle |
+| Receptor | Shapes | Roles | Operations and flows | Policy | Views | Bundle |
 |---|---|---|---|---|---|---|
-| **AGENT** | — | holds grants; gives grants to bots | signs proposals and votes | writes versions, if `Policy.edit` reaches it | is `$self`; grants capabilities at install | signs as author; installs |
-| **PERSPECTIVE** (scope) | checks writes; answers ASK | stores grants; answers `held` as of a time | reduces runs; makes their writes | works out the policy in force; judges every write; computes `/CAN` | stores views as statements | installs; answers DESCRIBE |
+| **AGENT** | — | holds grants; gives grants to bots | runs operations and signs their writes, votes among them | writes versions, if `Policy.edit` reaches it | is `$self`; grants capabilities at install | signs as author; installs |
+| **PERSPECTIVE** (scope) | checks writes; answers ASK | stores grants; answers `held` as of a time | judges each operation write; reduces flow state from what exists | works out the policy in force; judges every write; computes `/CAN` | stores views as statements | installs; answers DESCRIBE |
 | **LANGUAGE** | resolves `RESOLVE_VIA` values | — | — | — | holds components and themes | holds bundles |
 | **HOST** (not a receptor) | — | shows who holds what | — | shows refusals in its own words | draws views; passes signals; enforces §9.11 | shows the install screen |
 
@@ -1069,9 +1014,9 @@ EMIT ( UPDATE ( INSTANCE <view>, SET ( BODY … ), IF_VERSION <v> ) )
 
 1. The host loads the `VIEW` from the scope and checks `NEEDS` against what it has.
 2. For `EACH /TASK …`, it sends `ASK ( PATTERN …, LIVE )`. The scope answers with matches.
-3. For each card, it sends `ASK /CAN(AT=<task>, …), LIVE`. The scope runs flows and the policy in force, and answers with `ACTION`s.
-4. The person presses "approve". The host checks the gesture and sends the `OP`.
-5. The scope judges the write, stores the signed vote, reduces the run. It is now "done". The `WRITES` of "approve" land.
+3. For each card, it sends `ASK /CAN(AT=<task>, …), LIVE`. The scope judges operations by the policy in force, adds flow context, and answers with `ACTION`s.
+4. The person presses "approve" (the operation "vote on approval", shown as the step of "Delivery"). The host checks the gesture and sends the `OP`.
+5. The scope judges the write and stores the signed vote. The requirement of "approve" now matches, so the flow reduces to "done". Nothing else is written.
 6. Both LIVE asks get new answers. The card moves to the "done" column and the button goes away.
 
 ---
@@ -1083,20 +1028,20 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 ### 12.1 AD4M
 
 1. **No space policy in the executor.** `rust-executor/src/perspectives/` has no policy, no permission and no write judgement. Every link a member can sign is accepted. *Change:* add the policy of §5 to the perspective: `Policy`, `Role`, `RoleGrant` as SHACL classes; `policy_in_force` as of a time; `judge` on every write path (`add_links`, `link_mutations`, class instance writes). Run We's policy conformance vectors against it. A failed read refuses with `unreadable`.
-2. **`flow_actions` does not check who may act.** `rust-executor/src/mcp/tools/flows.rs:399` returns `available_transitions(&flow, &instance.current_state)`: every transition out of the current state, for every caller. It checks no role, no guard and no policy. *Change:* replace it with `/CAN` (§7): the policy judgement, `BY`, `GUARD`, `REQUIRES`, and `COUNTS` for votes, per caller, with reasons.
+2. **`flow_actions` does not check who may act.** `rust-executor/src/mcp/tools/flows.rs:399` returns `available_transitions(&flow, &instance.current_state)`: every transition out of the current state, for every caller. It checks no role, no guard and no policy. *Change:* replace it with `/CAN` (§7): one list of operations per caller, each with the policy judgement of its writes, its `GUARD`, and its flow context (the step it moves, `COUNTS` for votes), with reasons.
 3. **Consensus is a threshold only.** `ConsensusRule { n, fromRole }` in `rust-executor/src/perspectives/shacl_parser.rs:332` counts distinct accepting DIDs. *Change:* add `RATIO`, `MAJORITY`, `EVERY`, `NO_VETO`, `ALL_OF`, `ANY_OF` (§4.4). Count rejects as well as accepts.
 4. **Roles in time: already close.** `rust-executor/src/perspectives/flow_instance/roles/mod.rs` and `roles/window.rs` judge a vote's `fromRole` as of the vote's own timestamp, and revoke by a signed tombstone, never by deletion. This is §3.3. *Change:* use one grant record for flows and the policy. AD4M's role is any class a `ModelQuery` matches, revoked by a `ROLE_GRANT_REVOKED_PREDICATE` link (`flow_instance/atom.rs`). We's is a `RoleGrant` with `revokedAt`. Pick one; this draft uses `ROLE_GRANT` with `REVOKED_AT`.
-5. **Transition actions exist; completion writes do not.** `FlowTransition.actions: Vec<AD4MAction>` (`shacl_parser.rs:466`) already runs writes when a transition fires. These actions are already the ordinary instance writes. *Change:* name them `WRITES`, add `ON_COMPLETE ( … WRITES … )`, `PARAM` on transitions, judge each write by the policy for the proposer, all-or-nothing, and refuse writes to `Policy`, `Role`, `RoleGrant`.
-6. **One-step writes are shape actions.** Shapes carry `constructor_actions` and `destructor_actions` (`shacl_parser.rs:40,44`). Other multi-write actions have no declared form. *Change:* add one-step flows (§4.7). Keep constructors as the `create` of a shape.
+5. **Transition actions are stored, not run, and move to operations.** `FlowTransition.actions: Vec<AD4MAction>` (`shacl_parser.rs:466`) is written to `ad4m://transitionActions` and read back (`shacl_parser.rs:795`, `:1509`; `core/src/shacl/SHACLFlow.ts:846`), but no code path on `dev` runs them: the flow-instance tests all use `"actions": []`. So nothing depends on a flow writing. *Change:* move each transition's actions into a named `OPERATION` (§4.1), run by the caller as one signed batch and judged write by write; replace `actions` on the transition with `requires` (a pattern, today the consensus rule or a guard) and `satisfiedBy` (operation names). Add no `ON_COMPLETE`. Keep reading `transitionActions` for old flows, as an operation named after the transition.
+6. **Operations have no declared form beyond shapes.** Shapes carry `constructor_actions` and `destructor_actions` (`shacl_parser.rs:40,44`). *Change:* add `OPERATION` as its own SHACL part (name, `for` class, params, guard, actions), with an `operation_run` that judges each write. Keep constructors as the `create` of a shape. `flow_actions` (item 2) becomes `/CAN`: one list of operations with flow context.
 7. **No bundle.** There is no bundle tree, no bundle language and no `INSTALL` in the executor. SDNA is added per class (`add_flow`, `add_model`). *Change:* add `INSTALL`/`UNINSTALL` of a bundle (§10.7), judged as `Bundle.install`, with the validator of §10.2.
 
 ### 12.2 We
 
-1. **Operations are apart from flows.** Declared operations are their own part of a manifest (`packages/entities/CONVENTIONS.md`, "Declaring an operation"; `CORE_MANIFEST.operations`), registered per bundle (`packages/app-shell/src/shared/bundles/bundleOperations.ts`; `bundlePieces.ts:47`). Workflows are separate again (`docs/spec/workflows/`). *Change:* declared operations become one-step flows whose `WRITES` are the same record writes (§4.7), and workflow transitions carry `WRITES` too. The rules of space-policy.md, "Operations and the write check", carry over unchanged.
+1. **Flows reference operations via `SATISFIED_BY`.** Declared operations are already their own part of a manifest (`packages/entities/CONVENTIONS.md`, "Declaring an operation"; `CORE_MANIFEST.operations`), registered per bundle (`packages/app-shell/src/shared/bundles/bundleOperations.ts`; `bundlePieces.ts:47`), and judged write by write (space-policy.md, "Operations and the write check"). That is §4.1, unchanged. Workflows are separate (`docs/spec/workflows/`). *Change:* a workflow transition names the operations that satisfy it (`satisfiedBy`) and states its requirement as a pattern over what they write. Workflows write nothing themselves. The host's action list shows operations with the workflow step they move.
 2. **Themes travel in bundles.** `BundlePieces.themes` (`packages/app-shell/src/shared/bundles/bundlePieces.ts:40`), and the boot snapshot keeps installed themes per bundle (`bundles/bootSnapshot.ts:42`). *Change:* publish themes on their own. A bundle's views keep `themeId` as a suggestion (`docs/spec/template/README.md`, already "never a setting").
 3. **`can()` is judged in the host.** `packages/app-shell/src/shared/sources/can.ts` calls `canFrom` in `shared/spacePolicy.ts`. The write check is registered by the host (`createPolicyCheck`, `registerEntityWriteCheck`), not judged by the backend. The decision record says "Revisit when a backend can judge writes itself". *Change:* once AD4M item 1 lands, the AD4M backend judges, and `can()`/`why()` read `/CAN` from the scope. Keep the host's evaluator for draft policies passed in by a template.
-4. **Agreement is beside the policy.** The `needs-agreement` rule and `AGREEMENT_FIELDS` (`docs/architecture/space-policy.md`, "A task's agreement") guard a task's state with fields on `TaskState` (`approvals`, `approverKind`). *Change:* express agreement as a flow with a consensus rule (§4.4). `needs-agreement` stays as the refusal for a direct write into such a state.
-5. **No flow actions in the policy.** We's actions are per record type (`T.create`, `T.edit`, …). *Change:* add `F.start`, `F.t.propose`, `F.t.vote` and the `F.*` wildcard (§5.2) to the profile and the vectors.
+4. **Agreement is beside the policy.** The `needs-agreement` rule and `AGREEMENT_FIELDS` (`docs/architecture/space-policy.md`, "A task's agreement") guard a task's state with fields on `TaskState` (`approvals`, `approverKind`). *Change:* express agreement as a flow whose requirement is a consensus rule over signed votes (§4.4), satisfied by a vote operation. `needs-agreement` stays as the refusal for a direct write of those fields. Who writes the outcome is §4.7.
+5. **No operation action in the policy.** We's actions are per record type (`T.create`, `T.edit`, …), and an operation is judged only by its writes. *Change:* optionally add `O.run` and `*.run` (§5.2) to the profile and the vectors, so a space can narrow who runs an operation. Flows need no action: they write nothing.
 6. **No `Bundle.install` action.** Installing a bundle is not judged by the policy. *Change:* add it as a governance action.
 7. **Bundles declare no roles.** A bundle cannot say which roles its workflows need, and install does not report unheld roles. *Change:* add `roles` (slug, name, hint) to the bundle manifest and the install report of §10.7.
 
@@ -1104,13 +1049,13 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 
 ## 13 · Open questions
 
-1. **Deadlines.** This draft has no time windows. A flow that truly needs a deadline (a vote that closes, a proposal that expires) has no form. Options: a `deadline` as a role held until a time; a separate clock statement that the reduction reads; leave it to hosts. Not specified.
-2. **`EVERY` and `RATIO` with changing holders.** The count of holders is taken at the time the rule is tested. A grant revoked between two votes changes the threshold. Is that wanted, or should the count be taken at the proposal?
+1. **Flows: still to design** (§4.7). Who authors a consensus outcome, whether a flow may ever write, and deadlines. Options listed there; none chosen.
+2. **`EVERY` and `RATIO` with changing holders.** The count of holders is taken at the time the rule is tested. A grant revoked between two votes changes the threshold. Is that wanted, or should the count be taken at the first vote?
 3. **Judging at the statement's own moment.** Grants, votes and policy versions are judged by the time in their provenance. The writer chooses it, so a demoted agent can backdate. We's policy spec has the same open question. Causal position (what the writer had seen) fixes it, and needs the statement to name it.
-4. **Policy changes through a flow.** A flow's `WRITES` may not touch `Policy`. A group that adopts a new policy by a "Decision" flow still needs one agent with `Policy.edit` to write it. Should a flow's completion be allowed to hold `Policy.edit` when the policy names that flow?
+4. **Policy changes through a flow.** A flow writes nothing, and no operation may touch `Policy`. A group that adopts a new policy by a "Decision" flow still needs one agent with `Policy.edit` to write it. Should a met decision be allowed to stand in for `Policy.edit` when the policy names that flow?
 5. **Suggested policy in a bundle.** A bundle cannot carry policy. Should it carry a `SUGGESTED_POLICY` that the install screen offers and the group adopts with `Policy.edit`?
 6. **Role slug collisions.** Two bundles that declare `reviewer` with different meanings share one role. Namespaced slugs, or a mapping at install?
-7. **Undoing derived writes.** When a run moves back, the writes of the undone move go away. Is that right for writes that other agents built on?
+7. **Operations named by several flows.** One operation can satisfy steps in two flows on the same instance. `/CAN` then gives it two `FLOW` children. Is that enough for a view, or should an entry be per step?
 8. **Advisory votes.** Should a vote that does not count be offered at all? This draft offers it with `COUNTS ( NO )` and lets the view decide.
 9. **Richer conditions.** `WHEN` holds equality only, as in We. A Semtrex pattern would serve queries, guards and policy with one grammar, and changes the judgement.
 10. **Expression language.** A small inert expression language sits beside Semtrex for computed values (`EXPR "…"`). Should values be Semtrex and tree functions only?
@@ -1120,4 +1065,4 @@ Each item names what is there today (AD4M `dev` at `c1a4cbacd`, We `origin/dev`)
 14. **Localisation.** Proposal: `TEXT ( LANG "en" "…", LANG "de" "…" )` wherever a literal stands, and `$locale`. Not specified.
 15. **Component languages.** What is the tree form of a component itself? A component may need code, which then lives in a language the host trusts.
 16. **Bundle dependencies.** Version ranges across bundles, and two installed bundles that define the same `CLASS` differently.
-17. **Pagination of `/CAN`** for nodes with many proposals.
+17. **Pagination of `/CAN`** for nodes with many operations.
