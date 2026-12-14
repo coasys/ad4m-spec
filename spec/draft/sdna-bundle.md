@@ -4,7 +4,7 @@
 
 This document specifies **social DNA**: the shapes, roles, flows, policy, themes and views that make a shared space work. Part A describes social DNA as it lives in a perspective. Part B says which parts a **social DNA bundle** carries from one perspective to another, and which stay in the space.
 
-Everything here is a semantic tree or a Semtrex pattern over semantic trees, as in [spec.md](https://github.com/coasys/ad4m-spec/blob/sdna-bundle/spec/draft/spec.md) and [../API.md](https://github.com/coasys/ad4m-spec/blob/sdna-bundle/spec/API.md). A bundle carries no code.
+Everything here is a semantic tree or a Semtrex pattern over semantic trees, as in [spec.md](https://github.com/coasys/ad4m-spec/blob/main/spec/draft/spec.md) and [../API.md](https://github.com/coasys/ad4m-spec/blob/main/spec/API.md). A bundle carries no code.
 
 ---
 
