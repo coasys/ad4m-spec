@@ -43,6 +43,12 @@ export interface MossScopeOptions {
 
 interface Live { handle: string; ask: Tree; last: string }
 
+/** A declared operation (spec MOSS-CAN.md): an action a tool offers on its records.
+ *  `OPERATION( NAME, ON <shape>, ?REQUIRES <annotated Semtrex over the record>,
+ *              ?BY "anyone"|"author"|<did>…, ACTION( <UPDATE/DELETE op, INSTANCE implied> ) )` */
+export interface OpDef { name: string; on: string; requires?: string; by: string[]; action: Tree; owner: string; def: Tree }
+const M = { OP: 'SPEC_OPERATION', INV: 'SPEC_INVOCATION', DEF: 'SPEC_DEF', NAME: 'SPEC_NAME', INST: 'SPEC_INSTANCE', BY: 'SPEC_BY', IID: 'SPEC_IID' };
+
 export class MossSemtreeScope implements Scope {
   readonly catalog = new ShapeCatalog();
   readonly pool = new Map<string, Rec>();
@@ -55,6 +61,14 @@ export class MossSemtreeScope implements Scope {
   private clock: () => string;
   /** trees dropped while folding, with the reason (reported, not hidden) */
   readonly dropped: { source: string; why: string }[] = [];
+  /** operations declared on the bus by any tool, keyed `SHAPE/name` */
+  readonly ops = new Map<string, OpDef>();
+  /** invocations this scope (as owner) applied or refused */
+  readonly invocations: { id: string; name: string; instance: string; by: string; outcome: string }[] = [];
+  private seenInv = new Set<string>();
+  private meta?: Promise<void>;
+  /** operations seen before this scope DESCRIBEd their shape; read once it does */
+  private pendingOps: { def: Tree; owner: string }[] = [];
 
   constructor(private o: MossScopeOptions) {
     let tick = 0;
@@ -69,6 +83,7 @@ export class MossSemtreeScope implements Scope {
   }
 
   async send(sig: Tree): Promise<Tree> {
+    await this.ensureMeta();
     switch (sig.symbol) {
       case S.DESCRIBE: return this.describe();
       case S.EMIT: return this.emit(sig);
@@ -86,11 +101,11 @@ export class MossSemtreeScope implements Scope {
     const shapes = [...this.catalog.shapes.values()];
     const table = t(S.SYMBOL_TABLE, undefined, ...shapes.flatMap(s => [s.symbol, ...s.fields.keys()].map(x => t(S.SYMBOL, x))));
     return t(S.DESCRIPTION, undefined,
-      t(S.SOCIAL_DNA, undefined, table, ...shapes.map(s => cloneTree(s.def!))),
+      t(S.SOCIAL_DNA, undefined, table, ...shapes.map(s => cloneTree(s.def!)), ...[...this.ops.values()].map(o => cloneTree(o.def))),
       t(S.CAPABILITIES, undefined,
         t(S.PATTERN, undefined, ...['SEQUENCE', 'ALTERNATION', 'CAPTURES', 'VALUE_SET', 'RANGES', 'CONTAINS', 'ANNOTATED'].map(x => t(x))),
         t(S.ENVELOPE, undefined, t(S.ORDER), t(S.LIMIT), t(S.OFFSET), t(S.COUNT)),
-        t(S.LIVE),
+        t(S.LIVE), t('CAN'), t('OPERATIONS'),
         t('LEVELS', undefined, t('UNSIGNED')),
         t('ENFORCEMENT', 'none')));
   }
@@ -105,6 +120,8 @@ export class MossSemtreeScope implements Scope {
     const staged = new Map<string, Rec>();
     const now = this.clock();
     const cur = (id: string) => staged.get(id) ?? this.pool.get(id);
+    if (ops.length === 1 && ops[0].symbol === S.CREATE && child(ops[0], 'OPERATION')) return this.declareOperation(child(ops[0], 'OPERATION')!);
+    if (ops.length === 1 && ops[0].symbol === 'INVOKE') return this.invoke(ops[0]);
     for (const op of ops) {
       if (op.symbol === S.CREATE && child(op, SD.SHAPE)?.children) {
         const def = child(op, SD.SHAPE)!;
@@ -186,6 +203,11 @@ export class MossSemtreeScope implements Scope {
     };
     await this.o.services.registerDefinitions(defs);
     await this.o.services.subscribeByPattern(`/${s.symbol}`, this.o.topic);
+    const waiting = this.pendingOps; this.pendingOps = [];
+    for (const w of waiting) {
+      const op = this.readOp(w.def, w.owner);
+      if ('symbol' in op) this.pendingOps.push(w); else this.ops.set(`${op.on}/${op.name}`, op);
+    }
   }
 
   /** Build the tree JSON the way a Moss tool does: ids from its OWN table. */
@@ -209,9 +231,132 @@ export class MossSemtreeScope implements Scope {
     return { ...this.leaf(r.shape), children: kids };
   }
 
+  // ---------------- operations / CAN ----------------
+  /** Spec meta symbols on the bus: operations and invocations travel as trees too. */
+  private ensureMeta(): Promise<void> {
+    return this.meta ??= (async () => {
+      await this.o.services.registerDefinitions({ structures: [], symbols: [
+        { label: M.OP, structureLabel: 'TREE' }, { label: M.INV, structureLabel: 'TREE' },
+        ...[M.DEF, M.NAME, M.INST, M.BY, M.IID].map(l => ({ label: l, structureLabel: 'CSTRING' })),
+      ] });
+      await this.o.services.subscribeByPattern(`/${M.OP}`, this.o.topic);
+      await this.o.services.subscribeByPattern(`/${M.INV}`, this.o.topic);
+    })();
+  }
+
+  private readOp(def: Tree, owner: string): OpDef | Tree {
+    const name = get(def, SD.NAME), on = get(def, 'ON');
+    if (typeof name !== 'string' || typeof on !== 'string') return refusal('invalid', 'OPERATION', 'needs NAME and ON');
+    const shape = this.catalog.shapes.get(symbolName(on));
+    if (!shape) return refusal('invalid', 'OPERATION/ON', `unknown shape '${on}'`);
+    const action = child(def, SD.ACTION)?.children?.[0];
+    if (!action || (action.symbol !== S.UPDATE && action.symbol !== S.DELETE)) return refusal('invalid', 'OPERATION/ACTION', 'ACTION wraps one UPDATE or DELETE');
+    const req = get(def, SD.REQUIRES);
+    if (req !== undefined && typeof req !== 'string') return refusal('invalid', 'OPERATION/REQUIRES', 'a Semtrex string');
+    if (typeof req === 'string') { const ir = semtrexToQuery(req.replace(/\$self/g, '"x"')); if (!ir.ok) return ir.refusal; }
+    const by = children(def, 'BY').map(b => String(b.value));
+    return { name, on: shape.symbol, ...(req ? { requires: req } : {}), by: by.length ? by : ['anyone'], action, owner, def };
+  }
+
+  /** `EMIT( CREATE( OPERATION … ) )`: the declaring tool owns the records it acts on; the
+   *  definition is published on the bus so every scope on the topic can answer CAN for it. */
+  private async declareOperation(def: Tree): Promise<Tree> {
+    const op = this.readOp(def, this.o.appletId);
+    if ('symbol' in op) return op;
+    await this.o.services.publishTree(this.metaTree(M.OP, [[M.NAME, op.name], [M.DEF, JSON.stringify(def)]]), this.o.topic);
+    return receipt(`op:${op.on}/${op.name}`);
+  }
+
+  private metaTree(root: string, kids: [string, string][]): SemNodeJSON {
+    return { ...this.leaf(root), children: kids.map(([l, v]) => this.leaf(l, v)) };
+  }
+
+  /** The guard, judged for `agent` on `rec`: undefined = allowed, else the reason. */
+  judge(op: OpDef, rec: Rec, agent: string): string | undefined {
+    if (!op.by.includes('anyone')) {
+      const ok = op.by.some(b => b === agent || (b === 'author' && rec.author === agent));
+      if (!ok) return `not-allowed: '${op.name}' is for ${op.by.join(', ')}`;
+    }
+    if (op.requires) {
+      const ir = semtrexToQuery(op.requires.replace(/\$self/g, JSON.stringify(agent)));
+      if (!ir.ok) return 'guard-invalid';
+      const mq = askToModelQuery(this.catalog, ir.value);
+      if (!mq.ok) return 'guard-invalid';
+      const shapes = [...this.catalog.shapes.values()].filter(s => mq.value.classNames.includes(s.wireName)).map(s => s.symbol);
+      const ids = evalModelQuery(this.ctx(), shapes, mq.value.query).instances.map(i => i.id);
+      if (!ids.includes(rec.id)) return `guard-unmet: ${op.requires}`;
+    }
+    return undefined;
+  }
+
+  /** `ASK( CAN( INSTANCE <id>, ?AGENT <did> ) )` -> `CAN( INSTANCE, *ALLOWED( NAME, ACTION ), *DENIED( NAME, WHY ) )`. */
+  canAnswer(q: Tree): Tree {
+    const id = String(get(q, S.INSTANCE));
+    const agent = String(get(q, 'AGENT') ?? this.o.agent);
+    const rec = this.pool.get(id);
+    if (!rec) return refusal('not-found', 'CAN/INSTANCE', 'unknown instance');
+    const kids: Tree[] = [t(S.INSTANCE, id)];
+    for (const op of [...this.ops.values()].filter(o => o.on === rec.shape).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const why = this.judge(op, rec, agent);
+      kids.push(why === undefined
+        ? t('ALLOWED', undefined, t(SD.NAME, op.name), t(SD.ACTION, undefined, t('INVOKE', undefined, t(SD.NAME, op.name), t(S.INSTANCE, id))))
+        : t('DENIED', undefined, t(SD.NAME, op.name), t('WHY', why)));
+    }
+    return t('CAN', undefined, ...kids);
+  }
+
+  /** `EMIT( INVOKE( NAME, INSTANCE ) )`. Judged here first (a refusal is final); then the
+   *  owner applies it: directly when this scope owns the record, else as an invocation tree
+   *  on the bus that the owning tool judges again and turns into a new record version. */
+  private async invoke(inv: Tree): Promise<Tree> {
+    const name = String(get(inv, SD.NAME)), id = String(get(inv, S.INSTANCE));
+    const rec = this.pool.get(id);
+    if (!rec) return refusal('not-found', 'INVOKE/INSTANCE');
+    const op = this.ops.get(`${rec.shape}/${name}`);
+    if (!op) return refusal('not-found', 'INVOKE/NAME', `no operation '${name}' on ${rec.shape}`);
+    const why = this.judge(op, rec, this.o.agent);
+    if (why) return refusal('not-allowed', 'INVOKE', why);
+    if (op.owner === this.o.appletId && rec.source === this.o.appletId) return this.apply(op, rec, this.o.agent);
+    const iid = `inv:${this.o.appletId}/${++this.n}`;
+    await this.o.services.publishTree(this.metaTree(M.INV, [[M.IID, iid], [M.NAME, name], [M.INST, id], [M.BY, this.o.agent]]), this.o.topic);
+    return t(S.RECEIPT, undefined, t('PENDING', iid));
+  }
+
+  private async apply(op: OpDef, rec: Rec, by: string): Promise<Tree> {
+    const a = op.action;
+    const full: Tree = { ...a, children: [t(S.INSTANCE, rec.id), ...(a.children ?? [])] };
+    const r = await this.emit(t(S.EMIT, undefined, full));
+    this.invocations.push({ id: '', name: op.name, instance: rec.id, by, outcome: r.symbol });
+    return r;
+  }
+
+  private ingestMeta(e: SemTreeDataEvent): void {
+    const kid = (l: string) => e.tree.children?.find(c => c.label === l)?.surface as string | undefined;
+    if (e.tree.label === M.OP) {
+      const def = JSON.parse(kid(M.DEF)!) as Tree;
+      const op = this.readOp(def, e.sourceAppletId);
+      if ('symbol' in op && !this.catalog.shapes.has(symbolName(String(get(def, 'ON'))))) { this.pendingOps.push({ def, owner: e.sourceAppletId }); return; }
+      if ('symbol' in op) { this.dropped.push({ source: e.sourceAppletId, why: `operation: ${get(op, S.WHAT) ?? 'invalid'}` }); return; }
+      this.ops.set(`${op.on}/${op.name}`, op);
+      this.reanswer();
+      return;
+    }
+    // an invocation: only the tool that declared the operation and owns the record acts on it
+    const iid = kid(M.IID)!, name = kid(M.NAME)!, id = kid(M.INST)!, by = kid(M.BY)!;
+    if (this.seenInv.has(iid)) return;
+    this.seenInv.add(iid);
+    const rec = this.pool.get(id);
+    const op = rec && this.ops.get(`${rec.shape}/${name}`);
+    if (!rec || !op || op.owner !== this.o.appletId || rec.source !== this.o.appletId) return;
+    const why = this.judge(op, rec, by); // judged again by the owner: the invoker's check is advisory
+    if (why) { this.invocations.push({ id: iid, name, instance: id, by, outcome: why }); return; }
+    void this.apply(op, rec, by).then(() => { this.invocations[this.invocations.length - 1].id = iid; });
+  }
+
   // ---------------- fold ----------------
   private ingest(e: SemTreeDataEvent): void {
     const tr = e.tree;
+    if (tr.label === M.OP || tr.label === M.INV) { this.ingestMeta(e); return; }
     const shape = tr.label ? this.catalog.shapes.get(tr.label) : undefined;
     if (!shape) { this.dropped.push({ source: e.sourceAppletId, why: `no DESCRIBEd shape for root '${tr.label}'` }); return; }
     const kid = (l: string) => tr.children?.find(c => c.label === l)?.surface;
@@ -286,6 +431,8 @@ export class MossSemtreeScope implements Scope {
   }
 
   private answer(sig: Tree): Tree {
+    const can = child(sig, 'CAN');
+    if (can) return this.canAnswer(can);
     const semx = get(sig, 'SEMTREX');
     if (typeof semx === 'string') return this.askSemtrex(semx);
     const p0 = get(sig, S.PATTERN);
