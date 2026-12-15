@@ -994,6 +994,34 @@ ASK
 4. `INSTANCE` carries the instance root's provenance — the author and time of the create that made it (Section 5.1: the root holds the create's provenance). It is how a reader learns who made an instance and when, without a capture for it.
 5. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
 
+### 8.10a ASK as an annotated pattern (draft, 2026-12-15)
+
+**DRAFT** · `packages/adapter-ad4m/src/ask-semtrex.ts` → `ask.ts` → AD4M `ModelQueryInput`; probes in `test/ask-probe.test.ts`. Not in memory-scope yet.
+
+The ASK body stays a Semtrex pattern. Three readings make it a query language without a second syntax:
+
+1. **A nested pattern under a relation is the include.** `ASSIGNEE/(<n:NAME>)` filters rows to those with an assignee and returns the assignee with `name`. `ASSIGNEE?/(…)` returns it without filtering.
+2. **A capture is a projection; a test is a selection.** `<p:PRIORITY>2>` selects rows with priority over 2 and returns the priority. A capture under `|` returns every branch's fields that exist; it does not say which branch matched.
+3. **Query meta is an annotation on a pattern node**, so each level carries its own: `{order:-created, limit:20, offset:0, after:"<cursor>", count, level:signed}`. On the root it pages the answer; on a relation it pages that include.
+
+Further forms: `<n:#REL>` a count per row (`+` for the whole branch), `^REL="id"` rows reached from `id` over REL, `REL+="id"` rows that reach `id` over REL in one or more hops, `{by:"did"}` and `{at<"T"}` provenance. The children of a pattern group are a **set**: `(A=1, B=2)` equals `(B=2, A=1)` (a departure from Ceptr, which matches in order).
+
+```
+ASK
+  PATTERN /TASK{order:-created, limit:20, after:"", count}(
+            STATUS="review", <t:TITLE>,
+            COMMENTS?{order:-created, limit:3}/(<b:BODY>),
+            <n:#COMMENTS>)
+→ MATCHES ( META ( TOTAL 57, NEXT_CURSOR "c1", ORDER (KEY created, DIRECTION descending),
+                   ORDER (KEY id, DIRECTION ascending) ),
+            RECORD ( ID <task>, FIELD "title" (…), INCLUDED "comments" ( RECORD … ), PROJECTED "n" (…) ) )
+```
+
+1. `META` states the order actually used, including the tie-break on the id, so a reader can reproduce the page.
+2. `level` is query-wide. In a flow guard the floor is `signed` and the pattern MAY NOT lower it.
+3. Results are trees, the data is a graph. A record reached twice SHOULD come back once in full and then as `REF <id>`. A walk (`+`) reports endpoints only and never nests.
+4. What a scope cannot run is a REFUSAL naming the node, as in 8.10 rule 1.
+
 ### 8.11 ASK: the additions
 
 **DESIGN** · four of the six additions are built in the reference scope since 12 Dec. For the other two I found no code.

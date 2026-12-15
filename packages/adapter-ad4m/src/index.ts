@@ -36,3 +36,5 @@ export {
 export { emitToOps, type EmitPlan, type ShapeInstall, type ResolveClass } from './emit.js';
 export { rowsToMatches } from './rows.js';
 export { capabilitiesTree } from './capabilities.js';
+export { askToModelQuery, resultToMatches, AQ, type AskModelQuery, type AskOpts } from './ask.js';
+export { semtrexToQuery } from './ask-semtrex.js';
