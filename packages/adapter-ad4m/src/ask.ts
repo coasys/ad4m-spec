@@ -150,11 +150,13 @@ function clauses(ctx: Ctx, items: Tree[]): Res<J> {
         if (!r.ok) return r;
         branches.push(r.value);
       }
-      if (c.symbol === AQ.AND) ands.push(...branches); else where.OR = branches;
+      // a second OR group must not overwrite the first (vector 66): AND them
+      if (c.symbol === AQ.AND) ands.push(...branches);
+      else if ('OR' in where) ands.push({ OR: branches }); else where.OR = branches;
     } else if (c.symbol === AQ.NOT) {
       const r = clauses({ ...ctx, path: what }, c.children ?? []);
       if (!r.ok) return r;
-      where.NOT = r.value;
+      if ('NOT' in where) ands.push({ NOT: r.value }); else where.NOT = r.value;
     } else if (c.symbol === AQ.BY) {
       where.author = c.value;
     } else if (c.symbol === AQ.CREATED) {

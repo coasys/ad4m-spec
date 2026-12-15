@@ -1,0 +1,10 @@
+{
+  "name": "@ad4m-spec/scope-moss-semtree",
+  "version": "0.1.0",
+  "description": "Experimental Scope over Moss's semtree bus (SemTreeServices, branch semtree @9bfea31), with an in-process host shim. Same annotated-Semtrex ASK as adapter-ad4m.",
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@ad4m-spec/core": "*", "@ad4m-spec/adapter-ad4m": "*", "ceptr-js": "*" },
+  "devDependencies": { "@ad4m-spec/conformance": "*" }
+}
