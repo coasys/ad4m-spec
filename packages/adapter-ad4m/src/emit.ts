@@ -42,6 +42,8 @@ export interface ShapeInstall {
  */
 export type FlowOp =
   | { kind: 'install-flow'; def: Tree }
+  | { kind: 'install-operation'; def: Tree }
+  | { kind: 'invoke'; name: string; instance: string }
   | { kind: 'create-run'; flowName: string; instance: string }
   | {
       kind: 'propose'; run: string; toState: string;
@@ -177,6 +179,16 @@ export async function emitToOps(
         plan.ops.push(r.value);
         break;
       }
+      case 'INVOKE': {
+        const name = get(op, SD.NAME);
+        const instance = get(op, S.INSTANCE);
+        if (typeof name !== 'string' || typeof instance !== 'string') {
+          return invalid('INVOKE', 'INVOKE needs a NAME and an INSTANCE address');
+        }
+        plan.receipt.push({ src: 'flow', i: plan.flowOps.length });
+        plan.flowOps.push({ kind: 'invoke', name, instance });
+        break;
+      }
       case 'PROPOSE': {
         const r = proposeOp(op);
         if (!r.ok) return r;
@@ -224,6 +236,10 @@ async function createOp(
   if (first === undefined) return invalid('CREATE', 'CREATE needs a SHAPE child');
   if (first.symbol === SD.FLOW) {
     plan.flowOps.push({ kind: 'install-flow', def: first });
+    return ok(undefined);
+  }
+  if (first.symbol === 'OPERATION') {
+    plan.flowOps.push({ kind: 'install-operation', def: first });
     return ok(undefined);
   }
   if (first.symbol === SD.RUN) {

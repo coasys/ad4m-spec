@@ -203,6 +203,69 @@ export function flowDefToFlow(
   return { flowUri, toLinks: () => links };
 }
 
+/** Link that marks a one-step flow installed from `CREATE OPERATION`, and names who may invoke it (`author` or `anyone`). */
+export const SPEC_BY = 'ad4m://specBy';
+
+/**
+ * `OPERATION( NAME, ON, ?REQUIRES, *BY, ACTION( UPDATE ) )` → a one-step FLOW:
+ * state `open` carries the guard, state `done` is the far side, and the
+ * single transition is the operation. `BY` other than `author`/`anyone`
+ * is refused (role patterns need FROM_ROLE). A missing INSTANCE on the
+ * UPDATE is the run's own instance (`"this"`).
+ */
+export function operationToFlowTree(
+  op: Tree,
+): { tree: Tree; by: string[] } | { error: { what: string; message: string } } {
+  const err = (what: string, message: string) => ({ error: { what, message } });
+  const name = get(op, SD.NAME);
+  const on = get(op, 'ON');
+  if (typeof name !== 'string' || typeof on !== 'string') {
+    return err('OPERATION', 'needs NAME and ON');
+  }
+  const action = (op.children ?? []).find(c => c.symbol === SD.ACTION);
+  const inner = action?.children?.[0];
+  if (inner === undefined || inner.symbol !== S.UPDATE) {
+    return err('OPERATION/ACTION', 'ACTION wraps one UPDATE');
+  }
+  const req = get(op, SD.REQUIRES);
+  if (req !== undefined && typeof req !== 'string') {
+    return err('OPERATION/REQUIRES', 'a Semtrex string');
+  }
+  const by = (op.children ?? []).filter(c => c.symbol === 'BY').map(b => String(b.value));
+  for (const b of by) {
+    if (b !== 'author' && b !== 'anyone') {
+      return err('OPERATION/BY', `BY "${b}" needs FROM_ROLE (not built); only "author" and "anyone"`);
+    }
+  }
+  const update: Tree = (inner.children ?? []).some(c => c.symbol === S.INSTANCE)
+    ? inner
+    : { ...inner, children: [{ symbol: S.INSTANCE, value: 'this' }, ...(inner.children ?? [])] };
+  const openKids: Tree[] = [
+    { symbol: SD.NAME, value: 'open' },
+    { symbol: 'VALUE', value: 0 },
+  ];
+  if (typeof req === 'string') openKids.push({ symbol: SD.REQUIRES, value: req });
+  const tree: Tree = {
+    symbol: SD.FLOW,
+    children: [
+      { symbol: SD.NAME, value: `${on}.${name}` },
+      { symbol: SD.INPUT_TYPES, value: on },
+      { symbol: SD.STATE, children: openKids },
+      { symbol: SD.STATE, children: [
+        { symbol: SD.NAME, value: 'done' },
+        { symbol: 'VALUE', value: 1 },
+      ] },
+      { symbol: SD.TRANSITION, children: [
+        { symbol: SD.ACTION_NAME, value: name },
+        { symbol: SD.FROM_STATE, value: 'open' },
+        { symbol: SD.TO_STATE, value: 'done' },
+        { symbol: SD.ACTION, children: [update] },
+      ] },
+    ],
+  };
+  return { tree, by: by.length > 0 ? by : ['anyone'] };
+}
+
 // ---- stored links -> FLOW def tree (DESCRIBE) ----
 
 const literalString = (target: string): string | undefined => {

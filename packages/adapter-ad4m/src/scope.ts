@@ -53,7 +53,8 @@ import { emitToOps, type FlowOp } from './emit.js';
 import { rowsToMatches } from './rows.js';
 import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
 import {
-  flowDefToFlow, linksToFlowTree, runRowToTree, transitionActionsToAd4m,
+  flowDefToFlow, linksToFlowTree, operationToFlowTree, runRowToTree,
+  transitionActionsToAd4m, literalUrl, SPEC_BY,
   type FlowGuardMap, type ModelQueryJson, type ProposalRow,
 } from './flowmap.js';
 import { askCandidates, type Candidate } from './candidates.js';
@@ -97,6 +98,8 @@ interface LiveAsk {
   reanswer?: () => Promise<Tree[]>;
   /** contentHash of the last answer sent for this ask. */
   lastHash: string;
+  /** When set, frames a live push (CAN answers are CAN trees, not MATCHES). */
+  frame?: (handle: string, kids: Tree[]) => Tree;
   /** Hydrated rows by id — the mirror `{ids, upsert}` diffs apply to
    *  (LiveQuery.applyUpdate keeps the same one). */
   mirror: Map<string, unknown>;
@@ -312,12 +315,19 @@ class Ad4mScope implements Scope {
 
   private async onAsk(signal: Tree): Promise<Tree> {
     for (const c of signal.children ?? []) {
-      if (!([S.SCOPE, S.PATTERN, S.ENVELOPE, S.LIVE] as string[]).includes(c.symbol)) {
+      if (!([S.SCOPE, S.PATTERN, S.ENVELOPE, S.LIVE, 'CAN'] as string[]).includes(c.symbol)) {
         return refusal('not-supported', `ASK/${c.symbol}`);
       }
     }
     const badScope = this.checkScope(signal);
     if (badScope) return badScope;
+
+    const canNode = child(signal, 'CAN');
+    if (canNode !== undefined) {
+      const id = get(canNode, S.INSTANCE);
+      if (typeof id !== 'string') return refusal('invalid', 'CAN/INSTANCE', 'CAN needs an INSTANCE');
+      return this.onCan(id, child(signal, S.LIVE) !== undefined);
+    }
 
     const patternNode = child(signal, S.PATTERN);
     if (patternNode === undefined || typeof patternNode.value !== 'string') {
@@ -722,7 +732,9 @@ class Ad4mScope implements Scope {
     const h = contentHash(kids);
     if (h === live.lastHash) return;
     live.lastHash = h;
-    const pushed = t(S.MATCHES, undefined, t(S.HANDLE, live.handle), ...kids);
+    const pushed = live.frame !== undefined
+      ? live.frame(live.handle, kids)
+      : t(S.MATCHES, undefined, t(S.HANDLE, live.handle), ...kids);
     const ls = this.listeners.get(live.handle);
     if (ls === undefined || ls.size === 0) {
       // the handle was handed back but nobody listens yet — a push now
@@ -805,9 +817,15 @@ class Ad4mScope implements Scope {
     const flowIds = new Array<string | undefined>(plan.value.flowOps.length);
     for (let i = 0; i < plan.value.flowOps.length; i++) {
       const op = plan.value.flowOps[i];
-      if (op.kind !== 'install-flow') continue;
-      const r = await this.installFlow(op.def);
-      if (r) return r;
+      if (op.kind === 'install-flow') {
+        const r = await this.installFlow(op.def);
+        if (r) return r;
+      } else if (op.kind === 'install-operation') {
+        const built = operationToFlowTree(op.def);
+        if ('error' in built) return refusal('invalid', built.error.what, built.error.message);
+        const r = await this.installFlow(built.tree, built.by);
+        if (r) return r;
+      }
     }
 
     let mutIds: string[] = [];
@@ -842,7 +860,7 @@ class Ad4mScope implements Scope {
 
   /** `CREATE ( FLOW … )` → `readFlowDef` + `addFlow` (SHACLFlow links,
    *  REQUIRES/FROM_ROLE patterns translated to `ModelQuery` guards). */
-  private async installFlow(defTree: Tree): Promise<Tree | undefined> {
+  private async installFlow(defTree: Tree, by?: string[]): Promise<Tree | undefined> {
     const r = readFlowDef(defTree);
     if ('error' in r) return refusal('invalid', r.error.what, r.error.message);
     const def = r.def;
@@ -896,8 +914,15 @@ class Ad4mScope implements Scope {
       actionSets.push(mapped.actions.length > 0 ? mapped.actions : undefined);
     }
     try {
-      await this.perspective.addFlow(
-        def.name, flowDefToFlow(def, this.namespace, guards, actionSets));
+      const built = flowDefToFlow(def, this.namespace, guards, actionSets);
+      const flow = by === undefined ? built : {
+        flowUri: built.flowUri,
+        toLinks: () => [
+          ...built.toLinks(),
+          ...by.map(b => ({ source: built.flowUri, predicate: SPEC_BY, target: literalUrl(b) })),
+        ],
+      };
+      await this.perspective.addFlow(def.name, flow);
     } catch (e) {
       return this.portError('EMIT/CREATE/FLOW', e);
     }
@@ -1026,6 +1051,11 @@ class Ad4mScope implements Scope {
   /** The non-install flow ops, in EMIT order. */
   private async flowOp(op: FlowOp): Promise<{ id?: string; refusal?: Tree }> {
     switch (op.kind) {
+      case 'install-operation':
+      case 'install-flow':
+        return {};
+      case 'invoke':
+        return this.invokeOperation(op.name, op.instance);
       case 'create-run':
         return this.createRun(op.flowName, op.instance);
       case 'propose':
@@ -1049,6 +1079,157 @@ class Ad4mScope implements Scope {
       }
     }
     return {};
+  }
+
+  /** One-step flows installed from `CREATE OPERATION` (they carry `ad4m://specBy`). */
+  private async operationViews(): Promise<Array<{
+    opName: string; shape: string; by: string[];
+    requires?: ModelQueryJson; actions: Ad4mShapeAction[];
+  }>> {
+    const names = await this.perspective.sdnaFlows();
+    const out = [];
+    for (const name of names) {
+      const flow = await this.perspective.getFlow(name);
+      if (flow === null) continue;
+      const links = flow.toLinks();
+      const by = links
+        .filter(l => l.source === flow.flowUri && l.predicate === SPEC_BY)
+        .map(l => decodeLiteral(l.target))
+        .filter((v): v is string => typeof v === 'string');
+      if (by.length === 0) continue;
+      const tree = linksToFlowTree(flow.flowUri, links);
+      const read = readFlowDef(tree);
+      if ('error' in read) continue;
+      const open = read.def.states.find(s => s.name === 'open');
+      let requires: ModelQueryJson | undefined;
+      if (typeof open?.requires === 'string') {
+        try {
+          const parsed = JSON.parse(open.requires) as ModelQueryJson | ModelQueryJson[];
+          requires = Array.isArray(parsed) ? parsed[0] : parsed;
+        } catch { requires = undefined; }
+      }
+      const tr = (tree.children ?? []).find(c => c.symbol === SD.TRANSITION);
+      const actsRaw = tr !== undefined ? get(tr, SD.ACTIONS) : undefined;
+      let actions: Ad4mShapeAction[] = [];
+      if (typeof actsRaw === 'string') {
+        try { actions = JSON.parse(actsRaw) as Ad4mShapeAction[]; } catch { actions = []; }
+      }
+      const opName = read.def.transitions[0]?.actionName ?? name;
+      out.push({ opName, shape: read.def.inputTypes[0] ?? '', by, requires, actions });
+    }
+    return out;
+  }
+
+  /** REQUIRES ModelQuery with `$flow.base` bound to this instance. */
+  private async guardHolds(mq: ModelQueryJson | undefined, id: string): Promise<boolean> {
+    if (mq === undefined) return true;
+    const where = { ...(mq.where ?? {}) };
+    if (where.id === '$flow.base') where.id = id;
+    const res = await this.perspective.modelQuery(mq.className, JSON.stringify({ where }));
+    return (res.instances ?? []).some((i: { id?: string }) => i.id === id);
+  }
+
+  private async canKids(id: string): Promise<{ refusal?: Tree; kids?: Tree[]; className?: string }> {
+    let classes: string[] = [];
+    try {
+      classes = (await this.perspective.subjectClassesOf([id]))[id] ?? [];
+    } catch (e) {
+      return { refusal: this.portError('CAN/INSTANCE', e) };
+    }
+    if (classes.length === 0) return { refusal: refusal('not-found', 'CAN/INSTANCE', 'unknown instance') };
+    const pick = this.pickClass(id, classes, 'CAN/INSTANCE');
+    if (pick.refusal !== undefined) return { refusal: pick.refusal };
+    const shape = pick.name!;
+    let author = '';
+    try {
+      const row = await this.perspective.modelQuery(shape, JSON.stringify({ where: { id } }));
+      const inst = row.instances?.[0] as { author?: string } | undefined;
+      author = inst?.author ?? '';
+    } catch (e) {
+      return { refusal: this.portError('CAN/INSTANCE', e) };
+    }
+    const kids: Tree[] = [t(S.INSTANCE, id)];
+    let ops;
+    try { ops = await this.operationViews(); }
+    catch (e) { return { refusal: this.portError('CAN', e) }; }
+    for (const op of ops.filter(o => o.shape === shape).sort((a, b) => a.opName < b.opName ? -1 : 1)) {
+      let why: string | undefined;
+      if (!op.by.includes('anyone') && !(op.by.includes('author') && author === this.agent)) {
+        why = `not-allowed: '${op.opName}' is for ${op.by.join(', ')}`;
+      } else if (!(await this.guardHolds(op.requires, id))) {
+        why = 'guard-unmet';
+      }
+      kids.push(why === undefined
+        ? t('ALLOWED', undefined, t(SD.NAME, op.opName), t(SD.ACTION, undefined,
+          t('INVOKE', undefined, t(SD.NAME, op.opName), t(S.INSTANCE, id))))
+        : t('DENIED', undefined, t(SD.NAME, op.opName), t('WHY', why)));
+    }
+    return { kids, className: shape };
+  }
+
+  /** `ASK( CAN( INSTANCE ) )` — open transitions of operation flows, plus the guard and BY. */
+  private async onCan(id: string, live: boolean): Promise<Tree> {
+    const first = await this.canKids(id);
+    if (first.refusal) return first.refusal;
+    if (!live) return t('CAN', undefined, ...first.kids!);
+    this.listenUpdates();
+    let sub;
+    try {
+      sub = await this.perspective.client.subscribe(
+        this.perspective.uuid,
+        { className: first.className!, queryJson: JSON.stringify({ where: { id } }) },
+      );
+    } catch (e) {
+      return this.portError('ASK/CAN', e);
+    }
+    const handle = `live-${++this.handleCounter}`;
+    const reanswer = async (): Promise<Tree[]> => (await this.canKids(id)).kids ?? [];
+    this.registerLive({
+      handle, subscriptionId: sub.subscriptionId, classNames: [first.className!],
+      queryJson: JSON.stringify({ where: { id } }), captures: [], reanswer,
+      mirror: mirrorOf(sub.result), busy: Promise.resolve(), revision: sub.revision ?? 0,
+      lastHash: contentHash(first.kids!),
+      frame: (h, kids) => t('CAN', undefined, t(S.HANDLE, h), ...kids),
+    });
+    return t('CAN', undefined, t(S.HANDLE, handle), ...first.kids!);
+  }
+
+  /** `EMIT( INVOKE )` — judge again, then run the transition's stored actions (the executor does not). */
+  private async invokeOperation(name: string, id: string): Promise<{ id?: string; refusal?: Tree }> {
+    const judged = await this.canKids(id);
+    if (judged.refusal) return { refusal: judged.refusal };
+    const allowed = (judged.kids ?? []).find(k => k.symbol === 'ALLOWED' && get(k, SD.NAME) === name);
+    const denied = (judged.kids ?? []).find(k => k.symbol === 'DENIED' && get(k, SD.NAME) === name);
+    if (denied) return { refusal: refusal('not-allowed', 'INVOKE', String(get(denied, 'WHY') ?? 'denied')) };
+    if (!allowed) return { refusal: refusal('not-found', 'INVOKE/NAME', `no operation '${name}'`) };
+    let ops;
+    try { ops = await this.operationViews(); }
+    catch (e) { return { refusal: this.portError('INVOKE', e) }; }
+    const op = ops.find(o => o.opName === name && o.shape === judged.className);
+    if (op === undefined) return { refusal: refusal('not-found', 'INVOKE/NAME', `no operation '${name}'`) };
+    const set: Record<string, unknown> = {};
+    const add: Record<string, string[]> = {};
+    const remove: Record<string, string[]> = {};
+    for (const a of op.actions) {
+      const field = a.predicate.startsWith(this.namespace)
+        ? a.predicate.slice(this.namespace.length) : localName(a.predicate);
+      const value = decodeLiteral(a.target);
+      const asString = value === undefined || value === null ? '' : String(value);
+      if (a.action === 'setSingleTarget') set[field] = value;
+      else if (a.action === 'addLink') (add[field] ??= []).push(asString);
+      else if (a.action === 'removeLink') (remove[field] ??= []).push(asString);
+    }
+    try {
+      await this.perspective.mutate([{
+        op: 'update', class: judged.className!, id,
+        ...(Object.keys(set).length > 0 ? { set } : {}),
+        ...(Object.keys(add).length > 0 ? { add } : {}),
+        ...(Object.keys(remove).length > 0 ? { remove } : {}),
+      }]);
+    } catch (e) {
+      return { refusal: this.portError('INVOKE', e) };
+    }
+    return { id };
   }
 
   private async flowPropose(
