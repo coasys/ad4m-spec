@@ -1177,6 +1177,32 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 In AD4M, `requires` and `fromRole` are `modelQuery` queries in JSON; here they are patterns. A view is a tree with patterns in it, compiled by an adapter; its format is open.
 
+### 8.18a VIEW (draft, 2026-12-16)
+
+**DESIGN**, with one adapter BUILT (We, see `planning/semtree-experiment-2026-12-15/SEMTREE-VIEW.md`). Fills the open format of Section 5.3 with the least that runs: a view is **one ASK, one layout, and actions through CAN**. Nothing in it is new to the scope; a view is read by an adapter, never by the scope.
+
+```
+VIEW( NAME "Polls", ?DESCRIPTION,
+      ASK( SEMTREX <annotated Semtrex, Section 8.10a>, ?LIVE ),
+      LAYOUT( <el> ) )
+
+<el>  := EL( TYPE <catalog element>, *PROP( NAME, VALUE <literal> | BIND <capture> ),
+             ?EACH, ?CAN <operation>, *ON( EVENT <name>, INVOKE <operation> ),
+             *<el> | TEXT <literal> | BIND <capture> )
+```
+
+1. `ASK` is exactly an ASK pattern: reserved symbols, captures, annotations (`{order:-votes,limit:20}`). Its root symbol names the shape (`/POLL` → `Poll`). Its **captures are the names a layout may bind**; `BIND "$id"` is the instance address. A layout cannot read what the ASK did not capture.
+2. `EACH` on an element repeats it once per match, in match order, with that match's captures bound. Outside an `EACH` nothing is bound.
+3. `CAN <op>` draws the element only while `ASK( CAN( INSTANCE ) )` (Section 5 of MOSS-CAN) lists `<op>` under `ALLOWED` for the bound match. An adapter MUST NOT draw it from anything else (not the record's fields, not a local guess); until the CAN answer arrives it is not drawn.
+4. `ON( EVENT, INVOKE <op> )` sends the `INVOKE` that the CAN answer's `ALLOWED` entry carries, never one the adapter builds. The scope (and on Moss the owning tool) checks the guard again; the view decides nothing.
+5. `TYPE` names an element of the target's catalog (for We: `Column`, `Row`, `Card`, `we-text`, `we-button`, `we-badge`, …). The catalog is the adapter's, not the spec's: the same VIEW tree compiles to another catalog by swapping the adapter's element table. A `TYPE` the target lacks is the target's degradation rule (We draws its missing-element marker).
+6. `PROP( NAME, VALUE )` is passed through as a literal; `PROP( NAME, BIND c )` binds a capture. No expressions: anything computed is a capture (a count is `<n:#VOTE>`, Section 8.10a).
+7. A view is installed like any social DNA: `EMIT( CREATE( VIEW … ) )`; DESCRIBE lists it under `SOCIAL_DNA`.
+
+Compile rule for We's template format (reference): `ASK` → the root's `$queries.rows` (`entity` = the shape, value tests → `where`, `order`/`limit` from the annotation, `subscribe` when `LIVE`); `EACH` → `$each(items: local.rows, as: row)`; `BIND c` → `{ $: "row.c" }`; `CAN op` → `$if( can({ action: "<Shape>.<op>", record: row }) )`; `INVOKE op` → `{ $invoke: "scope.invoke", args: ["<Shape>.<op>", row] }`.
+
+Open: nested ASKs (a capture that is itself a pattern, i.e. an include) bind as lists; slots for a host's own chrome; local view state (selection, drafts). None is needed to list records and act on them.
+
 ### 8.19 Receptors and languages: protocol, roles, carrier contract, mount
 
 **DESIGN** · decided 12 Dec. No code. Not part of the pull requests now in review.

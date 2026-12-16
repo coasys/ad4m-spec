@@ -438,7 +438,7 @@ export class MossSemtreeScope implements Scope {
     const p0 = get(sig, S.PATTERN);
     if (typeof p0 !== 'string') return refusal('invalid', 'ASK/PATTERN');
     // vector form is Ceptr-ordered (`.*,X`); the annotated surface is a set, so the `.*` gaps go
-    const p = p0.replace(/\.\*,\s*/g, '').replace(/,\s*\.\*/g, '').replace(/\$self/g, JSON.stringify(this.o.agent));
+    const p = starFormToSet(p0).replace(/\.\*,\s*/g, '').replace(/,\s*\.\*/g, '').replace(/\$self/g, JSON.stringify(this.o.agent));
     // vector form: `*<c:X>` is the old "anywhere among children" capture
     const caps = [...p.matchAll(/<(\w+):([A-Z_]+)/g)].map(m => ({ cap: m[1], sym: m[2] }));
     const ir = semtrexToQuery(p.replace(/\*</g, '<'));
@@ -489,6 +489,34 @@ export class MossSemtreeScope implements Scope {
     }
     return undefined;
   }
+}
+
+/**
+ * The Ceptr star form a hydrating client sends (We's backend-scope `patternFor`):
+ *   `/X(<a:A>|<b:B>|.)*`                      every child, captured when it is A or B
+ *   `/X(<star>,<f:F="v">,<star>)`             the same, narrowed by one value test
+ * The annotated surface reads children as a SET, so both become
+ *   `/X(<a:A?>,<b:B?>)` / `/X(<a:A?>,<f:F="v">)`  (optional captures: a missing field keeps the row).
+ */
+export function starFormToSet(p: string): string {
+  const m = /^\/([A-Z_][A-Z0-9_]*)\((.*)\)\*?$/.exec(p.trim());
+  if (!m) return p;
+  const [, sym, body] = m;
+  const star = /\(((?:<\w+:[A-Z_][A-Z0-9_]*>\|)*)\.\)\*/g;
+  const isStarOnly = /^((?:<\w+:[A-Z_][A-Z0-9_]*>\|)*)\.$/.exec(body);
+  const opt = (alts: string) => [...alts.matchAll(/<(\w+):([A-Z_][A-Z0-9_]*)>/g)].map(c => ({ cap: c[1], sym: c[2] }));
+  if (isStarOnly) {
+    const caps = opt(isStarOnly[1]);
+    return caps.length ? `/${sym}(${caps.map(c => `<${c.cap}:${c.sym}?>`).join(',')})` : `/${sym}`;
+  }
+  if (!star.test(body)) return p;
+  star.lastIndex = 0;
+  const tests = body.replace(star, '').split(',').map(s => s.trim()).filter(Boolean);
+  const all = [...body.matchAll(star)].flatMap(x => opt(x[1]));
+  const tested = new Set(tests.map(s => /^<(\w+):/.exec(s)?.[1]));
+  const seen = new Set<string>();
+  const free = all.filter(c => !tested.has(c.cap) && !seen.has(c.cap) && seen.add(c.cap));
+  return `/${sym}(${[...free.map(c => `<${c.cap}:${c.sym}?>`), ...tests].join(',')})`;
 }
 
 export function createMossSemtreeScope(o: MossScopeOptions): Scope & MossSemtreeScope {
