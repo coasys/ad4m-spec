@@ -1,0 +1,28 @@
+@import url(base.css);
+@page{size:A4;margin:16mm 16mm}
+body{font-size:11.5pt;line-height:1.5}
+h2{font-size:18pt;margin:0 0 10px}
+h3{font-size:14pt;margin:4px 0 8px}
+h2:first-of-type{background:none;border:none;border-bottom:2px solid #dbe4f6;padding:0 0 3px;border-radius:0}
+.cover{margin:30mm 0 10mm}.cover h1{font-size:30pt}.cover .sub{font-size:13pt}
+.key{font-size:12.5pt;padding:10px 14px;margin:10px 0 14px}
+img{max-height:none;width:100%;margin:12px 0 16px}
+.fig.big{padding:14px;margin:12px 0 16px}
+.fig.big .bx{font-size:10.5pt;padding:8px 10px}.fig.big .bx b.t{font-size:11pt}
+.fig .sc .bx{margin-top:0}
+.down{text-align:center;color:#2f4fa0;font-size:9.5pt;margin:8px 0}.down:before{content:"▼ "}
+.tri{margin:10px 0}.tri .bx{font-size:10.5pt;padding:8px 10px}
+.sig{display:flex;gap:8px;align-items:center;font-size:10.5pt;margin:7px 0}
+.sig b{font-family:"DejaVu Sans Mono",monospace;width:78px;color:#2f4fa0}
+.sig span{flex:1}.sig span:first-of-type{flex:.8;color:#5b6b88}.sig i{font-style:normal;color:#2f4fa0;font-weight:700}
+.sig.ref{color:#c9584c;font-size:9.5pt;justify-content:center}
+.next .bx{margin:10px 0;font-size:11pt;padding:10px 14px}
+.foot{color:#5b6b88;font-size:9pt;margin-top:20mm}
+.cap{font-size:9.5pt!important}
+.sig{display:grid;grid-template-columns:95px 1fr 18px 1.3fr;font-size:12pt;margin:12px 0}
+.sig b{width:auto;font-size:12pt}
+.ref{color:#c9584c;font-size:10.5pt;text-align:center;margin-top:10px}
+.fig.big .bx{font-size:11.5pt}.fig.big .bx b.t{font-size:12pt}
+.fig.big .sc>.st{font-size:11pt}
+.fig.big .tr{font-size:9.5pt}
+.fig.big .fl{gap:10px}
