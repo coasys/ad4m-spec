@@ -51,3 +51,4 @@ One line per change. Section numbers are those of draft 2.
 - Section 9, Not verified: rewritten for what was and was not checked for draft 2; the `GAPS.md` / `FOR` item removed (vector 36 settles the meaning).
 - Figures renumbered: 26 figures (draft 1 had 24: one removed, three added).
 - Build: output name is `ad4m-in-agent-centric-trees-working-draft-2`; 29 pages.
+- Receptor redefined (receptivity, Art Brock, 17 Dec): a receptor receives any tree, matches it against its current patterns and can learn new symbols, structures, Semtrex and protocols from received trees. New paragraph "Receptivity and learning" in Section 4.3 (learning is gated by provenance, level and policy). DESCRIBE and `not-supported` now state current capability, not a fixed contract. Changed in Section 0 (abstract, Words, tables), 4.3, 6.1, 6.6, 8 (refusal table, summary), 9 and API.md.

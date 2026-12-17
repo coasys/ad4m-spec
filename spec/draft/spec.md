@@ -12,7 +12,7 @@ This document describes a spanning layer for distributed social computing. It ha
 2. **Provenance**: every part of a tree says who said it, when, and with which proof. The smallest unit is a **statement**, one edge, which is what AD4M calls a link. A signed whole tree is what AD4M calls an expression.
 3. **Agent-centric Semtrex**: one pattern language that matches trees by meaning, structure, value and provenance.
 
-Everything else is defined with these three. A **receptor** is anything with an address that declares which trees it accepts. Agents, perspectives, neighbourhoods, social organisms and languages are receptors. Social DNA (shapes, flows, views), the language interface, identity and addresses are trees and patterns of the base layer. Implementations such as AD4M and Moss can build each part in their own way and still work together, because they exchange the same trees and read the same patterns.
+Everything else is defined with these three. A **receptor** is anything with an address that receives trees. It matches each tree against its current patterns, and it can learn new patterns from the trees it receives. Agents, perspectives, neighbourhoods, social organisms and languages are receptors. Social DNA (shapes, flows, views), the language interface, identity and addresses are trees and patterns of the base layer. Implementations such as AD4M and Moss can build each part in their own way and still work together, because they exchange the same trees and read the same patterns.
 
 ## 0 · The claim
 
@@ -58,7 +58,7 @@ The second is a Task. We use it only for flows (Section 5.2), where a group move
 | Pattern | A tree with gaps in it. It matches other trees. Ceptr calls it Semtrex. |
 | Shape | The definition of a kind of thing: its properties, who may write them, how to read them. AD4M today: a subject class. |
 | Instance | One thing that has a shape: this café, this task. |
-| Receptor | Anything with an address that declares which trees it accepts. Ceptr's word, used here in this one sense. |
+| Receptor | Anything with an address that receives trees. It matches them against its current patterns and can learn new ones from what it receives. Ceptr's word, used here in this one sense. |
 | Scope | A receptor that holds statements and runs the rules of a group. A perspective, a neighbourhood and a social organism are all scopes. |
 | Perspective | A scope that is private to one agent. |
 | Neighbourhood | A scope that is shared between peers. |
@@ -116,7 +116,7 @@ For Ceptr readers, layer 1 is the part to judge: it is a proposal for Ceptr itse
 | **Semantic tree**: symbol, surface, children | The tree. Walks, paths and hashes work as before. | A *provenance* that hangs on a node and is not a child. A tree without it is still valid. |
 | **Symbol** and `SemanticID` | Local numeric ids, as handles inside one program. | On the wire and in signed bytes a symbol has a global anchor, an IRI (Section 3.7). |
 | **Semtrex** | The whole pattern language and its matcher. | A `{…}` clause after a node: who said it, at which level, when. |
-| **Receptor** | The idea: a boundary that receives trees, matches them, and answers. | One definition for every size: anything with an address that declares which trees it accepts. A scope, a language and an agent are receptors (Section 4.3). |
+| **Receptor** | The idea: a boundary that receives trees, matches them, and answers. | One definition for every size: anything with an address that receives trees, matches them against its current patterns, and can learn from them. A scope, a language and an agent are receptors (Section 4.3). |
 | **Expectation** | "On a match, do something." | A live ASK is an expectation that an interface plants in a scope. |
 | **Signals** between receptors | A signal is a tree. | Five standard signals that every scope understands. |
 | **Protocol**: roles and steps of an exchange | The idea, and the word. | A language declares its protocol in patterns. |
@@ -135,7 +135,7 @@ What we do not add to Ceptr: no cryptography (the library never signs and never 
 | **Expression**: author, timestamp, data, proof | A *signed tree*: one provenance that covers a whole tree. |
 | **Perspective** | A scope, private to one agent. The set of statements it holds is the graph. A tree is that graph read from one root. |
 | **Neighbourhood** | A scope shared between peers: a scope plus a carrier. |
-| **Agent**, DID | An author IRI, and a receptor: it has an address and declares which trees it accepts. |
+| **Agent**, DID | An author IRI, and a receptor: it has an address and receives trees. |
 | **Direct message language** | The protocol that an agent declares for receiving trees. |
 | **Language** | A protocol. An expression language is a *resolver*. A link language is a *carrier*. |
 | **Subject class**, `SHACLShape` | A `SHAPE` tree. One subject is an *instance*. |
@@ -390,7 +390,7 @@ Three properties matter more than the list:
 
 **DESIGN** · this section is a reading of AD4M, and one part of it is open.
 
-**One definition.** A **receptor** is anything with an address that declares which trees it accepts. That is all a sender needs to know.
+**One definition.** A **receptor** is anything with an address that receives trees. It matches each tree against its current patterns, and it can learn new patterns from the trees it receives. It receives any tree. It is not defined by a fixed list of trees it accepts.
 
 **A scope is a receptor** that holds statements and runs social DNA. AD4M has three names for it. From the inside all three are the same thing:
 
@@ -398,7 +398,7 @@ Three properties matter more than the list:
 - a **neighbourhood** is a scope that is shared between peers;
 - a **social organism** is a neighbourhood that acts as an agent again.
 
-**An agent is a receptor too.** It has an address, its DID. Its public scope answers DESCRIBE with the trees it accepts. So an agent, a neighbourhood and a social organism look the same from the outside:
+**An agent is a receptor too.** It has an address, its DID. Its public scope answers DESCRIBE with the trees it matches now. So an agent, a neighbourhood and a social organism look the same from the outside:
 
 ![Figure 15](figures/fig15.png)
 
@@ -407,6 +407,22 @@ Three properties matter more than the list:
 Because a social organism is an agent again, it can be a member of another neighbourhood. Wholes become parts. Ceptr readers: receptors that contain receptors, here between peers.
 
 > **Open point.** What makes a neighbourhood an agent? Somebody must sign for the group. The natural answer is a flow with a consensus rule: a statement by the group is a tree that enough members accepted (Section 5.2). How such a statement is proven to an outsider is not designed, and nothing of it is built.
+
+**Receptivity and learning.** A receptor receives any tree that reaches its address. It matches the tree against its current patterns. What it cannot match yet, it can keep, ignore, or learn from. Trees are homoiconic: a tree can carry a symbol, a STRUCTURE, a Semtrex pattern or a whole protocol. So a received tree can teach a receptor to match more. Ceptr readers: this is receptivity in Art Brock's sense.
+
+```
+EMIT at <neighbourhood:café-club>   by Alice
+  PROTOCOL
+    STRUCTURE ( NAME OPENING-HOURS, PARTS ( DAY, FROM, TO ) )
+    SEMTREX   /OPENING-HOURS/(DAY,FROM,TO)
+
+after it learned this:
+EMIT ( OPENING-HOURS ( DAY "mon", FROM "08:00", TO "18:00" ) )   →  matched
+```
+
+Before, the scope had no pattern for OPENING-HOURS. It kept the tree. After it learned the protocol, it matches trees of that kind, and its DESCRIBE lists them.
+
+Learning is gated. It is the receptor's choice, never the sender's. The receptor judges the tree by its provenance and level (who signed it, and is it a statement, a pattern or a protocol) and by its policy (social DNA, for example a flow that members must accept). So DESCRIBE reports what a receptor matches **now**, not a fixed contract. A `not-supported` refusal says the same: "I do not match this now". It does not define the receptor.
 
 **Where the scopes of one agent are.** The same five signals work in each of them.
 
@@ -468,22 +484,14 @@ Social DNA is the set of rules that a group runs in a scope. It is itself made o
 ```
 SHAPE
   NAME "Place"
-  CLASS "place://Place"
   PROPERTY ( NAME "name",    TYPE string, REQUIRED,
-             READ creator,   WRITABLE_BY {by:^},
-             PREDICATE "place://name" )
+             READ creator,   WRITABLE_BY {by:^} )
   PROPERTY ( NAME "rating",  TYPE integer,
              READ all,       WRITABLE_BY {by:@MEMBER} )
   PROPERTY ( NAME "picture", TYPE address, RESOLVE_VIA <language> )
   RELATION ( NAME "comments", SHAPE "Comment", MANY )
   INTERPRETATION_HINT "A place that members of the group know."
 ```
-
-**IRI bindings.** A scope mints a class IRI and a predicate IRI for every name when the def says nothing (a `spec://` URI from the name is the reference rule). Two optional children bind them instead: `CLASS <iri>` on the SHAPE sets the instance's class IRI; `PREDICATE <iri>` on a PROPERTY or RELATION sets the statement's predicate. DESCRIBE returns whatever the scope holds, so a def round-trips with its bindings — an adapter that maps shapes onto an existing vocabulary (AD4M's SHACL classes, an app's own URIs) needs exactly this.
-
-A RELATION without `SHAPE` is untyped: its members may be instances of any shape.
-
-**Ordered relations.** `ORDERED` on a `MANY` RELATION says its member list is a sequence somebody chose (the blocks of a post, a kanban column). A scope then reads the members back in the order they were last written: a `SET` of the whole list (`REMOVE` the relation, then `ADD` the members in one EMIT) sets the order, and a later `ADD` appends at the end. Without `ORDERED`, member order is the order of the statements' times, and members written in one EMIT have no defined order between them. `ORDERED` on a relation without `MANY` is `REFUSAL invalid`.
 
 An **instance** of this shape is a tree. Its root symbol is the shape's symbol (`PLACE`). Its root value is the instance's address. Its children are the field statements. A scope checks every EMIT against the shape. An unknown shape, an unknown field or a missing required field is a `REFUSAL invalid`.
 
@@ -535,9 +543,7 @@ EMIT ( ACCEPT  ( PROPOSAL <p-1> ) )            by Bob
 ASK  ( PATTERN /RUN/(FLOW="Delivery", <state: STATE>, .*) )
 ```
 
-Each ACCEPT is a statement by its author. The rule `N 2` is a count of distinct authors over those statements. After Bob's accept the run is in "done". **Nobody "set" the state. It follows from what was said.**
-
-**The order rule.** A peer computes the state by a walk. It starts at the first state. Out of each state it takes the transition whose `CONSENSUS_RULE` was met **earliest**. The time of an accept is the time its author gave it, and a transition is met at the time of the n-th distinct author. The order in which proposals were made does not count. So when a transition has already been taken, a late accept on an older proposal for another transition does not move the run. When Bob takes back the accept that met the rule, the walk no longer takes that transition, and the run moves back. The AD4M executor uses this rule (`flow_instance/fold/mod.rs`); Section 8.18 gives the details.
+Each ACCEPT is a statement by its author. The rule `N 2` is a count of distinct authors over those statements. After Bob's accept the run is in "done". **Nobody "set" the state. It follows from what was said.** What happens when Bob takes his accept back is an open point (Section 9).
 
 **This is a run tree.** In Ceptr, a process is a tree, and the VM reduces a *run tree* step by step until a result is left. A flow is the same thing, spread over agents:
 
@@ -586,9 +592,9 @@ A view is not rendered by the scope. An **adapter** compiles the view tree to a 
 
 In AD4M, a language is a plug-in. Today its interface is a fixed list of functions (`ad4m-lang.wit`). This section says the same thing with trees, and the result is a thing Ceptr already has a word for.
 
-### 6.1 A language declares which trees it accepts
+### 6.1 A language describes what it matches now
 
-A language is a receptor: it receives trees and answers with trees. It declares, in Semtrex, which trees it accepts and what it answers. DESCRIBE returns that declaration:
+A language is a receptor: it receives trees and answers with trees. It describes, in Semtrex, which trees it matches now and what it answers. This is its current capability, not a fixed contract: the language can learn more (Section 4.3). DESCRIBE returns that description:
 
 ```
 DESCRIBE → DESCRIPTION
@@ -684,7 +690,7 @@ An address names a tree and says which language can resolve it. An address is an
 
 **DESIGN** · a reading of AD4M's direct message language. No code in the spec repository.
 
-Section 4.3 said that an agent is a receptor: it has an address and it declares which trees it accepts. AD4M has the part for this already. Every agent names a *direct message language*. In trees, that language is simply **the protocol that the agent declares for receiving trees**. The agent's public scope answers DESCRIBE with it:
+Section 4.3 said that an agent is a receptor: it has an address and it receives trees. AD4M has the part for this already. Every agent names a *direct message language*. In trees, that language is simply **the protocol that the agent declares for receiving trees**. The agent's public scope answers DESCRIBE with it:
 
 ```
 DESCRIBE  at <did:key:z6MkBob>   →   DESCRIPTION
@@ -991,8 +997,7 @@ ASK
 1. The scope MUST run the whole ASK or answer with a REFUSAL. It MUST NOT drop a part silently.
 2. `ORDER KEY` is a capture name, or `created` / `updated` from the instance rule. With no order, the reference scope answers in order of insertion.
 3. `SHAPE` says which branch matched when the pattern is `A | B`.
-4. `INSTANCE` carries the instance root's provenance — the author and time of the create that made it (Section 5.1: the root holds the create's provenance). It is how a reader learns who made an instance and when, without a capture for it.
-5. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
+4. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
 
 ### 8.11 ASK: the additions
 
@@ -1042,7 +1047,7 @@ REFUSAL ( KIND not-supported, WHAT "ENVELOPE/FOR", MESSAGE "free text" )
 
 | Kind | Meaning | Status |
 |---|---|---|
-| `not-supported` | this scope does not run that | built |
+| `not-supported` | this scope does not run that now (current capability, it may learn it later) | built |
 | `not-allowed` | this caller may not do that here | built |
 | `invalid` | the signal is malformed, or breaks the shape | built |
 | `not-found` | the address or instance does not exist here | built |
@@ -1102,7 +1107,7 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 ### 8.17 Shapes, reading rules, the instance rule
 
-**DESIGN** · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`, `ORDERED`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
+**DESIGN** · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
 
 1. Several statements for one property, by different authors, coexist. "Single" means one value per author.
 2. A shape declares a reading rule per property:
@@ -1133,15 +1138,7 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 1. A flow definition is a tree. A **run** is that tree with its open slots filled by statements: one that starts it, then `PROPOSE`, `ACCEPT` and `REJECT`, each by its author.
 2. The state of a run is never stored. Every peer computes it from the statements it holds. Two peers that hold the same set of statements MUST compute the same state.
-3. A transition is met when the `CONSENSUS_RULE` of its target state counts enough distinct authors over the proposals for that transition that were made in its `FROM_STATE`. The count is per transition, not per proposal. `FROM_ROLE` is how layer 2 fills the role hole: `{by:@MEMBER}` asks the scope to run the role pattern. A rule with `N 0` is never met. No rule means `N 1`.
-3a. **Order rule.** The state is the end of a walk. The walk starts at the first state. Out of each state it takes the transition that was met earliest, and then it continues from the target state. These rules apply:
-   - The time of a vote is the time its author gave it. The proposer votes at the time of the proposal.
-   - A transition is met at the time of the n-th distinct author, with votes in order of (time, author, proposal). The walk cannot take a transition earlier than the time at which it came into the state.
-   - Proposals that the walk used for a transition are not used again.
-   - Ties go by (time, target state name, first proposal id).
-   - Contention: if the earliest transition would make the target of another met transition unreachable, the walk stops in the current state. A target is reachable only through transitions that have at least one counted vote.
-   - The walk uses only the statements that exist now. If a vote is taken back, the state is computed again without it, and the run can move back.
-   The reference scope also requires that the `REQUIRES` pattern of the target matches the instance at the time of the walk. AD4M checks `requires` only when a proposal is made. Vectors 68 to 70 test this rule.
+3. A proposal counts when the run is in its `FROM_STATE`, the `REQUIRES` pattern of the target state matches, and the `CONSENSUS_RULE` counts enough distinct authors. `FROM_ROLE` is how layer 2 fills the role hole: `{by:@MEMBER}` asks the scope to run the role pattern.
 4. An instance moves by `EMIT PROPOSE`, `ACCEPT`, `REJECT`; the state of a run is an ASK (Section 5.2).
 5. A transition MAY carry `ACTIONS`. The form of an action and the author of what it writes are open (Section 9). No implementation runs them today.
 6. A scope SHOULD answer an ASK for the transitions that are open to the caller from the current state of a run. The form is open.
@@ -1158,7 +1155,7 @@ In AD4M, `requires` and `fromRole` are `modelQuery` queries in JSON; here they a
 3. A **resolver** answers RESOLVE. A **carrier** moves statements and signals between the peers of a scope. One language may be both.
 4. A carrier MUST keep the six points of Section 6.3: unchanged; arrives in the end; a set, not a sequence; twice is once; signals are best effort; sync state is askable.
 5. A language that answers DESCRIBE, ASK and EMIT is a scope. A shape with `STORED_BY <language address>` mounts it: signals for that shape are passed to the language.
-6. A **receptor** is anything with an address that declares which trees it accepts. A scope, a language and an agent are receptors.
+6. A **receptor** is anything with an address that receives trees. It matches them against its current patterns and can learn new patterns from them. A scope, a language and an agent are receptors.
 7. An agent's public scope declares, in DESCRIBE, the protocol by which the agent receives trees. A direct message is an EMIT of a declared tree to the agent's address. In AD4M this protocol is the agent's direct message language.
 8. A neighbourhood that has an agent address (a social organism) declares its protocol the same way. Who signs for it is open.
 
@@ -1216,7 +1213,7 @@ In AD4M, `requires` and `fromRole` are `modelQuery` queries in JSON; here they a
 6. **Canonical encoding.** Section 8.5 proposes deterministic CBOR and CIDv1. Everything signed depends on it, and nobody else has checked it. Does Holochain's own hashing suggest another choice? What about order among siblings, which an edge statement does not sign?
 7. **Licence.** `ceptr-js` and `ceptr-rs` say GPL-3.0. `ad4m-spec` and We are MIT, AD4M is CAL-1.0. Today one package links to the fork. In the last call Art raised a new licence for Ceptr himself. Until that is clear we keep the link in that one package, and the test vectors (plain data, MIT) are the shared base.
 8. **The bug fixes.** Two small pull requests are open on `zippy/ceptr-js` (#1) and `zippy/ceptr-rs` (#1) (Section 7.2). Would you look at them? And which is right for a group that matches nothing: a capture with count 0, or no capture?
-9. **Receptors at three sizes.** Section 4.3 uses one definition: a receptor is anything with an address that declares which trees it accepts. An agent, a neighbourhood and a social organism are then the same box at three sizes, and an agent's direct message language is its declared protocol. Is that your receptor, between peers instead of inside one VM? And who signs for a group that acts as an agent: is a flow with a consensus rule the right answer?
+9. **Receptors at three sizes.** Section 4.3 uses one definition: a receptor is anything with an address that receives trees, matches them against its current patterns, and can learn from them. An agent, a neighbourhood and a social organism are then the same box at three sizes, and an agent's direct message language is its declared protocol. Is that your receptor, between peers instead of inside one VM? And who signs for a group that acts as an agent: is a flow with a consensus rule the right answer?
 
 What we do not know about Moss, in one table. Every filled cell comes from one earlier read of one branch.
 
@@ -1251,7 +1248,7 @@ What we do not know about Moss, in one table. Every filled cell comes from one e
 | 1a | **Aliases.** Are the short names of a symbol table private to an agent or shared by the scope? What happens when two mounted vocabularies want the same short name? |
 | 2 | **Old addresses.** Base58 hashes cannot be schemes (Section 6.5). The migration is not designed. A private perspective has no global address at all today. |
 | 3 | **What "latest" means.** Time is a claim. An author can write a time in the future and win `latest` for ever. A scope could ignore statements whose time is later than their arrival plus a margin. Not decided. |
-| 4 | **Taking a statement back.** Is a deletion a signed retraction? May anybody but the author retract? (A retracted accept moves a flow back: Section 8.18, order rule.) |
+| 4 | **Taking a statement back.** Is a deletion a signed retraction? May anybody but the author retract? Does a retracted accept move a flow back? |
 | 5 | **Carrier guarantees.** Is "arrives in the end" and "a set, not a sequence" the right minimum? A peer that was offline for a year; a carrier that prunes history; a carrier that should drop nodes nobody vouches for (Section 3.4). |
 | 6 | **Patterns that ask backwards or join.** Today these go through the named escape, which is not portable. |
 | 7 | **Flows over AD4M.** The reference scope runs flows through the signals (12 vectors). The AD4M adapter refuses them, so the proof against AD4M's own flows is still to be made. |
