@@ -1092,8 +1092,16 @@ class Ad4mScope implements Scope {
       const flow = await this.perspective.getFlow(name);
       if (flow === null) continue;
       const links = flow.toLinks();
-      const by = links
-        .filter(l => l.source === flow.flowUri && l.predicate === SPEC_BY)
+      let byLinks = links.filter(l => l.source === flow.flowUri && l.predicate === SPEC_BY);
+      // A real executor rebuilds `toLinks()` from its parsed flow and drops links it does not
+      // model (the fake kept them): read `specBy` from the perspective itself.
+      // `PerspectiveProxy.get(LinkQuery)`, outside the port's structural subset on purpose.
+      const raw = this.perspective as unknown as { get?: (q: object) => Promise<Array<{ data: { source: string; predicate?: string; target: string } }>> };
+      if (byLinks.length === 0 && typeof raw.get === 'function') {
+        byLinks = (await raw.get({ source: flow.flowUri, predicate: SPEC_BY }))
+          .map(l => ({ source: l.data.source, predicate: l.data.predicate ?? '', target: l.data.target }));
+      }
+      const by = byLinks
         .map(l => decodeLiteral(l.target))
         .filter((v): v is string => typeof v === 'string');
       if (by.length === 0) continue;
