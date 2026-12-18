@@ -52,7 +52,7 @@ export const APIS = [
     req: ['ASK', ['PATTERN', ['/PROFILE', 'AGENT="did:bob"', ['<e:', 'ENTRY>']]]],
     rep: ['MATCHES', ['MATCH', 'SHAPE "PROFILE"', ['e', ['ENTRY', 'SOURCE', 'KEY', 'VALUE']]]] },
   { id: '1.5', area: 'agent', key: 'dm', short: 'Direct message',
-    meaning: 'An agent is itself a receptor: you can send a tree to its DID. Its DESCRIBE lists what it matches now, such as MESSAGE. This is design only; the code has no DM yet.',
+    meaning: 'An agent is itself a receptor: you can send a tree to its DID. Its DESCRIBE lists the carriers it is connected to and the patterns it matches now, such as MESSAGE. This is design only; the code has no DM yet.',
     example: 'We sends a private note to Bob with EMIT at did:bob ( MESSAGE ( TEXT "see you at 8" ) ) and gets a RECEIPT back.',
     req: ['EMIT  at did:bob', ['MESSAGE', 'TEXT "see you at 8"', 'REPLY_TO?']],
     rep: ['RECEIPT | REFUSAL'] },
