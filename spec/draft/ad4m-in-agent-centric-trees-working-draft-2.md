@@ -722,14 +722,22 @@ Social DNA is the set of rules that a group runs in a scope. It is itself made o
 ```
 SHAPE
   NAME "Place"
+  CLASS "place://Place"
   PROPERTY ( NAME "name",    TYPE string, REQUIRED,
-             READ creator,   WRITABLE_BY {by:^} )
+             READ creator,   WRITABLE_BY {by:^},
+             PREDICATE "place://name" )
   PROPERTY ( NAME "rating",  TYPE integer,
              READ all,       WRITABLE_BY {by:@MEMBER} )
   PROPERTY ( NAME "picture", TYPE address, RESOLVE_VIA <language> )
   RELATION ( NAME "comments", SHAPE "Comment", MANY )
   INTERPRETATION_HINT "A place that members of the group know."
 ```
+
+**IRI bindings.** A scope mints a class IRI and a predicate IRI for every name when the def says nothing (a `spec://` URI from the name is the reference rule). Two optional children bind them instead: `CLASS <iri>` on the SHAPE sets the instance's class IRI; `PREDICATE <iri>` on a PROPERTY or RELATION sets the statement's predicate. DESCRIBE returns whatever the scope holds, so a def round-trips with its bindings — an adapter that maps shapes onto an existing vocabulary (AD4M's SHACL classes, an app's own URIs) needs exactly this.
+
+A RELATION without `SHAPE` is untyped: its members may be instances of any shape.
+
+**Ordered relations.** `ORDERED` on a `MANY` RELATION says its member list is a sequence somebody chose (the blocks of a post, a kanban column). A scope then reads the members back in the order they were last written: a `SET` of the whole list (`REMOVE` the relation, then `ADD` the members in one EMIT) sets the order, and a later `ADD` appends at the end. Without `ORDERED`, member order is the order of the statements' times, and members written in one EMIT have no defined order between them. `ORDERED` on a relation without `MANY` is `REFUSAL invalid`.
 
 An **instance** of this shape is a tree. Its root symbol is the shape's symbol (`PLACE`). Its root value is the instance's address. Its children are the field statements. A scope checks every EMIT against the shape. An unknown shape, an unknown field or a missing required field is a `REFUSAL invalid`.
 
@@ -790,7 +798,9 @@ EMIT ( ACCEPT  ( PROPOSAL <p-1> ) )            by Bob
 ASK  ( PATTERN /RUN/(FLOW="Delivery", <state: STATE>, .*) )
 ```
 
-Each ACCEPT is a statement by its author. The rule `N 2` is a count of distinct authors over those statements. After Bob's accept the run is in "done". **Nobody "set" the state. It follows from what was said.** What happens when Bob takes his accept back is an open point (Section 9).
+Each ACCEPT is a statement by its author. The rule `N 2` is a count of distinct authors over those statements. After Bob's accept the run is in "done". **Nobody "set" the state. It follows from what was said.**
+
+**The order rule.** A peer computes the state by a walk. It starts at the first state. Out of each state it takes the transition whose `CONSENSUS_RULE` was met **earliest**. The time of an accept is the time its author gave it, and a transition is met at the time of the n-th distinct author. The order in which proposals were made does not count. So when a transition has already been taken, a late accept on an older proposal for another transition does not move the run. When Bob takes back the accept that met the rule, the walk no longer takes that transition, and the run moves back. The AD4M executor uses this rule (`flow_instance/fold/mod.rs`); Section 8.18 gives the details.
 
 **This is a run tree.** In Ceptr, a process is a tree, and the VM reduces a *run tree* step by step until a result is left. A flow is the same thing, spread over agents:
 
@@ -1316,7 +1326,8 @@ ASK
 1. The scope MUST run the whole ASK or answer with a REFUSAL. It MUST NOT drop a part silently.
 2. `ORDER KEY` is a capture name, or `created` / `updated` from the instance rule. With no order, the reference scope answers in order of insertion.
 3. `SHAPE` says which branch matched when the pattern is `A | B`.
-4. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
+4. `INSTANCE` carries the instance root's provenance — the author and time of the create that made it (Section 5.1: the root holds the create's provenance). It is how a reader learns who made an instance and when, without a capture for it.
+5. With `LIVE`, the scope sends a full new `MATCHES` when the answer changes. A live answer MUST equal the answer that a new read-once ASK would give at that moment. If nothing changed, nothing is sent. `CANCEL ( HANDLE <h-1> )` stops it.
 
 ### 8.11 ASK: the additions
 
@@ -1426,7 +1437,7 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 ### 8.17 Shapes, reading rules, the instance rule
 
-<span class="tag de">DESIGN</span> · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
+<span class="tag de">DESIGN</span> · built and tested: `NAME`, `PROPERTY` (`NAME`, `TYPE`, `REQUIRED`), `RELATION` (`NAME`, `SHAPE`, `MANY`, `ORDERED`), validation (vectors 01, 28), and the order keys `created` / `updated` (vector 10). `READ` and `WRITABLE_BY` have no code.
 
 1. Several statements for one property, by different authors, coexist. "Single" means one value per author.
 2. A shape declares a reading rule per property:
@@ -1457,7 +1468,15 @@ Not in the spec: tokens, the dialog in which a user approves a request, where gr
 
 1. A flow definition is a tree. A **run** is that tree with its open slots filled by statements: one that starts it, then `PROPOSE`, `ACCEPT` and `REJECT`, each by its author.
 2. The state of a run is never stored. Every peer computes it from the statements it holds. Two peers that hold the same set of statements MUST compute the same state.
-3. A proposal counts when the run is in its `FROM_STATE`, the `REQUIRES` pattern of the target state matches, and the `CONSENSUS_RULE` counts enough distinct authors. `FROM_ROLE` is how layer 2 fills the role hole: `{by:@MEMBER}` asks the scope to run the role pattern.
+3. A transition is met when the `CONSENSUS_RULE` of its target state counts enough distinct authors over the proposals for that transition that were made in its `FROM_STATE`. The count is per transition, not per proposal. `FROM_ROLE` is how layer 2 fills the role hole: `{by:@MEMBER}` asks the scope to run the role pattern. A rule with `N 0` is never met. No rule means `N 1`.
+3a. **Order rule.** The state is the end of a walk. The walk starts at the first state. Out of each state it takes the transition that was met earliest, and then it continues from the target state. These rules apply:
+   - The time of a vote is the time its author gave it. The proposer votes at the time of the proposal.
+   - A transition is met at the time of the n-th distinct author, with votes in order of (time, author, proposal). The walk cannot take a transition earlier than the time at which it came into the state.
+   - Proposals that the walk used for a transition are not used again.
+   - Ties go by (time, target state name, first proposal id).
+   - Contention: if the earliest transition would make the target of another met transition unreachable, the walk stops in the current state. A target is reachable only through transitions that have at least one counted vote.
+   - The walk uses only the statements that exist now. If a vote is taken back, the state is computed again without it, and the run can move back.
+   The reference scope also requires that the `REQUIRES` pattern of the target matches the instance at the time of the walk. AD4M checks `requires` only when a proposal is made. Vectors 68 to 70 test this rule.
 4. An instance moves by `EMIT PROPOSE`, `ACCEPT`, `REJECT`; the state of a run is an ASK (Section 5.2).
 5. A transition MAY carry `ACTIONS`. The form of an action and the author of what it writes are open (Section 9). No implementation runs them today.
 6. A scope SHOULD answer an ASK for the transitions that are open to the caller from the current state of a run. The form is open.
@@ -1567,7 +1586,7 @@ What we do not know about Moss, in one table. Every filled cell comes from one e
 | 1a | **Aliases.** Are the short names of a symbol table private to an agent or shared by the scope? What happens when two mounted vocabularies want the same short name? |
 | 2 | **Old addresses.** Base58 hashes cannot be schemes (Section 6.5). The migration is not designed. A private perspective has no global address at all today. |
 | 3 | **What "latest" means.** Time is a claim. An author can write a time in the future and win `latest` for ever. A scope could ignore statements whose time is later than their arrival plus a margin. Not decided. |
-| 4 | **Taking a statement back.** Is a deletion a signed retraction? May anybody but the author retract? Does a retracted accept move a flow back? |
+| 4 | **Taking a statement back.** Is a deletion a signed retraction? May anybody but the author retract? (A retracted accept moves a flow back: Section 8.18, order rule.) |
 | 5 | **Carrier guarantees.** Is "arrives in the end" and "a set, not a sequence" the right minimum? A peer that was offline for a year; a carrier that prunes history; a carrier that should drop nodes nobody vouches for (Section 3.4). |
 | 6 | **Patterns that ask backwards or join.** Today these go through the named escape, which is not portable. |
 | 7 | **Flows over AD4M.** The reference scope runs flows through the signals (12 vectors). The AD4M adapter refuses them, so the proof against AD4M's own flows is still to be made. |
