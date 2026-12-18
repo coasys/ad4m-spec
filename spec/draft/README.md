@@ -30,3 +30,5 @@ node render-figures.mjs     # .fig divs -> figures/figNN.png, and spec.md
 `render-figures.mjs` needs `chromium` and `magick` (ImageMagick).
 
 The whole API surface, as patterns only: [../API.md](../API.md).
+
+SDNA bundles and capability discovery (proposal, 14 Dec): [sdna-bundle.md](sdna-bundle.md), PDF [sdna-bundle.pdf](sdna-bundle.pdf), built by `build-bundle.sh`.

@@ -74,3 +74,7 @@ td code,th code{font-size:8.7pt}
 code,pre,.tr{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
 .bx{min-width:0}
 .tr.s{font-size:7.5pt}
+/* wd3.4 */
+p.cap{font-size:8.9pt;color:#5b6b88;text-align:center;margin:-2px 0 10px}
+img[src$=".svg"]{max-height:none;background:#fff;padding:4px}
+.kw{break-before:page}.kw table{font-size:9pt}.kw td,.kw th{padding:2.5px 6px}.kw td code{font-size:8.4pt}
