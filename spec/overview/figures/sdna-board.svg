@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="470" viewBox="0 0 760 470"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f4fa0"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="20" y="22" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="12" fill="#23794c" text-anchor="start" font-weight="700">FLOW "Delivery"  STATES</text>
+<rect x="45" y="32" width="100" height="28" rx="14" fill="#f1fbf6" stroke="#3aa46b" stroke-width="1.4"/>
+<text x="95" y="51" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="middle" font-weight="700">todo</text>
+<path d="M95,60 L95,80" fill="none" stroke="#3aa46b" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#ah)"/>
+<rect x="20" y="82" width="142" height="270" rx="10" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="30" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">todo</text>
+<text x="152" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#5b6b88" text-anchor="end">Column</text>
+<rect x="197" y="32" width="100" height="28" rx="14" fill="#f1fbf6" stroke="#3aa46b" stroke-width="1.4"/>
+<text x="247" y="51" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="middle" font-weight="700">in progress</text>
+<path d="M247,60 L247,80" fill="none" stroke="#3aa46b" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#ah)"/>
+<rect x="172" y="82" width="142" height="270" rx="10" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="182" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">in progress</text>
+<text x="304" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#5b6b88" text-anchor="end">Column</text>
+<rect x="349" y="32" width="100" height="28" rx="14" fill="#f1fbf6" stroke="#3aa46b" stroke-width="1.4"/>
+<text x="399" y="51" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="middle" font-weight="700">review</text>
+<path d="M399,60 L399,80" fill="none" stroke="#3aa46b" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#ah)"/>
+<rect x="324" y="82" width="142" height="270" rx="10" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="334" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">review</text>
+<text x="456" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#5b6b88" text-anchor="end">Column</text>
+<rect x="501" y="32" width="100" height="28" rx="14" fill="#f1fbf6" stroke="#3aa46b" stroke-width="1.4"/>
+<text x="551" y="51" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="middle" font-weight="700">done</text>
+<path d="M551,60 L551,80" fill="none" stroke="#3aa46b" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#ah)"/>
+<rect x="476" y="82" width="142" height="270" rx="10" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="486" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">done</text>
+<text x="608" y="101" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#5b6b88" text-anchor="end">Column</text>
+<text x="630" y="51" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9.5" fill="#5b6b88" text-anchor="start">$flow/STATES/STATE</text>
+<text x="630" y="66" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#5b6b88" text-anchor="start">→ one column each</text>
+<rect x="28" y="112" width="126" height="44" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<rect x="34" y="118" width="114" height="30" rx="5" fill="#eef4ff" stroke="#5b7fd6" stroke-width="1.4"/>
+<text x="40" y="132" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start" font-weight="700">Write docs</text>
+<text x="40" y="144" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="start">Task card · FOR /TASK</text>
+<rect x="28" y="164" width="126" height="44" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<rect x="34" y="170" width="114" height="30" rx="5" fill="#eef4ff" stroke="#5b7fd6" stroke-width="1.4"/>
+<text x="40" y="184" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start" font-weight="700">Fix login</text>
+<text x="40" y="196" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="start">Task card · FOR /TASK</text>
+<rect x="180" y="112" width="126" height="44" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<rect x="186" y="118" width="114" height="30" rx="5" fill="#eef4ff" stroke="#5b7fd6" stroke-width="1.4"/>
+<text x="192" y="132" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start" font-weight="700">Board view</text>
+<text x="192" y="144" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="start">Task card · FOR /TASK</text>
+<rect x="332" y="112" width="126" height="66" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="2"/>
+<rect x="338" y="118" width="114" height="30" rx="5" fill="#eef4ff" stroke="#5b7fd6" stroke-width="1.4"/>
+<text x="344" y="132" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start" font-weight="700">Task #1</text>
+<text x="344" y="144" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="start">Task card · FOR /TASK</text>
+<rect x="338" y="152" width="114" height="20" rx="5" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="344" y="166" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9" fill="#6a44a8" text-anchor="start" font-weight="700">approve 1 of 2</text>
+<rect x="484" y="112" width="126" height="66" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4"/>
+<rect x="490" y="118" width="114" height="30" rx="5" fill="#eef4ff" stroke="#5b7fd6" stroke-width="1.4"/>
+<text x="496" y="132" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start" font-weight="700">Release 3.4</text>
+<text x="496" y="144" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="start">Task card · FOR /TASK</text>
+<rect x="490" y="152" width="114" height="20" rx="5" fill="#f7f2fd" stroke="#8a63c9" stroke-width="1.4"/>
+<text x="496" y="166" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9" fill="#6a44a8" text-anchor="start" font-weight="700">receipt ✓</text>
+<text x="334" y="200" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10" fill="#2f4fa0" text-anchor="start" font-weight="700">card = a run</text>
+<text x="334" y="214" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9" fill="#1d2a44" text-anchor="start">SHOW($run/INSTANCE)</text>
+<text x="334" y="227" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9" fill="#5b6b88" text-anchor="start">  → blue: fragment</text>
+<text x="334" y="240" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9" fill="#1d2a44" text-anchor="start">SHOW($run)</text>
+<text x="334" y="253" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9" fill="#5b6b88" text-anchor="start">  → purple: run fragment</text>
+<path d="M456,150 C466,150 496,240 516,262" fill="none" stroke="#2f4fa0" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<rect x="486" y="264" width="122" height="44" rx="7" fill="#ffffff" stroke="#c9d4ea" stroke-width="1.4" stroke-dasharray="4 3"/>
+<text x="547" y="282" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#2f4fa0" text-anchor="middle" font-weight="700">drop here</text>
+<text x="547" y="298" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="8.5" fill="#5b6b88" text-anchor="middle">DROP_OK: /CAN has a move</text>
+<rect x="20" y="392" width="158" height="48" rx="8" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="29" y="409" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">drop</text>
+<text x="29" y="423.5" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9.5" fill="#1d2a44" text-anchor="start">on column "done"</text>
+<rect x="196" y="392" width="158" height="48" rx="8" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="205" y="409" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">ASK /CAN</text>
+<text x="205" y="423.5" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9.5" fill="#1d2a44" text-anchor="start">AT &lt;run&gt;, TO "done"</text>
+<path d="M180,416 L194,416" fill="none" stroke="#2f4fa0" stroke-width="1.5" marker-end="url(#ah)"/>
+<rect x="372" y="392" width="158" height="48" rx="8" fill="#f1fbf6" stroke="#3aa46b" stroke-width="1.4"/>
+<text x="381" y="409" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#23794c" text-anchor="start" font-weight="700">ACTION vote</text>
+<text x="381" y="423.5" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9.5" fill="#1d2a44" text-anchor="start">OP EMIT(VOTE …)</text>
+<path d="M356,416 L370,416" fill="none" stroke="#2f4fa0" stroke-width="1.5" marker-end="url(#ah)"/>
+<rect x="548" y="392" width="158" height="48" rx="8" fill="#f2f3f7" stroke="#9aa4b8" stroke-width="1.4"/>
+<text x="557" y="409" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="11.5" fill="#1d2a44" text-anchor="start" font-weight="700">EMIT</text>
+<text x="557" y="423.5" font-family="'DejaVu Sans Mono', Menlo, monospace" font-size="9.5" fill="#1d2a44" text-anchor="start">VOTE accept → RECEIPT</text>
+<path d="M532,416 L546,416" fill="none" stroke="#2f4fa0" stroke-width="1.5" marker-end="url(#ah)"/>
+<rect x="372" y="364" width="158" height="22" rx="5" fill="#fdf1f0" stroke="#c9584c" stroke-width="1.4"/>
+<text x="380" y="379" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="9.5" fill="#a2392f" text-anchor="start" font-weight="700">or CLOSED: REASON shown</text>
+<text x="20" y="462" font-family="Inter, 'DejaVu Sans', Arial, sans-serif" font-size="10.5" fill="#1d2a44" text-anchor="start">The card moves when the scope reduces the run to "done", not when it is dropped. A propose waits for the votes.</text></svg>
