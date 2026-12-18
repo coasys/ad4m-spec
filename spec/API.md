@@ -15,7 +15,7 @@ Status tags: **built** (reference scope plus vectors) · **adapted** (also runs 
         │ local │ neighb.  │◄─┤ resolver │      │
         │ │ social organism│  │ carrier │ mount │
         └──────────────────┘  └─────────────────┘
-   each one is a receptor: an address + DESCRIBE + what it MATCHES now
+   each one is a receptor: an address + DESCRIBE + CARRIERS + what it MATCHES now
 ```
 
 > diverges: the draft orders the parts as *scopes* (home, perspective, public scope of an agent, [§4.3](draft/spec.md#43-one-box-at-three-sizes)). This file orders them as *receptors* ([§8.19](draft/spec.md#819-receptors-and-languages-protocol-roles-carrier-contract-mount).6). In this file the home scope is part of AGENT. The draft says that the home scope is on the node and that the agent's *public* scope is a different scope.
@@ -150,7 +150,7 @@ Refusals: `invalid PROFILE/ENTRY` · `not-supported EMIT/PROFILE`.
 ### 1.5 Direct message
 (design only) · [§6.6](draft/spec.md#66-an-agent-is-a-receptor-direct-messages), [§8.19](draft/spec.md#819-receptors-and-languages-protocol-roles-carrier-contract-mount).7
 
-**Use:** An agent is itself a receptor: you can send a tree to its DID. Its DESCRIBE lists what it matches now, such as MESSAGE. This is design only; the code has no DM yet. *Example:* We sends a private note to Bob with EMIT at did:bob ( MESSAGE ( TEXT "see you at 8" ) ) and gets a RECEIPT back.
+**Use:** An agent is itself a receptor: you can send a tree to its DID. Its DESCRIBE lists the carriers it is connected to and the patterns it matches now, such as MESSAGE. This is design only; the code has no DM yet. *Example:* We sends a private note to Bob with EMIT at did:bob ( MESSAGE ( TEXT "see you at 8" ) ) and gets a RECEIPT back.
 
 ```
 DESCRIBE  at <did>  → DESCRIPTION ( PROTOCOL ( INTERACTION ( NAME "message",
@@ -192,7 +192,7 @@ Refusals: `not-found RESOLVE/GET` · `not-supported RESOLVE/<scheme>` · `not-su
 > diverges: the adapter sends a `JSON "<text>"` value as the language's own content, and GET can give back a `JSON` node. The draft has no words for this.
 
 ### 2.2 Protocol: declared trees
-(design only) · [§6.1](draft/spec.md#61-a-language-declares-which-trees-it-accepts), [§8.19](draft/spec.md#819-receptors-and-languages-protocol-roles-carrier-contract-mount).1–2
+(design only) · [§6.1](draft/spec.md#61-a-language-describes-what-it-matches-now), [§8.19](draft/spec.md#819-receptors-and-languages-protocol-roles-carrier-contract-mount).1–2
 
 **Use:** A language says, in its DESCRIBE answer, which trees it matches now and what it answers. Callers then EMIT one of those trees. There is no CALL verb; a tree that matches nothing yet is refused with not-supported, a statement of current capability. This is design only. *Example:* A poll language declares INTERACTION ( NAME "vote", ACCEPTS /VOTE/(OPTION) ). We then sends EMIT ( VOTE ( OPTION "b" ) ).
 

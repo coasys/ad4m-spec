@@ -12,7 +12,7 @@ This document describes a spanning layer for distributed social computing. It ha
 2. **Provenance**: every part of a tree says who said it, when, and with which proof. The smallest unit is a **statement**, one edge, which is what AD4M calls a link. A signed whole tree is what AD4M calls an expression.
 3. **Agent-centric Semtrex**: one pattern language that matches trees by meaning, structure, value and provenance.
 
-Everything else is defined with these three. A **receptor** is anything with an address that receives trees. It matches each tree against its current patterns, and it can learn new patterns from the trees it receives. Agents, perspectives, neighbourhoods, social organisms and languages are receptors. Social DNA (shapes, flows, views), the language interface, identity and addresses are trees and patterns of the base layer. Implementations such as AD4M and Moss can build each part in their own way and still work together, because they exchange the same trees and read the same patterns.
+Everything else is defined with these three. A **receptor** is anything with an address that connects to carriers. A tree is a pattern that the receptor identifies on a carrier. It can read the same signal with several trees, and it learns new patterns from what arrives. Agents, perspectives, neighbourhoods, social organisms and languages are receptors. Social DNA (shapes, flows, views), the language interface, identity and addresses are trees and patterns of the base layer. Implementations such as AD4M and Moss can build each part in their own way and still work together, because they exchange the same trees and read the same patterns.
 
 ## 0 · The claim
 
@@ -35,7 +35,7 @@ If the claim holds, two implementations that are built in very different ways, A
 <div class="bx"><b class="t">Perspective</b>a scope that is private to one agent</div>
 <div class="bx"><b class="t">Neighbourhood</b>a scope that is shared between peers</div>
 <div class="bx"><b class="t">Social DNA</b>shapes, flows, views<small>trees with patterns in them</small></div>
-<div class="bx"><b class="t">Language</b>a protocol<small>receives trees; describes what it matches now</small></div>
+<div class="bx"><b class="t">Language</b>a protocol<small>a carrier, or a receptor on one; describes what it matches now</small></div>
 </div>
 <div class="ar" style="margin:4px 0">▼ <small>reached by any interface with five signals: ASK · EMIT · DESCRIBE · SIGNAL · RESOLVE</small></div>
 <div class="fl">
@@ -79,7 +79,7 @@ The second is a Task. We use it only for flows (Section 5.2), where a group move
 | Pattern | A tree with gaps in it. It matches other trees. Ceptr calls it Semtrex. |
 | Shape | The definition of a kind of thing: its properties, who may write them, how to read them. AD4M today: a subject class. |
 | Instance | One thing that has a shape: this café, this task. |
-| Receptor | Anything with an address that receives trees. It matches them against its current patterns and can learn new ones from what it receives. Ceptr's word, used here in this one sense. |
+| Receptor | Anything with an address that connects to carriers. Trees are patterns it identifies on a carrier; it can read one signal with several trees and learns new patterns. Ceptr's word, used here in this one sense. |
 | Scope | A receptor that holds statements and runs the rules of a group. A perspective, a neighbourhood and a social organism are all scopes. |
 | Perspective | A scope that is private to one agent. |
 | Neighbourhood | A scope that is shared between peers. |
@@ -144,7 +144,7 @@ For Ceptr readers, layer 1 is the part to judge: it is a proposal for Ceptr itse
 | **Semantic tree**: symbol, surface, children | The tree. Walks, paths and hashes work as before. | A *provenance* that hangs on a node and is not a child. A tree without it is still valid. |
 | **Symbol** and `SemanticID` | Local numeric ids, as handles inside one program. | On the wire and in signed bytes a symbol has a global anchor, an IRI (Section 3.7). |
 | **Semtrex** | The whole pattern language and its matcher. | A `{…}` clause after a node: who said it, at which level, when. |
-| **Receptor** | The idea: a boundary that receives trees, matches them, and answers. | One definition for every size: anything with an address that receives trees, matches them against its current patterns, and can learn from them. A scope, a language and an agent are receptors (Section 4.3). |
+| **Receptor** | The idea: a boundary that receives trees, matches them, and answers. | One definition for every size: anything with an address that connects to carriers and identifies trees on them as patterns, several trees on one signal, and learns new ones. A scope, a language and an agent are receptors (Section 4.3). |
 | **Expectation** | "On a match, do something." | A live ASK is an expectation that an interface plants in a scope. |
 | **Signals** between receptors | A signal is a tree. | Five standard signals that every scope understands. |
 | **Protocol**: roles and steps of an exchange | The idea, and the word. | A language declares its protocol in patterns. |
@@ -163,7 +163,7 @@ What we do not add to Ceptr: no cryptography (the library never signs and never 
 | **Expression**: author, timestamp, data, proof | A *signed tree*: one provenance that covers a whole tree. |
 | **Perspective** | A scope, private to one agent. The set of statements it holds is the graph. A tree is that graph read from one root. |
 | **Neighbourhood** | A scope shared between peers: a scope plus a carrier. |
-| **Agent**, DID | An author IRI, and a receptor: it has an address and receives trees. |
+| **Agent**, DID | An author IRI, and a receptor: it has an address and connects to carriers. |
 | **Direct message language** | The protocol that an agent declares for receiving trees. |
 | **Language** | A protocol. An expression language is a *resolver*. A link language is a *carrier*. |
 | **Subject class**, `SHACLShape` | A `SHAPE` tree. One subject is an *instance*. |
@@ -362,10 +362,21 @@ The two slashes `//` are **not** part of what makes an IRI. They belong only to 
 <div class="cap">Figure 9. Two kinds of global anchor. Both are IRIs. The example hash is invented.</div>
 </div>
 
-- A **named anchor** keeps what Ceptr calls semantic alternation. One scope reads a Place as a name and an address. Another reads it as a name and a pair of coordinates. Both mean "place". A pattern can match either.
+- A **named anchor** leaves room for different structures under one symbol. One scope reads a Place as a name and an address. Another reads it as a name and a pair of coordinates. Both mean "place". A pattern can match either.
 - A **content-addressed anchor** is why many protocols can be mounted side by side. Each protocol and each version has its own hash. Two protocols that both say `rating` cannot be mixed up.
 
 **How Ceptr ties a symbol to a structure.** We checked the code for this. In C (`def.c`), `_d_define_symbol(sem, structure, label, context)` builds a `SYMBOL_DEFINITION` with a label and one `SYMBOL_STRUCTURE`. In `ceptr-js` (`sem-table.ts`), a `SymbolDef` is `{ label, structure }`. A `SemanticID` is a context, a type and a number. So in Ceptr's code a symbol definition names exactly one structure, and the symbol is known by a number inside a context. In our words: a Ceptr symbol behaves like a content-addressed anchor that is local to one context. A named anchor is looser than that. Whether Ceptr wants the looser kind as well is a question for Eric and Art (Section 9).
+
+**Semantic alternation.** This is Art Brock's and Eric Harris-Braun's term for how a Ceptr tree is built. Symbol and structure alternate level by level. A symbol names a structure, and the parts of that structure are symbols again. Ceptr's own example of a location shows it (`ceptr/spec/receptor_spec.h`):
+
+```
+latitude       = _r_define_symbol(r, FLOAT, "latitude");
+longitude      = _r_define_symbol(r, FLOAT, "longitude");
+latlong        = _r_define_structure(r, "latlong", 2, latitude, longitude);
+house_location = _r_define_symbol(r, latlong, "house location");
+```
+
+The symbol *house location* names the structure *latlong*; its parts are the symbols *latitude* and *longitude*; each of them names the structure FLOAT. So a receptor can read what arrives in two ways: by its symbol (what it means) or by its structure (how it is built). The semantic web mostly does the first one only: an IRI names a meaning, and the structure under it is not part of the name. Agent-centric Semtrex matches both. *The exact wording of the term was not found in the `zippy/ceptr` repository; the phrase is from the call of 17 Dec, the example is from Ceptr's code.*
 
 **Local aliases.** Nobody wants to write hashes. A scope's **symbol table** maps short local names to anchors. It works like a prefix in the semantic web when a vocabulary is brought in. It works for the content hashes of languages too:
 
@@ -556,7 +567,7 @@ Three properties matter more than the list:
 
 <span class="tag de">DESIGN</span> · this section is a reading of AD4M, and one part of it is open.
 
-**One definition.** A **receptor** is anything with an address that receives trees. It matches each tree against its current patterns, and it can learn new patterns from the trees it receives. It receives any tree. It is not defined by a fixed list of trees it accepts.
+**One definition.** A **receptor** is anything with an address that connects to carriers. A tree is a pattern that the receptor identifies on a carrier. It can read the same signal with several trees, and it learns new patterns from what arrives. A receptor is defined by the carriers it accepts, not by a list of trees: trees are one pattern on a carrier. (Art Brock, 17 Dec: "for us a receptor defines what carriers it accepts. Not what trees.")
 
 **A scope is a receptor** that holds statements and runs social DNA. AD4M has three names for it. From the inside all three are the same thing:
 
@@ -564,12 +575,12 @@ Three properties matter more than the list:
 - a **neighbourhood** is a scope that is shared between peers;
 - a **social organism** is a neighbourhood that acts as an agent again.
 
-**An agent is a receptor too.** It has an address, its DID. Its public scope answers DESCRIBE with the trees it matches now. So an agent, a neighbourhood and a social organism look the same from the outside:
+**An agent is a receptor too.** It has an address, its DID. Its public scope answers DESCRIBE with the carriers it is connected to and the patterns it matches now. So an agent, a neighbourhood and a social organism look the same from the outside:
 
 <div class="fig">
 <div class="fl" style="align-items:flex-end">
 <div class="sc home" style="flex:.8"><div class="st">Agent <span>did:key:…</span></div>
-<div class="bx"><small>public scope: profile, keys, what it matches now</small></div>
+<div class="bx"><small>public scope: profile, keys, its carriers, what it matches now</small></div>
 <div class="bx x" style="margin-top:5px;text-align:center"><span class="tr s">ASK · EMIT · DESCRIBE
 SIGNAL · RESOLVE</span></div></div>
 <div class="sc" style="flex:1.15"><div class="st">Neighbourhood <span>neighbourhood:…</span></div>
@@ -588,7 +599,18 @@ Because a social organism is an agent again, it can be a member of another neigh
 
 <div class="warn"><b>Open point.</b> What makes a neighbourhood an agent? Somebody must sign for the group. The natural answer is a flow with a consensus rule: a statement by the group is a tree that enough members accepted (Section 5.2). How such a statement is proven to an outsider is not designed, and nothing of it is built.</div>
 
-**Receptivity and learning.** A receptor receives any tree that reaches its address. It matches the tree against its current patterns. What it cannot match yet, it can keep, ignore, or learn from. Trees are homoiconic: a tree can carry a symbol, a STRUCTURE, a Semtrex pattern or a whole protocol. So a received tree can teach a receptor to match more. Ceptr readers: this is receptivity in Art Brock's sense.
+**Receptivity and learning.** A receptor connects to a carrier, and on that carrier it identifies trees. The same content on a carrier can be read with several trees. When you listen to speech you hear the words, but also the pacing, the emotion and the tone. The Whitespace programming language hides a program in the spaces and tabs of another text. A receptor matches what arrives against its current patterns. What it cannot match yet, it can keep, ignore, or learn from. Trees are homoiconic: a tree can carry a symbol, a STRUCTURE, a Semtrex pattern or a whole protocol. So a received tree can teach a receptor to match more. Ceptr readers: this is receptivity in Art Brock's sense: a receptor can receive patterns it does not know yet and match them against its pattern-matching capacities.
+
+```
+one message on the carrier of <neighbourhood:café-club>, by Alice:
+  "Open mon 08:00-18:00 ☺"
+
+read with tree 1:   /TEXT                                    →  matched
+read with tree 2:   /OPENING-HOURS/(DAY,FROM,TO)             →  DAY "mon", FROM "08:00", TO "18:00"
+read with tree 3:   /MOOD                                    →  no pattern yet
+```
+
+The scope reads the same signal as text and as opening hours. It has no pattern for the mood yet. A receptor can also learn a new pattern from a tree:
 
 ```
 EMIT at <neighbourhood:café-club>   by Alice
@@ -600,7 +622,7 @@ after it learned this:
 EMIT ( OPENING-HOURS ( DAY "mon", FROM "08:00", TO "18:00" ) )   →  matched
 ```
 
-Before, the scope had no pattern for OPENING-HOURS. It kept the tree. After it learned the protocol, it matches trees of that kind, and its DESCRIBE lists them.
+Before, the scope had no pattern for OPENING-HOURS. After it learned the protocol, it identifies trees of that kind on its carrier, and its DESCRIBE lists them next to the carriers it is connected to.
 
 Learning is gated. It is the receptor's choice, never the sender's. The receptor judges the tree by its provenance and level (who signed it, and is it a statement, a pattern or a protocol) and by its policy (social DNA, for example a flow that members must accept). So DESCRIBE reports what a receptor matches **now**, not a fixed contract. A `not-supported` refusal says the same: "I do not match this now". It does not define the receptor.
 
@@ -616,7 +638,7 @@ GRANT     what I allowed</span></div></div>
 <div class="sc" style="flex:1.5"><div class="st">Perspective <span>private</span> / Neighbourhood <span>shared</span></div>
 <div class="fl"><div class="bx">instances<br>votes, proposals<br>the social DNA itself</div>
 <div class="sc in"><div class="st">A mounted language <span>a scope inside a scope</span></div><div class="bx">its own instances<small>same signals, one level down</small></div></div></div></div>
-<div class="sc pub" style="flex:.8"><div class="st">Public scope of Bob</div><div class="bx">profile<br>key history<br>what he matches now<small>anybody may ASK</small></div></div>
+<div class="sc pub" style="flex:.8"><div class="st">Public scope of Bob</div><div class="bx">profile<br>key history<br>his carriers, what he matches now<small>anybody may ASK</small></div></div>
 </div>
 <div class="cap">Figure 16. The scopes one agent meets, and a scope inside a scope.</div>
 </div>
@@ -834,7 +856,7 @@ In AD4M, a language is a plug-in. Today its interface is a fixed list of functio
 
 ### 6.1 A language describes what it matches now
 
-A language is a receptor: it receives trees and answers with trees. It describes, in Semtrex, which trees it matches now and what it answers. This is its current capability, not a fixed contract: the language can learn more (Section 4.3). DESCRIBE returns that description:
+A language is a receptor, and it is also a carrier that other receptors connect to (Section 6.2). It answers with trees. It describes, in Semtrex, which trees it matches now on what arrives and what it answers. This is its current capability, not a fixed contract: the language can learn more (Section 4.3). DESCRIBE returns that description:
 
 ```
 DESCRIBE → DESCRIPTION
@@ -981,7 +1003,7 @@ An address names a tree and says which language can resolve it. An address is an
 
 <span class="tag de">DESIGN</span> · a reading of AD4M's direct message language. No code in the spec repository.
 
-Section 4.3 said that an agent is a receptor: it has an address and it receives trees. AD4M has the part for this already. Every agent names a *direct message language*. In trees, that language is simply **the protocol that the agent declares for receiving trees**. The agent's public scope answers DESCRIBE with it:
+Section 4.3 said that an agent is a receptor: it has an address and it connects to carriers. AD4M has the part for this already. Every agent names a *direct message language*. In trees, that language is simply **the protocol that the agent declares for receiving trees**. The agent's public scope answers DESCRIBE with it:
 
 ```
 DESCRIBE  at <did:key:z6MkBob>   →   DESCRIPTION
@@ -1452,7 +1474,7 @@ In AD4M, `requires` and `fromRole` are `modelQuery` queries in JSON; here they a
 3. A **resolver** answers RESOLVE. A **carrier** moves statements and signals between the peers of a scope. One language may be both.
 4. A carrier MUST keep the six points of Section 6.3: unchanged; arrives in the end; a set, not a sequence; twice is once; signals are best effort; sync state is askable.
 5. A language that answers DESCRIBE, ASK and EMIT is a scope. A shape with `STORED_BY <language address>` mounts it: signals for that shape are passed to the language.
-6. A **receptor** is anything with an address that receives trees. It matches them against its current patterns and can learn new patterns from them. A scope, a language and an agent are receptors.
+6. A **receptor** is anything with an address that connects to carriers. A tree is a pattern that the receptor identifies on a carrier. It can read the same signal with several trees, and it learns new patterns from what arrives. A receptor is defined by the carriers it accepts, not by a list of trees. A scope, a language and an agent are receptors. A language can also be a carrier. DESCRIBE lists the carriers a receptor is connected to and the patterns it matches now.
 7. An agent's public scope declares, in DESCRIBE, the protocol by which the agent receives trees. A direct message is an EMIT of a declared tree to the agent's address. In AD4M this protocol is the agent's direct message language.
 8. A neighbourhood that has an agent address (a social organism) declares its protocol the same way. Who signs for it is open.
 
@@ -1510,7 +1532,7 @@ In AD4M, `requires` and `fromRole` are `modelQuery` queries in JSON; here they a
 6. **Canonical encoding.** Section 8.5 proposes deterministic CBOR and CIDv1. Everything signed depends on it, and nobody else has checked it. Does Holochain's own hashing suggest another choice? What about order among siblings, which an edge statement does not sign?
 7. **Licence.** `ceptr-js` and `ceptr-rs` say GPL-3.0. `ad4m-spec` and We are MIT, AD4M is CAL-1.0. Today one package links to the fork. In the last call Art raised a new licence for Ceptr himself. Until that is clear we keep the link in that one package, and the test vectors (plain data, MIT) are the shared base.
 8. **The bug fixes.** Two small pull requests are open on `zippy/ceptr-js` (#1) and `zippy/ceptr-rs` (#1) (Section 7.2). Would you look at them? And which is right for a group that matches nothing: a capture with count 0, or no capture?
-9. **Receptors at three sizes.** Section 4.3 uses one definition: a receptor is anything with an address that receives trees, matches them against its current patterns, and can learn from them. An agent, a neighbourhood and a social organism are then the same box at three sizes, and an agent's direct message language is its declared protocol. Is that your receptor, between peers instead of inside one VM? And who signs for a group that acts as an agent: is a flow with a consensus rule the right answer?
+9. **Receptors at three sizes.** Section 4.3 uses one definition: a receptor is anything with an address that connects to carriers; trees are patterns it identifies on a carrier, several trees can read one signal, and it learns new patterns. An agent, a neighbourhood and a social organism are then the same box at three sizes, and an agent's direct message language is its declared protocol. Is that your receptor, between peers instead of inside one VM? And who signs for a group that acts as an agent: is a flow with a consensus rule the right answer?
 
 What we do not know about Moss, in one table. Every filled cell comes from one earlier read of one branch.
 
@@ -1571,7 +1593,7 @@ Nothing in this list is decided by this document.
 - **Run for this draft:** the tests of `ad4m-spec` at `e1849bd` (155 pass, 20 skipped). **Not run again:** the fork branch `agent-centric-coverage` (222 pass, counted for draft 1). **Never run:** anything against the AD4M executor.
 - **Checked for this draft, by reading only:** how Ceptr ties a symbol to a structure (`def.c`, `sem-table.ts`, `semantic-id.ts`); that the compository is a stub in the C code (a text search for the word); that `process.c` reduces run trees (its header comment); that the two upstream pull requests are open.
 - **Flows in AD4M.** That flows are built in the executor comes from reading file names, types and tool descriptions on a working branch at `d75a44e82`, not `dev`. Nothing was run. That nothing runs transition `actions` comes from a text search of `rust-executor/src`; code elsewhere, for example in the JavaScript client, was not searched. "Actions-as-flows" is quoted from a comment in `SHACLFlow.ts`; whether the engine does it was not checked.
-- **Semantic alternation.** We use Ceptr's term as Nicolas uses it: the same meaning with different structures. We did not find a definition in the code.
+- **Semantic alternation.** Art Brock's and Eric Harris-Braun's term: symbol and structure alternate level by level (Section 3.7). The code shows the pattern (`_r_define_symbol`, `_r_define_structure`); we did not find the term itself written in the `zippy/ceptr` repository.
 - **Section 1.2** is Data's write-up of Nicolas's notes. Section 1.1 (the history of Ceptr's two engines) is our reading of public Ceptr material; Art and Eric should correct it.
 - **Nobody has implemented** Sections 8.2, 8.5, 8.6 or the address hole. The CBOR and CID details were written from memory of the standards, not checked against a library. The same holds for the IRI scheme rules quoted in Section 6.5 (RFC 3986).
 - **Ceptr.** What Sections 2 and 6.1 say about receptors, expectations, protocols and inclusion comes from earlier reads of the Ceptr code and the 2016 talk. It was not re-read for this draft. Art and Eric will know where it is wrong.
