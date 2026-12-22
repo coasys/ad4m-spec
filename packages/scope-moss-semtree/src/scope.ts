@@ -245,6 +245,11 @@ export class MossSemtreeScope implements Scope {
   }
 
   private readOp(def: Tree, owner: string): OpDef | Tree {
+    for (const c of def.children ?? []) {
+      if (!([SD.NAME, 'ON', SD.REQUIRES, 'BY', SD.ACTION] as string[]).includes(c.symbol)) {
+        return refusal('invalid', `OPERATION/${c.symbol}`, 'not a field of the OPERATION form');
+      }
+    }
     const name = get(def, SD.NAME), on = get(def, 'ON');
     if (typeof name !== 'string' || typeof on !== 'string') return refusal('invalid', 'OPERATION', 'needs NAME and ON');
     const shape = this.catalog.shapes.get(symbolName(on));
@@ -280,8 +285,13 @@ export class MossSemtreeScope implements Scope {
     if (op.requires) {
       const ir = semtrexToQuery(op.requires.replace(/\$self/g, JSON.stringify(agent)));
       if (!ir.ok) return 'guard-invalid';
-      const mq = askToModelQuery(this.catalog, ir.value);
-      if (!mq.ok) return 'guard-invalid';
+      // the guard's floor is signed (FINDINGS B1: the pattern may not lower it);
+      // an explicit level the scope cannot serve denies the op — an unchecked
+      // level must never leave a button allowed
+      if (String(get(ir.value, AQ.LEVEL)) === 'signed')
+        return 'guard-invalid: level signed (the bus carries unsigned records only)';
+      const mq = askToModelQuery(this.catalog, ir.value, { guard: true });
+      if (!mq.ok) return `guard-invalid: ${String(get(mq.refusal, S.WHAT) ?? 'guard')}`;
       const shapes = [...this.catalog.shapes.values()].filter(s => mq.value.classNames.includes(s.wireName)).map(s => s.symbol);
       const ids = evalModelQuery(this.ctx(), shapes, mq.value.query).instances.map(i => i.id);
       if (!ids.includes(rec.id)) return `guard-unmet: ${op.requires}`;
@@ -309,6 +319,11 @@ export class MossSemtreeScope implements Scope {
    *  owner applies it: directly when this scope owns the record, else as an invocation tree
    *  on the bus that the owning tool judges again and turns into a new record version. */
   private async invoke(inv: Tree): Promise<Tree> {
+    for (const c of inv.children ?? []) {
+      if (!([SD.NAME, S.INSTANCE] as string[]).includes(c.symbol)) {
+        return refusal('invalid', `INVOKE/${c.symbol}`, 'the INVOKE form is NAME + INSTANCE');
+      }
+    }
     const name = String(get(inv, SD.NAME)), id = String(get(inv, S.INSTANCE));
     const rec = this.pool.get(id);
     if (!rec) return refusal('not-found', 'INVOKE/INSTANCE');
@@ -396,10 +411,30 @@ export class MossSemtreeScope implements Scope {
     };
   }
 
+  /** A level the scope cannot serve must refuse (spec 8.10.1: "the scope MUST
+   *  run the whole ASK or answer with a REFUSAL"; 8.13: `not-supported` = "this
+   *  scope does not run that"). DESCRIBE claims `LEVELS ( UNSIGNED )`.
+   *  'unverified' is the ModelQuery spelling of "don't withhold unsigned rows"
+   *  — every row qualifies. 'signed' compiles to the executor's *default* (no
+   *  wire flag), so it reaches the evaluator silently — on AD4M the executor
+   *  filters proofValid, here nothing can. 'verified' is refused by the
+   *  compiler too; naming it keeps this honest if the compile order changes.
+   *  'unsigned'/'hosted'/… are refused `invalid` by the compiler — unchanged. */
+  private levelRefusal(q: Tree): Tree | undefined {
+    const lv = get(q, AQ.LEVEL);
+    if (lv === undefined || String(lv) === 'unverified') return undefined;
+    if (String(lv) === 'signed' || String(lv) === 'verified')
+      return refusal('not-supported', 'QUERY/LEVEL',
+        `level '${lv}' cannot be served: every record on the Moss bus is unsigned`);
+    return undefined;
+  }
+
   /** Annotated Semtrex in, MATCHES(META, RECORD*) out — the AD4M round-2 contract. */
   askSemtrex(semtrex: string): Tree {
     const ir = semtrexToQuery(semtrex);
     if (!ir.ok) return ir.refusal;
+    const lr = this.levelRefusal(ir.value);
+    if (lr) return lr;
     const mq = askToModelQuery(this.catalog, ir.value);
     if (!mq.ok) return mq.refusal;
     const shapes = [...this.catalog.shapes.values()].filter(s => mq.value.classNames.includes(s.wireName)).map(s => s.symbol);
@@ -431,11 +466,36 @@ export class MossSemtreeScope implements Scope {
   }
 
   private answer(sig: Tree): Tree {
+    // nothing the ASK carries may be dropped silently (spec 8.10.1): a LEVEL or
+    // an unknown child must refuse, not vanish into the default answer
+    for (const c of sig.children ?? []) {
+      if (!([S.SCOPE, S.PATTERN, 'SEMTREX', S.ENVELOPE, S.LIVE, 'CAN'] as string[]).includes(c.symbol)) {
+        return refusal('not-supported', `ASK/${c.symbol}`);
+      }
+    }
+    const sc = child(sig, S.SCOPE);
+    if (sc !== undefined && String(sc.value) !== this.o.topic) {
+      return refusal('invalid', 'SCOPE', `this scope is '${this.o.topic}'`);
+    }
     const can = child(sig, 'CAN');
-    if (can) return this.canAnswer(can);
     const semx = get(sig, 'SEMTREX');
-    if (typeof semx === 'string') return this.askSemtrex(semx);
     const p0 = get(sig, S.PATTERN);
+    if ([can !== undefined, typeof semx === 'string', typeof p0 === 'string'].filter(Boolean).length > 1) {
+      return refusal('invalid', 'ASK', 'one of PATTERN, SEMTREX or CAN');
+    }
+    if (can) {
+      for (const c of can.children ?? []) {
+        if (!([S.INSTANCE, 'AGENT'] as string[]).includes(c.symbol)) {
+          return refusal('not-supported', `CAN/${c.symbol}`);
+        }
+      }
+      if (child(sig, S.ENVELOPE)) return refusal('not-supported', 'ASK/ENVELOPE', 'an envelope has no meaning on CAN');
+      return this.canAnswer(can);
+    }
+    if (typeof semx === 'string') {
+      if (child(sig, S.ENVELOPE)) return refusal('not-supported', 'ASK/ENVELOPE', 'the annotated form carries meta in {…}');
+      return this.askSemtrex(semx);
+    }
     if (typeof p0 !== 'string') return refusal('invalid', 'ASK/PATTERN');
     // vector form is Ceptr-ordered (`.*,X`); the annotated surface is a set, so the `.*` gaps go
     const p = starFormToSet(p0).replace(/\.\*,\s*/g, '').replace(/,\s*\.\*/g, '').replace(/\$self/g, JSON.stringify(this.o.agent));
@@ -443,6 +503,8 @@ export class MossSemtreeScope implements Scope {
     const caps = [...p.matchAll(/<(\w+):([A-Z_]+)/g)].map(m => ({ cap: m[1], sym: m[2] }));
     const ir = semtrexToQuery(p.replace(/\*</g, '<'));
     if (!ir.ok) return ir.refusal;
+    const lr = this.levelRefusal(ir.value);
+    if (lr) return lr;
     let q = ir.value;
     const env = child(sig, S.ENVELOPE);
     if (env) {

@@ -188,6 +188,12 @@ function lowerStep(s: Step, acc: Acc, path: string, capture?: string): void {
   if (s.quant === '*') throw new Refuse('not-supported', `${where}*`, 'zero-or-more hops: a Traverse walk excludes its anchor (types.rs L341-346); write the anchor test and REL+ as an OR');
   // reverse edge / walk: needs an anchor value
   if (s.reverse || s.quant === '+') {
+    // the walk reports endpoints only: an annotation on the edge cannot ride
+    // the hop (`depth` is the one the Traverse takes). Dropping it would
+    // violate spec 8.10.1; refuse instead.
+    const stray = Object.keys(s.annot).filter(k => s.count && capture ? true : k !== 'depth');
+    if (stray.length) throw new Refuse('not-supported', `${where}/{${stray[0]}}`,
+      'an annotation on a walk edge: the walk reports endpoints only');
     if (s.count && capture) { acc.project.push(t(A.PROJECT, capture, t(A.FROM, name), t(A.COUNT), ...(s.quant === '+' ? [t(A.TRANSITIVE)] : []))); return; }
     if (s.op !== '=' || typeof s.value !== 'string') {
       throw new Refuse('not-supported', where + (s.reverse ? '/^' : '/+'),
