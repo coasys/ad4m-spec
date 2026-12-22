@@ -1232,11 +1232,13 @@ class Ad4mScope implements Scope {
       for (const r of op.roles) {
         let detail = r.error;
         if (r.mq !== undefined) {
-          roleClasses.add(r.name);
           const v = await holdsRole(this.perspective, r.mq, this.agent,
             { subject: id, instance_uri: op.flowUri });
           if (!v.ok) detail = v.detail;
-          else if (v.held) { roleHeld = true; continue; }
+          else {
+            roleClasses.add(r.name);
+            if (v.held) { roleHeld = true; continue; }
+          }
         }
         parties.push(`role ${r.name}${detail !== undefined ? ` (${detail})` : ''}`);
       }
@@ -1286,20 +1288,35 @@ class Ad4mScope implements Scope {
         });
         extraSubs.push(s.subscriptionId);
         extraRevisions.set(s.subscriptionId, s.revision ?? 0);
-      } catch {
-        // a role class that will not subscribe cannot be watched — the
-        // role already judged DENIED; the base answer stands.
+      } catch (e) {
+        // Without this watch a revoked holder would keep an ALLOWED, so
+        // the whole LIVE ask is refused.
+        for (const id of [sub.subscriptionId, ...extraSubs]) {
+          await this.perspective.client
+            .disposeQuerySubscription(this.perspective.uuid, id).catch(() => undefined);
+        }
+        return this.portError('ASK/CAN/LIVE', e);
       }
+    }
+    // Judged again: a grant or revocation that landed before the watches
+    // were in place reaches no subscription.
+    const now = await this.canKids(id);
+    if (now.refusal) {
+      for (const id of [sub.subscriptionId, ...extraSubs]) {
+        await this.perspective.client
+          .disposeQuerySubscription(this.perspective.uuid, id).catch(() => undefined);
+      }
+      return now.refusal;
     }
     this.registerLive({
       handle, subscriptionId: sub.subscriptionId, classNames: [first.className!],
       queryJson: JSON.stringify({ where: { id } }), captures: [], reanswer,
       extraSubs, extraRevisions,
       mirror: mirrorOf(sub.result), busy: Promise.resolve(), revision: sub.revision ?? 0,
-      lastHash: contentHash(first.kids!),
+      lastHash: contentHash(now.kids!),
       frame: (h, kids) => t('CAN', undefined, t(S.HANDLE, h), ...kids),
     });
-    return t('CAN', undefined, t(S.HANDLE, handle), ...first.kids!);
+    return t('CAN', undefined, t(S.HANDLE, handle), ...now.kids!);
   }
 
   /** `EMIT( INVOKE )` — judge again, then run the transition's stored actions (the executor does not). */

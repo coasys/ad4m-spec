@@ -297,6 +297,40 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     expect(deniedWhy(last!, 'assign')).toMatch(/role.*Member/i);
   });
 
+  const liveCan = (id: string): Tree => ({
+    symbol: 'ASK', children: [
+      { symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] }, { symbol: 'LIVE' },
+    ],
+  });
+
+  test('a revocation that lands while the LIVE CAN starts is in the first answer', async () => {
+    const { fake, scope } = setup();
+    const id = await roleSetup(scope);
+    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const subscribe = fake.subscribe.bind(fake);
+    fake.subscribe = async (...args) => {
+      if ('className' in args[1] && args[1].className === 'Member') {
+        await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+      }
+      return subscribe(...args);
+    };
+    const live = await send(scope, liveCan(id));
+    expect(live.symbol).toBe('CAN');
+    expect(allowedNames(live)).not.toContain('assign');
+  });
+
+  test('a LIVE CAN is refused when a role cannot be watched', async () => {
+    const { fake, scope } = setup();
+    const id = await roleSetup(scope);
+    await send(scope, emit(memberGrant('did:test:alice')));
+    const subscribe = fake.subscribe.bind(fake);
+    fake.subscribe = async (...args) => {
+      if ('className' in args[1] && args[1].className === 'Member') throw new Error('no such subscription');
+      return subscribe(...args);
+    };
+    expect((await send(scope, liveCan(id))).symbol).toBe('REFUSAL');
+  });
+
   test('INVOKE by a non-holder is refused not-allowed naming the role', async () => {
     const { shared, scope } = setup();
     const id = await roleSetup(scope);
