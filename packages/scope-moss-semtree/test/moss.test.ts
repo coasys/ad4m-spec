@@ -327,7 +327,8 @@ describe('mq-eval Traverse details (executor parity)', () => {
   const ctx: EvalCtx = {
     pool: new Map([['task:a', mk('task:a', ['task:b'])], ['task:b', mk('task:b', ['task:c'])],
                    ['task:c', mk('task:c', ['task:d'])], ['task:d', mk('task:d')],
-                   ['task:x', mk('task:x', ['task:y'])], ['task:y', mk('task:y', ['task:x'])]]),
+                   ['task:x', mk('task:x', ['task:y'])], ['task:y', mk('task:y', ['task:x'])],
+                   ['task:z', mk('task:z', ['task:z'])]]),
     isRelation: (_s, f) => f === 'subtasks',
     fieldOfPredicate: iri => iri.replace(/^.*[/#]/, ''),
   };
@@ -338,9 +339,15 @@ describe('mq-eval Traverse details (executor parity)', () => {
     expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'out', transitive: true })).toEqual(['task:y']);
     expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'in', transitive: true })).toEqual(['task:y']);
   });
+  test('a walk from two anchors returns neither, also when one reaches the other', () => {
+    expect(q({ ids: ['task:a', 'task:b'], predicate: 'spec://subtasks', direction: 'out', transitive: true })).toEqual(['task:c', 'task:d']);
+    expect(q({ ids: ['task:c', 'task:d'], predicate: 'spec://subtasks', direction: 'in', transitive: true })).toEqual(['task:a', 'task:b']);
+  });
   test('a single step keeps a self-child (the executor excludes only on walks)', () => {
-    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'out' })).toEqual(['task:y']);
-    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'in' })).toEqual(['task:y']);
+    for (const direction of ['out', 'in']) {
+      expect(q({ ids: ['task:z'], predicate: 'spec://subtasks', direction })).toEqual(['task:z']);
+      expect(q({ ids: ['task:z'], predicate: 'spec://subtasks', direction, transitive: true })).toEqual([]);
+    }
   });
   test('maxDepth bounds a transitive walk (1 = direct neighbours)', () => {
     expect(q({ ids: ['task:d'], predicate: 'spec://subtasks', direction: 'in', transitive: true, maxDepth: 1 })).toEqual(['task:c']);

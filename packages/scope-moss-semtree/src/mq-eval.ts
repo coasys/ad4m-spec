@@ -126,7 +126,9 @@ function inParent(ctx: EvalCtx, r: Rec, p: J): boolean {
   if (p.maxDepth !== undefined && !p.transitive) throw new Error('mq-eval: parent.maxDepth needs transitive (the executor refuses it too)');
   if (p.direction !== undefined && p.direction !== 'in' && p.direction !== 'out') throw new Error(`mq-eval: parent.direction '${p.direction}'`);
   const dir = p.direction ?? 'out';
-  const ids = p.transitive ? (p.ids as string[]).filter(a => a !== r.id) : (p.ids as string[]);
+  const ids = p.ids as string[];
+  // every anchor is excluded, also one that another anchor reaches (sparql_builder.rs not_in_filter)
+  if (p.transitive && ids.includes(r.id)) return false;
   return ids.some(a => {
     if (dir === 'out') {
       // anchor --rel--> row
