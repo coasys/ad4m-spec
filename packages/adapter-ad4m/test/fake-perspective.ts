@@ -752,6 +752,32 @@ export class FakePerspective implements Ad4mPerspectivePort,
     return op.id;
   }
 
+  /**
+   * Test support — `PerspectiveProxy.addLink`: a raw signed link outside
+   * the model layer. `mutate` only writes a shape's declared properties,
+   * so annotation links like the role-grant tombstone
+   * (`ad4m://flow/role_grant_revoked`, monotonic.rs:108) land this way.
+   * Fires subscriptions like any commit.
+   */
+  async addLink(link: {
+    data: { source: string; predicate: string; target: string };
+    author?: string;
+    timestamp?: string;
+  }): Promise<void> {
+    const inst = this.shared.instances.get(link.data.source);
+    if (inst === undefined) {
+      throw new PortError({ kind: 'notFound' }, `not found ${link.data.source}`);
+    }
+    inst.links.push({
+      author: link.author ?? this.agent,
+      timestamp: link.timestamp ?? this.now(),
+      data: { source: link.data.source, predicate: link.data.predicate, target: link.data.target },
+      proof: { key: 'fake', signature: 'fake', valid: true, invalid: false },
+      status: null,
+    });
+    this.fireSubscriptions();
+  }
+
   // ---- subscriptions ----
 
   async subscribe(

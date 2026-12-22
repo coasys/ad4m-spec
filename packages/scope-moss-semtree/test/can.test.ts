@@ -81,4 +81,29 @@ describe('CAN over the Moss bus', () => {
     expect(poll.invocations[0].outcome).toMatch(/^not-allowed/);
     expect(poll.pool.get(id)!.version).toBe(1);
   });
+
+  test('a role BY is refused — on declare here, and dropped when it arrives on the bus', async () => {
+    const host = new InProcessSemTreeHost({ matchBy: 'label' });
+    const poll = createMossSemtreeScope({ services: host.services('poll-tool'), appletId: 'poll-tool', agent: 'did:test:alice', topic: 'group1' });
+    await poll.send(emit(t(S.CREATE, undefined, POLL)));
+    // a role BY (the spec's FROM_ROLE form) is a valid spec form this scope
+    // does not implement — refused not-supported, never read as a did
+    const ASSIGN = t('OPERATION', undefined, t(SD.NAME, 'assign'), t('ON', 'Poll'),
+      t('BY', undefined, t('FROM_ROLE', '/MEMBER(<did:DID>)')),
+      t(SD.ACTION, undefined, t(S.UPDATE, undefined, t(S.SET, undefined, t('STATUS', 'assigned')))));
+    const r = await poll.send(emit(t(S.CREATE, undefined, ASSIGN)));
+    expect(r.symbol).toBe('REFUSAL');
+    expect(JSON.stringify(r)).toContain('not-supported');
+
+    // the same op arriving on the bus is dropped, not admitted
+    const we = createMossSemtreeScope({ services: host.services('we'), appletId: 'we', agent: 'did:test:bob', topic: 'group1' });
+    await we.send(emit(t(S.CREATE, undefined, POLL)));
+    const rogue = host.services('rogue');
+    await rogue.publishTree({ label: 'SPEC_OPERATION', children: [
+      { label: 'SPEC_NAME', surface: 'assign' },
+      { label: 'SPEC_DEF', surface: JSON.stringify(ASSIGN) },
+    ] }, 'group1');
+    await tick();
+    expect(we.dropped.some(d => /operation:.*BY/.test(d.why))).toBe(true);
+  });
 });

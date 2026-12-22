@@ -45,6 +45,72 @@ const receiptId = (receipt: Tree): string => {
   return id.value;
 };
 
+const canOf = (scope: ReturnType<typeof createAd4mScope>, id: string) =>
+  send(scope, {
+    symbol: 'ASK', children: [{ symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] }],
+  });
+const allowedNames = (a: Tree): string[] =>
+  kids(a).filter(c => c.symbol === 'ALLOWED').map(c => String(get(c, 'NAME')));
+const deniedWhy = (a: Tree, name: string): string | undefined => {
+  const d = kids(a).find(c => c.symbol === 'DENIED' && get(c, 'NAME') === name);
+  const w = d !== undefined ? get(d, 'WHY') : undefined;
+  return w === undefined ? undefined : String(w);
+};
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+const MEMBER: Tree = {
+  symbol: 'SHAPE', children: [
+    { symbol: 'NAME', value: 'Member' },
+    { symbol: 'PROPERTY', children: [
+      { symbol: 'NAME', value: 'did' }, { symbol: 'TYPE', value: 'string' }, { symbol: 'REQUIRED' }] },
+  ],
+};
+
+/** `OPERATION … BY ( FROM_ROLE "/MEMBER(<did:DID>)" )` — the role form the
+ *  spec already defines for FLOW (spec.md:519). */
+const ASSIGN: Tree = {
+  symbol: 'OPERATION', children: [
+    { symbol: 'NAME', value: 'assign' },
+    { symbol: 'ON', value: 'Poll' },
+    { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] },
+    { symbol: 'ACTION', children: [
+      { symbol: 'UPDATE', children: [
+        { symbol: 'SET', children: [{ symbol: 'STATUS', value: 'assigned' }] },
+      ] },
+    ] },
+  ],
+};
+
+const POKE: Tree = {
+  symbol: 'OPERATION', children: [
+    { symbol: 'NAME', value: 'poke' },
+    { symbol: 'ON', value: 'Poll' },
+    { symbol: 'BY', value: 'anyone' },
+    { symbol: 'ACTION', children: [
+      { symbol: 'UPDATE', children: [
+        { symbol: 'SET', children: [{ symbol: 'STATUS', value: 'poked' }] },
+      ] },
+    ] },
+  ],
+};
+
+const ROLE_GRANT_REVOKED = 'ad4m://flow/role_grant_revoked';
+
+const memberGrant = (did: string): Tree =>
+  create({ symbol: 'SHAPE', value: 'Member' }, { symbol: 'DID', value: did });
+
+/** shapes + ASSIGN installed, one open poll — returns its id. */
+const roleSetup = async (scope: ReturnType<typeof createAd4mScope>): Promise<string> => {
+  await send(scope, emit(create(POLL), create(MEMBER)));
+  const r = await send(scope, emit(create(ASSIGN)));
+  expect(r.symbol).toBe('RECEIPT');
+  return receiptId(await send(scope, emit(create(
+    { symbol: 'SHAPE', value: 'Poll' },
+    { symbol: 'QUESTION', value: 'Lunch?' },
+    { symbol: 'STATUS', value: 'open' },
+  ))));
+};
+
 describe('OPERATION on the AD4M adapter', () => {
   test('author may close an open poll; a stranger may not; the guard flips after INVOKE', async () => {
     const { shared, scope } = setup();
@@ -101,5 +167,164 @@ describe('OPERATION on the AD4M adapter', () => {
       ],
     }));
     expect(second.symbol).toBe('REFUSAL');
+  });
+
+  test('"anyone" still admits any agent', async () => {
+    const { shared, scope } = setup();
+    await send(scope, emit(create(POLL)));
+    expect((await send(scope, emit(create(POKE)))).symbol).toBe('RECEIPT');
+    const id = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Poll' },
+      { symbol: 'QUESTION', value: 'Lunch?' },
+      { symbol: 'STATUS', value: 'open' },
+    ))));
+    const bob = createAd4mScope({
+      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
+      agent: 'did:test:bob',
+    });
+    expect(allowedNames(await canOf(bob, id))).toContain('poke');
+  });
+});
+
+describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
+  test('holder allowed, non-holder denied naming the role, empty role denied', async () => {
+    const { shared, scope } = setup();
+    const id = await roleSetup(scope);
+
+    // empty role: no Member instance grants anyone
+    let a = await canOf(scope, id);
+    expect(allowedNames(a)).not.toContain('assign');
+    expect(deniedWhy(a, 'assign')).toMatch(/role.*Member/i);
+
+    // grant alice — the Member instance's DID link names her
+    await send(scope, emit(memberGrant('did:test:alice')));
+    a = await canOf(scope, id);
+    expect(allowedNames(a)).toContain('assign');
+
+    const bob = createAd4mScope({
+      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
+      agent: 'did:test:bob',
+    });
+    const b = await canOf(bob, id);
+    expect(allowedNames(b)).not.toContain('assign');
+    expect(deniedWhy(b, 'assign')).toMatch(/role.*Member/i);
+  });
+
+  test('a revoked holder is refused', async () => {
+    const { fake, scope } = setup();
+    const id = await roleSetup(scope);
+    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    expect(allowedNames(await canOf(scope, id))).toContain('assign');
+
+    // the executor's revocation: a signed tombstone naming the DID
+    // (monotonic.rs ROLE_GRANT_REVOKED_PREDICATE) — the grant is never deleted
+    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    const a = await canOf(scope, id);
+    expect(allowedNames(a)).not.toContain('assign');
+    expect(deniedWhy(a, 'assign')).toMatch(/role.*Member/i);
+  });
+
+  test('malformed BY refused at install', async () => {
+    const { scope } = setup();
+    await send(scope, emit(create(POLL), create(MEMBER)));
+    const withBy = (by: Tree): Tree => ({
+      ...ASSIGN, children: (ASSIGN.children ?? []).map(c => c.symbol === 'BY' ? by : c),
+    });
+    // a FROM_ROLE pattern with no DID capture
+    const noCapture = await send(scope, emit(create(withBy(
+      { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER()' }] },
+    ))));
+    expect(noCapture.symbol).toBe('REFUSAL');
+    expect(JSON.stringify(noCapture)).toMatch(/capture/i);
+    // a FROM_ROLE whose pattern does not parse
+    const unparseable = await send(scope, emit(create(withBy(
+      { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: 'not a pattern' }] },
+    ))));
+    expect(unparseable.symbol).toBe('REFUSAL');
+    // a BY child that is neither a string nor a FROM_ROLE
+    const wrongChild = await send(scope, emit(create(withBy(
+      { symbol: 'BY', children: [{ symbol: 'SOMETHING', value: 'x' }] },
+    ))));
+    expect(wrongChild.symbol).toBe('REFUSAL');
+    // a BY carrying both a value and children
+    const both = await send(scope, emit(create(withBy(
+      { symbol: 'BY', value: 'author', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] },
+    ))));
+    expect(both.symbol).toBe('REFUSAL');
+  });
+
+  test('LIVE CAN re-answers when a role grant is added', async () => {
+    const { scope } = setup();
+    const id = await roleSetup(scope);
+    const live = await send(scope, {
+      symbol: 'ASK', children: [
+        { symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] },
+        { symbol: 'LIVE' },
+      ],
+    });
+    const handle = String(get(live, 'HANDLE'));
+    const pushes: Tree[] = [];
+    scope.on(handle, x => pushes.push(x));
+    expect(deniedWhy(live, 'assign')).toMatch(/role.*Member/i);
+
+    await send(scope, emit(memberGrant('did:test:alice')));
+    for (let i = 0; i < 10 && pushes.length === 0; i++) await tick();
+    const last = pushes.at(-1);
+    expect(last?.symbol).toBe('CAN');
+    expect(allowedNames(last!)).toContain('assign');
+  });
+
+  test('LIVE CAN re-answers when a role grant is revoked', async () => {
+    const { fake, scope } = setup();
+    const id = await roleSetup(scope);
+    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const live = await send(scope, {
+      symbol: 'ASK', children: [
+        { symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] },
+        { symbol: 'LIVE' },
+      ],
+    });
+    expect(allowedNames(live)).toContain('assign');
+    const handle = String(get(live, 'HANDLE'));
+    const pushes: Tree[] = [];
+    scope.on(handle, x => pushes.push(x));
+
+    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    for (let i = 0; i < 10 && pushes.length === 0; i++) await tick();
+    const last = pushes.at(-1);
+    expect(last?.symbol).toBe('CAN');
+    expect(allowedNames(last!)).not.toContain('assign');
+    expect(deniedWhy(last!, 'assign')).toMatch(/role.*Member/i);
+  });
+
+  test('INVOKE by a non-holder is refused not-allowed naming the role', async () => {
+    const { shared, scope } = setup();
+    const id = await roleSetup(scope);
+    await send(scope, emit(memberGrant('did:test:alice')));
+    const bob = createAd4mScope({
+      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
+      agent: 'did:test:bob',
+    });
+    const r = await send(bob, emit({
+      symbol: 'INVOKE', children: [
+        { symbol: 'NAME', value: 'assign' },
+        { symbol: 'INSTANCE', value: id },
+      ],
+    }));
+    expect(r.symbol).toBe('REFUSAL');
+    expect(JSON.stringify(r)).toContain('not-allowed');
+    expect(JSON.stringify(r)).toMatch(/role.*Member/i);
+    // and the holder's INVOKE applies the action
+    const ok = await send(scope, emit({
+      symbol: 'INVOKE', children: [
+        { symbol: 'NAME', value: 'assign' },
+        { symbol: 'INSTANCE', value: id },
+      ],
+    }));
+    expect(ok.symbol).toBe('RECEIPT');
+    const after = await send(scope, {
+      symbol: 'ASK', children: [{ symbol: 'PATTERN', value: '/POLL(<s:STATUS>)' }],
+    });
+    expect(JSON.stringify(after)).toContain('assigned');
   });
 });
