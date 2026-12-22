@@ -99,9 +99,9 @@ describe('CAN over the Moss bus', () => {
     const we = createMossSemtreeScope({ services: host.services('we'), appletId: 'we', agent: 'did:test:bob', topic: 'group1' });
     await we.send(emit(t(S.CREATE, undefined, POLL)));
     const rogue = host.services('rogue');
-    await rogue.publishTree({ label: 'SPEC_OPERATION', children: [
-      { label: 'SPEC_NAME', surface: 'assign' },
-      { label: 'SPEC_DEF', surface: JSON.stringify(ASSIGN) },
+    await rogue.publishTree({ symbol: { context: 1, semtype: 2, id: 10 } as any, label: 'SPEC_OPERATION', children: [
+      { symbol: { context: 1, semtype: 2, id: 11 } as any, label: 'SPEC_NAME', surface: 'assign' },
+      { symbol: { context: 1, semtype: 2, id: 12 } as any, label: 'SPEC_DEF', surface: JSON.stringify(ASSIGN) },
     ] }, 'group1');
     await tick();
     expect(we.dropped.some(d => /operation:.*BY/.test(d.why))).toBe(true);

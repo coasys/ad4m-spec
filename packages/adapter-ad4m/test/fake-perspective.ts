@@ -575,7 +575,26 @@ export class FakePerspective implements Ad4mPerspectivePort,
       if (vals.length === 0) continue;
       out[p.name] = p.collection === true ? vals : vals.length === 1 ? vals[0] : vals;
     }
-    if (linkProps !== undefined && linkProps.length > 0) out.__links = links;
+    if (linkProps !== undefined && linkProps.length > 0) {
+      // resolve_link_keys (model_query/links.rs): each requested entry
+      // is a declared property name (→ its predicate's rows, keyed by the
+      // requested spelling) or an absolute predicate IRI (annotation
+      // links like the role-grant tombstone) — anything else is an
+      // error, never an empty list.
+      for (const key of linkProps) {
+        if (links[key] !== undefined) continue;
+        const prop = shape?.properties.find(p => p.name === key && p.path !== undefined);
+        const predicate = prop?.path ?? (/^[a-z][a-z0-9+.-]*:/i.test(key) ? key : undefined);
+        if (predicate === undefined) {
+          throw new PortError(
+            { kind: 'invalidQuery' },
+            `links: '${key}' is neither a property of class ${localName(inst.classIri)} nor an absolute predicate IRI`);
+        }
+        links[key] = inst.links
+          .filter(l => l.data.predicate === predicate && l.data.source === inst.id);
+      }
+      out.__links = links;
+    }
     return out;
   }
 
@@ -878,14 +897,40 @@ export class FakePerspective implements Ad4mPerspectivePort,
 
   // ---- expressions (RESOLVE): only the `mem` language is hosted ----
 
-  async get(url: string): Promise<ExpressionRenderedLike> {
-    if (!url.startsWith('mem:')) {
-      throw new PortError({ kind: 'unknownLanguage' },
-        `no language for '${url.split(':')[0]}' (only 'mem')`);
+  async get(url: string): Promise<ExpressionRenderedLike>;
+  /** `PerspectiveProxy.get(LinkQuery)` — the perspective's raw link
+   *  read: stored flow links (`ad4m://specBy*`, which `toLinks` keeps
+   *  here and a real executor's parsed `toLinks` drops) plus every
+   *  instance link. The fake's expression `get` shares the name, so
+   *  the query object is dispatched on shape, not signature. */
+  async get(query: { source?: string; predicate?: string; target?: string }):
+    Promise<Array<{ data: Ad4mLink }>>;
+  async get(urlOrQuery: string | { source?: string; predicate?: string; target?: string }):
+    Promise<ExpressionRenderedLike | Array<{ data: Ad4mLink }>> {
+    if (typeof urlOrQuery !== 'string') {
+      const q = urlOrQuery;
+      const out: Array<{ data: Ad4mLink }> = [];
+      const push = (data: Ad4mLink): void => {
+        if (q.source !== undefined && data.source !== q.source) return;
+        if (q.predicate !== undefined && data.predicate !== q.predicate) return;
+        if (q.target !== undefined && data.target !== q.target) return;
+        out.push({ data });
+      };
+      for (const f of this.shared.flowStore.values()) {
+        for (const l of f.flow.toLinks()) push(l);
+      }
+      for (const inst of this.shared.instances.values()) {
+        for (const l of inst.links) push(l.data);
+      }
+      return out;
     }
-    const e = this.shared.expressions.get(url);
+    if (!urlOrQuery.startsWith('mem:')) {
+      throw new PortError({ kind: 'unknownLanguage' },
+        `no language for '${urlOrQuery.split(':')[0]}' (only 'mem')`);
+    }
+    const e = this.shared.expressions.get(urlOrQuery);
     if (e === undefined) {
-      throw new PortError({ kind: 'expressionNotFound' }, `nothing at ${url}`);
+      throw new PortError({ kind: 'expressionNotFound' }, `nothing at ${urlOrQuery}`);
     }
     return e;
   }

@@ -232,7 +232,7 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     });
     // a FROM_ROLE pattern with no DID capture
     const noCapture = await send(scope, emit(create(withBy(
-      { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER()' }] },
+      { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER' }] },
     ))));
     expect(noCapture.symbol).toBe('REFUSAL');
     expect(JSON.stringify(noCapture)).toMatch(/capture/i);

@@ -206,16 +206,23 @@ export function flowDefToFlow(
 /** Link that marks a one-step flow installed from `CREATE OPERATION`, and names who may invoke it (`author` or `anyone`). */
 export const SPEC_BY = 'ad4m://specBy';
 
+/** A `BY(FROM_ROLE …)` clause: the role's ModelQuery JSON, judged per call
+ *  (grant windows + tombstones — the executor's role semantics). */
+export const SPEC_BY_ROLE = 'ad4m://specByRole';
+
 /**
  * `OPERATION( NAME, ON, ?REQUIRES, *BY, ACTION( UPDATE ) )` → a one-step FLOW:
  * state `open` carries the guard, state `done` is the far side, and the
- * single transition is the operation. `BY` other than `author`/`anyone`
- * is refused (role patterns need FROM_ROLE). A missing INSTANCE on the
+ * single transition is the operation. A `BY` string is `author`/`anyone`;
+ * a `BY` with a child must be `BY( FROM_ROLE "<pattern>" )` — the form the
+ * spec defines for FLOW (spec.md CONSENSUS_RULE) — and lands in
+ * `rolePatterns` for the caller to compile. A missing INSTANCE on the
  * UPDATE is the run's own instance (`"this"`).
  */
 export function operationToFlowTree(
   op: Tree,
-): { tree: Tree; by: string[] } | { error: { what: string; message: string } } {
+): { tree: Tree; by: string[]; rolePatterns: string[] }
+ | { error: { what: string; message: string } } {
   const err = (what: string, message: string) => ({ error: { what, message } });
   const name = get(op, SD.NAME);
   const on = get(op, 'ON');
@@ -231,10 +238,25 @@ export function operationToFlowTree(
   if (req !== undefined && typeof req !== 'string') {
     return err('OPERATION/REQUIRES', 'a Semtrex string');
   }
-  const by = (op.children ?? []).filter(c => c.symbol === 'BY').map(b => String(b.value));
-  for (const b of by) {
-    if (b !== 'author' && b !== 'anyone') {
-      return err('OPERATION/BY', `BY "${b}" needs FROM_ROLE (not built); only "author" and "anyone"`);
+  const by: string[] = [];
+  const rolePatterns: string[] = [];
+  for (const b of (op.children ?? []).filter(c => c.symbol === 'BY')) {
+    const kids = (b.children ?? []).filter(c => c.symbol !== undefined);
+    if (kids.length > 0) {
+      if (b.value !== undefined) {
+        return err('OPERATION/BY', 'a BY is a string or a FROM_ROLE child, not both');
+      }
+      if (kids.length !== 1 || kids[0].symbol !== SD.FROM_ROLE
+          || typeof kids[0].value !== 'string') {
+        return err('OPERATION/BY', 'a BY child must be one FROM_ROLE with a pattern');
+      }
+      rolePatterns.push(kids[0].value);
+    } else {
+      const v = String(b.value);
+      if (v !== 'author' && v !== 'anyone') {
+        return err('OPERATION/BY', `BY "${v}" is not "author" or "anyone"; a role goes BY ( FROM_ROLE "<pattern>" )`);
+      }
+      by.push(v);
     }
   }
   const update: Tree = (inner.children ?? []).some(c => c.symbol === S.INSTANCE)
@@ -263,7 +285,9 @@ export function operationToFlowTree(
       ] },
     ],
   };
-  return { tree, by: by.length > 0 ? by : ['anyone'] };
+  // No BY at all defaults to `anyone`; a BY(FROM_ROLE …) does NOT —
+  // the role alone decides (a missing clause must never widen to all).
+  return { tree, by: by.length > 0 || rolePatterns.length > 0 ? by : ['anyone'], rolePatterns };
 }
 
 // ---- stored links -> FLOW def tree (DESCRIBE) ----

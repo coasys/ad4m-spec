@@ -54,9 +54,10 @@ import { rowsToMatches } from './rows.js';
 import { capabilitiesTree, type CapabilityOpts } from './capabilities.js';
 import {
   flowDefToFlow, linksToFlowTree, operationToFlowTree, runRowToTree,
-  transitionActionsToAd4m, literalUrl, SPEC_BY,
+  transitionActionsToAd4m, literalUrl, SPEC_BY, SPEC_BY_ROLE,
   type FlowGuardMap, type ModelQueryJson, type ProposalRow,
 } from './flowmap.js';
+import { holdsRole, ROLE_GRANT_REVOKED_PREDICATE } from './roles.js';
 import { askCandidates, type Candidate } from './candidates.js';
 
 /** The hard-wired flow classes (executor SDNA, `FlowModels.ts`): the
@@ -90,6 +91,10 @@ export interface Ad4mScopeOptions {
 interface LiveAsk {
   handle: string;
   subscriptionId: string;
+  /** Further subscriptions feeding the same re-answer (a CAN ask's
+   *  role-class watches): triggers only — the answer always comes from
+   *  `reanswer`, their revisions track separately below. */
+  extraSubs?: string[];
   classNames: string[];
   queryJson: string;
   captures: CapturePlan[];
@@ -106,8 +111,11 @@ interface LiveAsk {
   /** Update handling serialised per ask — a stale answer must never
    *  land after a newer one. */
   busy: Promise<void>;
-  /** The revision the wire carried last; a gap forces a resync. */
+  /** The revision the wire carried last on the primary subscription; a
+   *  gap forces a resync. Extra subs track theirs in `extraRevisions`. */
   revision: number;
+  /** Per-subscription revision for `extraSubs`. */
+  extraRevisions?: Map<string, number>;
 }
 
 /** `result.instances` → id-keyed mirror (LiveQuery keeps the same). */
@@ -645,10 +653,13 @@ class Ad4mScope implements Scope {
 
   private registerLive(live: LiveAsk): void {
     this.live.set(live.handle, live);
-    this.liveBySub.set(live.subscriptionId, live);
-    const backlog = this.updateBacklog.get(live.subscriptionId) ?? [];
-    this.updateBacklog.delete(live.subscriptionId);
-    for (const up of backlog) this.enqueue(live, () => this.applyUpdate(live, up));
+    const subs = [live.subscriptionId, ...(live.extraSubs ?? [])];
+    for (const s of subs) {
+      this.liveBySub.set(s, live);
+      const backlog = this.updateBacklog.get(s) ?? [];
+      this.updateBacklog.delete(s);
+      for (const up of backlog) this.enqueue(live, () => this.applyUpdate(live, up));
+    }
   }
 
   /** Per-ask update queue: pushes are ordered by the wire. */
@@ -659,9 +670,11 @@ class Ad4mScope implements Scope {
 
   private onUpdate(update: QueryUpdate | QueryLagged): void {
     if ('lagged' in update && update.lagged === true) {
-      // the socket dropped updates: resync every live ask
+      // the socket dropped updates: resync every live ask's every sub
       for (const live of this.live.values()) {
-        this.enqueue(live, () => this.resync(live));
+        for (const subId of [live.subscriptionId, ...(live.extraSubs ?? [])]) {
+          this.enqueue(live, () => this.resync(live, subId));
+        }
       }
       return;
     }
@@ -677,12 +690,18 @@ class Ad4mScope implements Scope {
   }
 
   private async applyUpdate(live: LiveAsk, up: QueryUpdate): Promise<void> {
-    // a revision must advance by one — a gap means a missed update
-    if (up.revision !== undefined && up.revision !== live.revision + 1) {
-      await this.resync(live);
+    // a revision must advance by one — a gap means a missed update;
+    // extra subs keep their own counter (each wire revises separately)
+    const onPrimary = up.subscriptionId === live.subscriptionId;
+    const lastRev = onPrimary ? live.revision : live.extraRevisions?.get(up.subscriptionId) ?? 0;
+    if (up.revision !== undefined && up.revision !== lastRev + 1) {
+      await this.resync(live, up.subscriptionId);
       return;
     }
-    if (up.revision !== undefined) live.revision = up.revision;
+    if (up.revision !== undefined) {
+      if (onPrimary) live.revision = up.revision;
+      else live.extraRevisions?.set(up.subscriptionId, up.revision);
+    }
     if (live.reanswer !== undefined) {
       this.pushKids(live, await live.reanswer());
       return;
@@ -699,7 +718,7 @@ class Ad4mScope implements Scope {
       // an id the mirror cannot answer is a missed update — resync
       // (LiveQuery.applyUpdate throws on it and the caller resyncs)
       if (!up.ids.every(id => live.mirror.has(id))) {
-        await this.resync(live);
+        await this.resync(live, up.subscriptionId);
         return;
       }
       this.maybePush(live, {
@@ -709,13 +728,16 @@ class Ad4mScope implements Scope {
       return;
     }
     // {added, removed} multiset — the non-model diff form; resync
-    await this.resync(live);
+    await this.resync(live, up.subscriptionId);
   }
 
-  private async resync(live: LiveAsk): Promise<void> {
+  private async resync(live: LiveAsk, subId: string): Promise<void> {
     const r = await this.perspective.client.resyncSubscription(
-      this.perspective.uuid, live.subscriptionId);
-    if (r.revision !== undefined) live.revision = r.revision;
+      this.perspective.uuid, subId);
+    if (r.revision !== undefined) {
+      if (subId === live.subscriptionId) live.revision = r.revision;
+      else live.extraRevisions?.set(subId, r.revision);
+    }
     if (live.reanswer !== undefined) {
       this.pushKids(live, await live.reanswer());
     } else {
@@ -823,7 +845,15 @@ class Ad4mScope implements Scope {
       } else if (op.kind === 'install-operation') {
         const built = operationToFlowTree(op.def);
         if ('error' in built) return refusal('invalid', built.error.what, built.error.message);
-        const r = await this.installFlow(built.tree, built.by);
+        // `BY(FROM_ROLE "<pattern>")` → the role's ModelQuery JSON,
+        // stored as `ad4m://specByRole` and judged per CAN/INVOKE call.
+        const roleTargets: string[] = [];
+        for (const pattern of built.rolePatterns) {
+          const mq = this.patternToFlowQuery(pattern, 'role');
+          if (!mq.ok) return mq.refusal;
+          roleTargets.push(literalUrl(JSON.stringify(mq.value)));
+        }
+        const r = await this.installFlow(built.tree, built.by, roleTargets);
         if (r) return r;
       }
     }
@@ -859,8 +889,12 @@ class Ad4mScope implements Scope {
   // ---- EMIT flow ops ----
 
   /** `CREATE ( FLOW … )` → `readFlowDef` + `addFlow` (SHACLFlow links,
-   *  REQUIRES/FROM_ROLE patterns translated to `ModelQuery` guards). */
-  private async installFlow(defTree: Tree, by?: string[]): Promise<Tree | undefined> {
+   *  REQUIRES/FROM_ROLE patterns translated to `ModelQuery` guards).
+   *  `by`/`roleTargets` are an OPERATION's invoker rules, stored as
+   *  `ad4m://specBy` / `ad4m://specByRole` links on the flow URI. */
+  private async installFlow(
+    defTree: Tree, by?: string[], roleTargets?: string[],
+  ): Promise<Tree | undefined> {
     const r = readFlowDef(defTree);
     if ('error' in r) return refusal('invalid', r.error.what, r.error.message);
     const def = r.def;
@@ -915,12 +949,13 @@ class Ad4mScope implements Scope {
     }
     try {
       const built = flowDefToFlow(def, this.namespace, guards, actionSets);
-      const flow = by === undefined ? built : {
+      const extra = [
+        ...(by ?? []).map(b => ({ source: built.flowUri, predicate: SPEC_BY, target: literalUrl(b) })),
+        ...(roleTargets ?? []).map(target => ({ source: built.flowUri, predicate: SPEC_BY_ROLE, target })),
+      ];
+      const flow = extra.length === 0 ? built : {
         flowUri: built.flowUri,
-        toLinks: () => [
-          ...built.toLinks(),
-          ...by.map(b => ({ source: built.flowUri, predicate: SPEC_BY, target: literalUrl(b) })),
-        ],
+        toLinks: () => [...built.toLinks(), ...extra],
       };
       await this.perspective.addFlow(def.name, flow);
     } catch (e) {
@@ -1081,9 +1116,11 @@ class Ad4mScope implements Scope {
     return {};
   }
 
-  /** One-step flows installed from `CREATE OPERATION` (they carry `ad4m://specBy`). */
+  /** One-step flows installed from `CREATE OPERATION` (they carry
+   *  `ad4m://specBy` and/or `ad4m://specByRole` on the flow URI). */
   private async operationViews(): Promise<Array<{
-    opName: string; shape: string; by: string[];
+    opName: string; shape: string; flowUri: string; by: string[];
+    roles: { name: string; mq?: ModelQueryJson; error?: string }[];
     requires?: ModelQueryJson; actions: Ad4mShapeAction[];
   }>> {
     const names = await this.perspective.sdnaFlows();
@@ -1094,17 +1131,37 @@ class Ad4mScope implements Scope {
       const links = flow.toLinks();
       let byLinks = links.filter(l => l.source === flow.flowUri && l.predicate === SPEC_BY);
       // A real executor rebuilds `toLinks()` from its parsed flow and drops links it does not
-      // model (the fake kept them): read `specBy` from the perspective itself.
+      // model (the fake kept them): read `specBy`/`specByRole` from the perspective itself.
       // `PerspectiveProxy.get(LinkQuery)`, outside the port's structural subset on purpose.
       const raw = this.perspective as unknown as { get?: (q: object) => Promise<Array<{ data: { source: string; predicate?: string; target: string } }>> };
       if (byLinks.length === 0 && typeof raw.get === 'function') {
         byLinks = (await raw.get({ source: flow.flowUri, predicate: SPEC_BY }))
           .map(l => ({ source: l.data.source, predicate: l.data.predicate ?? '', target: l.data.target }));
       }
+      let roleLinks = links.filter(l => l.source === flow.flowUri && l.predicate === SPEC_BY_ROLE);
+      if (roleLinks.length === 0 && typeof raw.get === 'function') {
+        roleLinks = (await raw.get({ source: flow.flowUri, predicate: SPEC_BY_ROLE }))
+          .map(l => ({ source: l.data.source, predicate: l.data.predicate ?? '', target: l.data.target }));
+      }
       const by = byLinks
         .map(l => decodeLiteral(l.target))
         .filter((v): v is string => typeof v === 'string');
-      if (by.length === 0) continue;
+      // A stored role clause is the role's ModelQuery JSON. One that
+      // does not read back keeps its name and an error — a CAN judges
+      // it "not held", it never degrades to "anyone".
+      const roles = roleLinks.map(l => {
+        const s = decodeLiteral(l.target);
+        if (typeof s !== 'string') {
+          return { name: '<unreadable>', error: 'the stored role clause is not a string' };
+        }
+        try {
+          const mq = JSON.parse(s) as ModelQueryJson;
+          return { name: typeof mq?.className === 'string' ? mq.className : s.slice(0, 60), mq };
+        } catch {
+          return { name: s.slice(0, 60), error: 'the stored role clause is not a role query' };
+        }
+      });
+      if (by.length === 0 && roles.length === 0) continue;
       const tree = linksToFlowTree(flow.flowUri, links);
       const read = readFlowDef(tree);
       if ('error' in read) continue;
@@ -1123,7 +1180,10 @@ class Ad4mScope implements Scope {
         try { actions = JSON.parse(actsRaw) as Ad4mShapeAction[]; } catch { actions = []; }
       }
       const opName = read.def.transitions[0]?.actionName ?? name;
-      out.push({ opName, shape: read.def.inputTypes[0] ?? '', by, requires, actions });
+      out.push({
+        opName, shape: read.def.inputTypes[0] ?? '', flowUri: flow.flowUri,
+        by, roles, requires, actions,
+      });
     }
     return out;
   }
@@ -1137,7 +1197,9 @@ class Ad4mScope implements Scope {
     return (res.instances ?? []).some((i: { id?: string }) => i.id === id);
   }
 
-  private async canKids(id: string): Promise<{ refusal?: Tree; kids?: Tree[]; className?: string }> {
+  private async canKids(id: string): Promise<{
+    refusal?: Tree; kids?: Tree[]; className?: string; roleClasses?: string[];
+  }> {
     let classes: string[] = [];
     try {
       classes = (await this.perspective.subjectClassesOf([id]))[id] ?? [];
@@ -1160,10 +1222,28 @@ class Ad4mScope implements Scope {
     let ops;
     try { ops = await this.operationViews(); }
     catch (e) { return { refusal: this.portError('CAN', e) }; }
+    const roleClasses = new Set<string>();
     for (const op of ops.filter(o => o.shape === shape).sort((a, b) => a.opName < b.opName ? -1 : 1)) {
+      // Each `BY(FROM_ROLE …)` is judged at call time, the executor's
+      // way (roles.ts): a held grant admits, an unreadable/unanswerable
+      // role holds nobody — it is refused, never treated as "anyone".
+      const parties = [...op.by];
+      let roleHeld = false;
+      for (const r of op.roles) {
+        let detail = r.error;
+        if (r.mq !== undefined) {
+          roleClasses.add(r.name);
+          const v = await holdsRole(this.perspective, r.mq, this.agent,
+            { subject: id, instance_uri: op.flowUri });
+          if (!v.ok) detail = v.detail;
+          else if (v.held) { roleHeld = true; continue; }
+        }
+        parties.push(`role ${r.name}${detail !== undefined ? ` (${detail})` : ''}`);
+      }
       let why: string | undefined;
-      if (!op.by.includes('anyone') && !(op.by.includes('author') && author === this.agent)) {
-        why = `not-allowed: '${op.opName}' is for ${op.by.join(', ')}`;
+      if (!op.by.includes('anyone') && !(op.by.includes('author') && author === this.agent)
+          && !roleHeld) {
+        why = `not-allowed: '${op.opName}' is for ${parties.join(', ')}`;
       } else if (!(await this.guardHolds(op.requires, id))) {
         why = 'guard-unmet';
       }
@@ -1172,7 +1252,7 @@ class Ad4mScope implements Scope {
           t('INVOKE', undefined, t(SD.NAME, op.opName), t(S.INSTANCE, id))))
         : t('DENIED', undefined, t(SD.NAME, op.opName), t('WHY', why)));
     }
-    return { kids, className: shape };
+    return { kids, className: shape, roleClasses: [...roleClasses] };
   }
 
   /** `ASK( CAN( INSTANCE ) )` — open transitions of operation flows, plus the guard and BY. */
@@ -1192,9 +1272,29 @@ class Ad4mScope implements Scope {
     }
     const handle = `live-${++this.handleCounter}`;
     const reanswer = async (): Promise<Tree[]> => (await this.canKids(id)).kids ?? [];
+    // A role grant or its tombstone sits on the ROLE class's instances,
+    // not on the record — the CAN re-answers off a second subscription
+    // per role class, watching the tombstone predicate too
+    // (model_query's `links` entries are trigger predicates).
+    const extraSubs: string[] = [];
+    const extraRevisions = new Map<string, number>();
+    for (const cls of first.roleClasses ?? []) {
+      try {
+        const s = await this.perspective.client.subscribe(this.perspective.uuid, {
+          className: cls,
+          queryJson: JSON.stringify({ links: [ROLE_GRANT_REVOKED_PREDICATE] }),
+        });
+        extraSubs.push(s.subscriptionId);
+        extraRevisions.set(s.subscriptionId, s.revision ?? 0);
+      } catch {
+        // a role class that will not subscribe cannot be watched — the
+        // role already judged DENIED; the base answer stands.
+      }
+    }
     this.registerLive({
       handle, subscriptionId: sub.subscriptionId, classNames: [first.className!],
       queryJson: JSON.stringify({ where: { id } }), captures: [], reanswer,
+      extraSubs, extraRevisions,
       mirror: mirrorOf(sub.result), busy: Promise.resolve(), revision: sub.revision ?? 0,
       lastHash: contentHash(first.kids!),
       frame: (h, kids) => t('CAN', undefined, t(S.HANDLE, h), ...kids),
@@ -1378,12 +1478,14 @@ class Ad4mScope implements Scope {
       return refusal('invalid', 'CANCEL/HANDLE', `no live ask '${handle.value}'`);
     }
     this.live.delete(handle.value);
-    this.liveBySub.delete(live.subscriptionId);
+    const subs = [live.subscriptionId, ...(live.extraSubs ?? [])];
+    for (const s of subs) this.liveBySub.delete(s);
     this.pendingPushes.delete(handle.value);
-    try {
-      await this.perspective.client.disposeQuerySubscription(
-        this.perspective.uuid, live.subscriptionId);
-    } catch { /* the answer is the same whether or not the remote end agrees */ }
+    for (const s of subs) {
+      try {
+        await this.perspective.client.disposeQuerySubscription(this.perspective.uuid, s);
+      } catch { /* the answer is the same whether or not the remote end agrees */ }
+    }
     return t(S.RECEIPT, undefined, t(S.HANDLE, handle.value));
   }
 

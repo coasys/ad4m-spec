@@ -259,6 +259,15 @@ export class MossSemtreeScope implements Scope {
     const req = get(def, SD.REQUIRES);
     if (req !== undefined && typeof req !== 'string') return refusal('invalid', 'OPERATION/REQUIRES', 'a Semtrex string');
     if (typeof req === 'string') { const ir = semtrexToQuery(req.replace(/\$self/g, '"x"')); if (!ir.ok) return ir.refusal; }
+    // a BY is a string ('author'/'anyone'/a did); a child like
+    // FROM_ROLE has no role judgment here — refuse it rather than
+    // flatten it into a string nobody ever satisfies
+    for (const b of children(def, 'BY')) {
+      if ((b.children ?? []).length > 0 || typeof b.value !== 'string') {
+        return refusal('not-supported', 'OPERATION/BY',
+          'a role BY (FROM_ROLE) is not supported on this scope');
+      }
+    }
     const by = children(def, 'BY').map(b => String(b.value));
     return { name, on: shape.symbol, ...(req ? { requires: req } : {}), by: by.length ? by : ['anyone'], action, owner, def };
   }
