@@ -100,28 +100,42 @@ function targets(ctx: EvalCtx, r: Rec, rel: string): Rec[] {
   return (r.fields.get(rel)?.values ?? []).map(v => ctx.pool.get(String(v))).filter((x): x is Rec => !!x);
 }
 
-function closure(ctx: EvalCtx, id: string, rel: string): Set<string> {
+function closure(ctx: EvalCtx, id: string, rel: string, maxDepth?: number): Set<string> {
   const seen = new Set<string>();
-  const stack = [id];
-  while (stack.length) {
-    const cur = ctx.pool.get(stack.pop()!);
-    if (!cur) continue;
-    for (const t of targets(ctx, cur, rel)) if (!seen.has(t.id)) { seen.add(t.id); stack.push(t.id); }
+  let frontier = [id];
+  for (let depth = 0; frontier.length && (maxDepth === undefined || depth < maxDepth); depth++) {
+    const next: string[] = [];
+    for (const cur of frontier) {
+      const rec = ctx.pool.get(cur);
+      if (!rec) continue;
+      for (const t of targets(ctx, rec, rel)) if (!seen.has(t.id)) { seen.add(t.id); next.push(t.id); }
+    }
+    frontier = next;
   }
   return seen;
 }
 
+/** Scope::Traverse (executor types.rs L289-399, sparql_builder.rs):
+ *  'out' = anchor --rel--> row (the anchor owns the link; the serde default),
+ *  'in'  = row --rel--> anchor. A walk (transitive) excludes its anchors —
+ *  in a cycle `a→b→a` would otherwise return a as its own descendant. */
 function inParent(ctx: EvalCtx, r: Rec, p: J): boolean {
   const rel = ctx.fieldOfPredicate(p.predicate);
-  return (p.ids as string[]).some(a => {
-    if (p.direction === 'out') {
+  if (p.levels !== undefined) throw new Error('mq-eval: parent.levels (per-level breadth) is not implemented');
+  if (p.limitPerAnchor !== undefined) throw new Error('mq-eval: parent.limitPerAnchor is not implemented');
+  if (p.maxDepth !== undefined && !p.transitive) throw new Error('mq-eval: parent.maxDepth needs transitive (the executor refuses it too)');
+  if (p.direction !== undefined && p.direction !== 'in' && p.direction !== 'out') throw new Error(`mq-eval: parent.direction '${p.direction}'`);
+  const dir = p.direction ?? 'out';
+  const ids = p.transitive ? (p.ids as string[]).filter(a => a !== r.id) : (p.ids as string[]);
+  return ids.some(a => {
+    if (dir === 'out') {
       // anchor --rel--> row
-      if (p.transitive) return closure(ctx, a, rel).has(r.id);
+      if (p.transitive) return closure(ctx, a, rel, p.maxDepth).has(r.id);
       const anc = ctx.pool.get(a);
       return !!anc && targets(ctx, anc, rel).some(x => x.id === r.id);
     }
     // row --rel--> anchor
-    if (p.transitive) return closure(ctx, r.id, rel).has(a);
+    if (p.transitive) return closure(ctx, r.id, rel, p.maxDepth).has(a);
     return (r.fields.get(rel)?.values ?? []).map(String).includes(a);
   });
 }
