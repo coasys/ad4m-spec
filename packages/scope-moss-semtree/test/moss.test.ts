@@ -2,9 +2,10 @@
  * Moss-specific behaviour of scope-moss-semtree, and the round-2 ASK probes
  * (adapter-ad4m/test/ask-probe.test.ts) executed against the Moss pool.
  */
-import { describe, test, expect } from 'vitest';
-import { t, SD, S, type Tree } from '@ad4m-spec/core';
+import { describe, test, expect, beforeAll } from 'vitest';
+import { t, SD, S, type Tree, get, children } from '@ad4m-spec/core';
 import { InProcessSemTreeHost, createMossSemtreeScope, type SemNodeJSON } from '../src/index.js';
+import { evalModelQuery, type EvalCtx } from '../src/mq-eval.js';
 
 const sid = (id: number) => ({ context: 1, semtype: 2, id } as any);
 /** A tool that builds trees like Eric's example: ids from its OWN fresh table. */
@@ -93,8 +94,13 @@ const probes: Probe[] = [
   ['6c inbound, anchored: children of task:root', '/TASK(^SUBTASKS="task:root")', 'OK', 2],
   ['6d inbound, unanchored', '/AGENT(^ASSIGNEE/(TITLE="x"))', 'REFUSED'],
   ['7 level on a field', '/TASK(ASSIGNEE{level:signed})', 'REFUSED'],
-  ['7a level on the query', '/TASK{level:signed}(ASSIGNEE)', 'OK', 1],
-  ['8 level on root', '/TASK{level:signed}', 'OK', 4],
+  // 7a/8: on AD4M `level:signed` is the executor's default (the probes are OK there).
+  // Here it must REFUSE: DESCRIBE claims `LEVELS ( UNSIGNED )`, so a signed read is a
+  // capability the scope does not have — spec 8.10.1 ("the scope MUST run the whole
+  // ASK or answer with a REFUSAL") + 8.13 (`not-supported`). Returning the unsigned
+  // rows would answer a signed ask with data that cannot satisfy it.
+  ['7a level on the query', '/TASK{level:signed}(ASSIGNEE)', 'REFUSED'],
+  ['8 level on root', '/TASK{level:signed}', 'REFUSED'],
   ['9 field provenance by time', '/TASK(TITLE{at<"2026-01-01"})', 'REFUSED'],
   ['9a root provenance by time', '/TASK{at<"2026-01-01T00:00:00Z"}', 'OK', 0],
   ['9b field provenance by author', '/TASK(TITLE{by:"did:test:alice"})', 'OK', 4],
@@ -127,4 +133,226 @@ describe('round-2 ASK probes against the Moss pool (executed, not just translate
       if (rows !== undefined) expect(n).toBe(rows);
     });
   }
+});
+
+// ---------------- level enforcement (Job 1) ----------------
+// DESCRIBE claims `LEVELS ( UNSIGNED )`: every record on the bus is unsigned.
+// A level the scope does not offer is a capability it lacks, so an ASK at that
+// level is REFUSED `not-supported` (spec 8.10.1: "the scope MUST run the whole
+// ASK or answer with a REFUSAL. It MUST NOT drop a part silently"; 8.10a.4:
+// "What a scope cannot run is a REFUSAL naming the node"; 8.13: `not-supported`
+// = "this scope does not run that"). `level:unverified` is servable: every row
+// qualifies. `level:unsigned`/`hosted` are refused `invalid` by the shared
+// compiler's vocabulary — as before.
+
+const POLL_DEF = t(SD.SHAPE, undefined, t(SD.NAME, 'Poll'),
+  t(SD.PROPERTY, undefined, t(SD.NAME, 'question'), t(SD.TYPE, 'string'), t(SD.REQUIRED)),
+  t(SD.PROPERTY, undefined, t(SD.NAME, 'status'), t(SD.TYPE, 'string')));
+const OP_SIGNED_GUARD = t('OPERATION', undefined, t(SD.NAME, 'sign-me'), t('ON', 'Poll'),
+  t(SD.REQUIRES, '/POLL{level:signed}(STATUS="open")'), t('BY', 'anyone'),
+  t(SD.ACTION, undefined, t(S.UPDATE, undefined, t(S.SET, undefined, t('STATUS', 'closed')))));
+const OP_UNVERIFIED_GUARD = t('OPERATION', undefined, t(SD.NAME, 'lower-floor'), t('ON', 'Poll'),
+  t(SD.REQUIRES, '/POLL{level:unverified}(STATUS="open")'), t('BY', 'anyone'),
+  t(SD.ACTION, undefined, t(S.UPDATE, undefined, t(S.SET, undefined, t('STATUS', 'closed')))));
+const OP_PLAIN_GUARD = t('OPERATION', undefined, t(SD.NAME, 'plain'), t('ON', 'Poll'),
+  t(SD.REQUIRES, '/POLL(STATUS="open")'), t('BY', 'anyone'),
+  t(SD.ACTION, undefined, t(S.UPDATE, undefined, t(S.SET, undefined, t('STATUS', 'closed')))));
+
+describe('level enforcement — every record on the bus is unsigned', () => {
+  const host = new InProcessSemTreeHost({ matchBy: 'label' });
+  const scope = createMossSemtreeScope({ services: host.services('spec-tool'), appletId: 'spec-tool', agent: 'did:test:alice', topic: 'scope:test' });
+  const emit = async (...ops: Tree[]) => {
+    const r = await scope.send(t(S.EMIT, undefined, ...ops));
+    expect(r.symbol, JSON.stringify(r)).toBe('RECEIPT');
+    return r;
+  };
+  const kw = (m: Tree) => `${get(m, S.KIND)} ${get(m, S.WHAT)}`;
+  const recIds = (m: Tree) => children(m, 'RECORD').map(r => String(get(r, 'ID'))).sort();
+
+  // one Poll + one Task; two of the operations demand a level the scope lacks
+  beforeAll(async () => {
+    await emit(t(S.CREATE, undefined, POLL_DEF), t(S.CREATE, undefined, TASK_DEF));
+    await emit(t(S.CREATE, undefined, t(SD.SHAPE, 'Poll'), t(S.ID, 'poll:1'), t('QUESTION', 'Q'), t('STATUS', 'open')));
+    await emit(t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(S.ID, 'task:x'), t('TITLE', 'x')));
+    await emit(t(S.CREATE, undefined, OP_SIGNED_GUARD));
+    await emit(t(S.CREATE, undefined, OP_UNVERIFIED_GUARD));
+    await emit(t(S.CREATE, undefined, OP_PLAIN_GUARD));
+  });
+
+  test('annotated ASK {level:signed} refuses not-supported', () => {
+    const m = scope.askSemtrex('/TASK{level:signed}');
+    expect(kw(m)).toBe('not-supported QUERY/LEVEL');
+  });
+  test('annotated ASK {level:verified} refuses (compiler)', () => {
+    expect(kw(scope.askSemtrex('/TASK{level:verified}'))).toBe('not-supported QUERY/LEVEL');
+  });
+  test('{level:unverified} answers: every row qualifies (the pool is unsigned)', () => {
+    expect(recIds(scope.askSemtrex('/TASK{level:unverified}'))).toEqual(['task:x']);
+  });
+  test('{level:unsigned} is still refused invalid — the compiler vocabulary, as before', () => {
+    expect(kw(scope.askSemtrex('/TASK{level:unsigned}'))).toBe('invalid QUERY/LEVEL');
+  });
+  test('no level: unchanged', () => {
+    expect(recIds(scope.askSemtrex('/TASK'))).toEqual(['task:x']);
+  });
+  test('a level annotation on a walk step cannot ride the hop', () => {
+    expect(kw(scope.askSemtrex('/TASK(SUBTASKS+{level:signed}="task:x")'))).toBe('not-supported PATTERN/SUBTASKS/{level}');
+    expect(kw(scope.askSemtrex('/TASK(<all:#SUBTASKS+{level:signed}>)'))).toBe('not-supported PATTERN/SUBTASKS/{level}');
+  });
+
+  test('vector ASK(PATTERN "/TASK{level:signed}") refuses the same way', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t(S.PATTERN, '/TASK{level:signed}')));
+    expect(kw(m)).toBe('not-supported QUERY/LEVEL');
+  });
+  test('LIVE signed ask refuses — no handle, no later pushes', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t(S.PATTERN, '/TASK{level:signed}'), t(S.LIVE)));
+    expect(kw(m)).toBe('not-supported QUERY/LEVEL');
+    expect(get(m, S.HANDLE)).toBeUndefined();
+  });
+  test('a LEVEL child on ASK is not dropped silently', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t(S.PATTERN, '/TASK'), t('LEVEL', 'signed')));
+    expect(kw(m)).toBe('not-supported ASK/LEVEL');
+  });
+  test('a SCOPE child naming another scope is not dropped silently', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t(S.PATTERN, '/TASK'), t(S.SCOPE, 'moss:other')));
+    expect(kw(m)).toBe('invalid SCOPE');
+  });
+  test('PATTERN and SEMTREX together are refused, not one-read-one-dropped', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t(S.PATTERN, '/TASK'), t('SEMTREX', '/TASK')));
+    expect(get(m, S.KIND)).toBe('invalid');
+  });
+  test('ENVELOPE on a SEMTREX ask is refused (meta lives in the annotations)', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t('SEMTREX', '/TASK'), t(S.ENVELOPE, undefined, t(S.COUNT))));
+    expect(kw(m)).toBe('not-supported ASK/ENVELOPE');
+  });
+
+  test('CAN with a LEVEL child refuses', async () => {
+    const m = await scope.send(t(S.ASK, undefined, t('CAN', undefined, t(S.INSTANCE, 'poll:1'), t('LEVEL', 'signed'))));
+    expect(kw(m)).toBe('not-supported CAN/LEVEL');
+  });
+  test('CAN: a guard that asks level signed makes the op DENIED, never allowed', async () => {
+    const a = await scope.send(t(S.ASK, undefined, t('CAN', undefined, t(S.INSTANCE, 'poll:1'))));
+    const denied = children(a, 'DENIED').map(x => `${get(x, SD.NAME)}: ${get(x, 'WHY')}`);
+    expect(children(a, 'ALLOWED').map(x => get(x, SD.NAME))).toEqual(['plain']);
+    expect(denied).toContain('sign-me: guard-invalid: level signed (the bus carries unsigned records only)');
+    expect(denied).toContain('lower-floor: guard-invalid: QUERY/LEVEL');
+  });
+  test('INVOKE refuses the signed-guard op instead of running it', async () => {
+    const m = await scope.send(t(S.EMIT, undefined,
+      t('INVOKE', undefined, t(SD.NAME, 'sign-me'), t(S.INSTANCE, 'poll:1'))));
+    expect(get(m, S.KIND)).toBe('not-allowed');
+    expect(String(get(m, S.MESSAGE))).toContain('level signed');
+    // and it was not applied:
+    expect(scope.pool.get('poll:1')!.fields.get('status')!.values).toEqual(['open']);
+  });
+  test('INVOKE refuses the floor-lowering op too', async () => {
+    const m = await scope.send(t(S.EMIT, undefined,
+      t('INVOKE', undefined, t(SD.NAME, 'lower-floor'), t(S.INSTANCE, 'poll:1'))));
+    expect(get(m, S.KIND)).toBe('not-allowed');
+  });
+  test('an INVOKE child the form does not carry is refused, not dropped', async () => {
+    const m = await scope.send(t(S.EMIT, undefined,
+      t('INVOKE', undefined, t(SD.NAME, 'plain'), t(S.INSTANCE, 'poll:1'), t('LEVEL', 'signed'))));
+    expect(get(m, S.KIND)).toBe('invalid');
+  });
+  test('an OPERATION with a stray child is refused at declare', async () => {
+    const op = t('OPERATION', undefined, t(SD.NAME, 'odd'), t('ON', 'Poll'), t('LEVEL', 'signed'),
+      t(SD.ACTION, undefined, t(S.UPDATE, undefined, t(S.SET, undefined, t('STATUS', 'x')))));
+    const m = await scope.send(t(S.EMIT, undefined, t(S.CREATE, undefined, op)));
+    expect(get(m, S.KIND)).toBe('invalid');
+  });
+});
+
+// ---------------- walk direction (Job 2, the "Open question", probe 6a) ----------------
+// Executor `Scope::Traverse` (rust-executor model_query/types.rs, ScopeDirection):
+//   out: `anchor --predicate--> result` — the anchor owns the link.
+//   in : `result --predicate--> anchor` — the result owns the link, pointing back.
+// sparql_builder.rs: `Out` emits `?anchor <pred>+ ?source`, `In` emits
+// `?source <pred>+ ?anchor`; a walk (transitive) excludes its anchors.
+// Surface (ask-semtrex.ts): `REL+="a"` -> direction in (row reaches a);
+// `^REL="a"` / `^REL+="a"` -> direction out (a reaches the row). Spec 8.10a:
+// "`REL+="id"` rows that reach `id` over REL in one or more hops".
+// The seeded chain a→b→c→d makes direct and transitive answers differ.
+
+describe('walk direction: the four SUBTASKS forms vs the executor', () => {
+  const host = new InProcessSemTreeHost({ matchBy: 'label' });
+  const scope = createMossSemtreeScope({ services: host.services('spec-tool'), appletId: 'spec-tool', agent: 'did:test:alice' });
+  const C = (id: string, ...kids: Tree[]) => t(S.CREATE, undefined, t(SD.SHAPE, 'Task'), t(S.ID, id), ...kids);
+  const ids = (m: Tree) => children(m, 'RECORD').map(r => String(get(r, 'ID'))).sort();
+  beforeAll(async () => {
+    const r = await scope.send(t(S.EMIT, undefined, t(S.CREATE, undefined, TASK_DEF)));
+    expect(r.symbol, JSON.stringify(r)).toBe('RECEIPT');
+    for (const op of [
+      C('task:a', t('TITLE', 'a'), t('SUBTASKS', 'task:b')),
+      C('task:b', t('TITLE', 'b'), t('SUBTASKS', 'task:c')),
+      C('task:c', t('TITLE', 'c'), t('SUBTASKS', 'task:d')),
+      C('task:d', t('TITLE', 'd')),
+      C('task:x', t('TITLE', 'x'), t('SUBTASKS', 'task:y')),
+      C('task:y', t('TITLE', 'y'), t('SUBTASKS', 'task:x')),
+    ]) {
+      const r2 = await scope.send(t(S.EMIT, undefined, op));
+      expect(r2.symbol, JSON.stringify(r2)).toBe('RECEIPT');
+    }
+  });
+
+  test('SUBTASKS="x" — the row owns the link: direct parents of x', () => {
+    expect(ids(scope.askSemtrex('/TASK(SUBTASKS="task:c")'))).toEqual(['task:b']);
+    expect(ids(scope.askSemtrex('/TASK(SUBTASKS="task:d")'))).toEqual(['task:c']);
+  });
+  test('SUBTASKS+="x" — direction in, transitive: the rows that REACH x', () => {
+    expect(ids(scope.askSemtrex('/TASK(SUBTASKS+="task:c")'))).toEqual(['task:a', 'task:b']);
+    expect(ids(scope.askSemtrex('/TASK(SUBTASKS+="task:d")'))).toEqual(['task:a', 'task:b', 'task:c']);
+  });
+  test('^SUBTASKS="x" — direction out, one hop: direct children of x', () => {
+    expect(ids(scope.askSemtrex('/TASK(^SUBTASKS="task:a")'))).toEqual(['task:b']);
+    expect(ids(scope.askSemtrex('/TASK(^SUBTASKS="task:c")'))).toEqual(['task:d']);
+  });
+  test('^SUBTASKS+="x" — direction out, transitive: all descendants of x', () => {
+    expect(ids(scope.askSemtrex('/TASK(^SUBTASKS+="task:a")'))).toEqual(['task:b', 'task:c', 'task:d']);
+    expect(ids(scope.askSemtrex('/TASK(^SUBTASKS+="task:c")'))).toEqual(['task:d']);
+  });
+  test('probe 6a settled: SUBTASKS+="task:a" answers the ANCESTORS of a — none', () => {
+    // "rows that reach a" per the executor's direction:in. For "descendants of a"
+    // the surface is ^SUBTASKS+="task:a" (direction out), as spec 8.10a reads it.
+    expect(ids(scope.askSemtrex('/TASK(SUBTASKS+="task:a")'))).toEqual([]);
+  });
+});
+
+// mq-eval edge semantics, checked against the executor source directly
+describe('mq-eval Traverse details (executor parity)', () => {
+  const mk = (id: string, subtasks: string[] = []) =>
+    ({ id, shape: 'TASK', author: 'a', created: '2026-01-01T00:00:00Z', version: 1,
+       fields: new Map(subtasks.length ? [['subtasks', { values: subtasks, author: 'a', time: '2026-01-01T00:00:00Z' }]] : []),
+       source: 'spec-tool' });
+  const ctx: EvalCtx = {
+    pool: new Map([['task:a', mk('task:a', ['task:b'])], ['task:b', mk('task:b', ['task:c'])],
+                   ['task:c', mk('task:c', ['task:d'])], ['task:d', mk('task:d')],
+                   ['task:x', mk('task:x', ['task:y'])], ['task:y', mk('task:y', ['task:x'])]]),
+    isRelation: (_s, f) => f === 'subtasks',
+    fieldOfPredicate: iri => iri.replace(/^.*[/#]/, ''),
+  };
+  const q = (parent: Record<string, unknown>) =>
+    evalModelQuery(ctx, ['TASK'], { parent }).instances.map(i => i.id).sort();
+
+  test('a walk excludes its anchors, even in a cycle (executor: not_in_filter on transitive)', () => {
+    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'out', transitive: true })).toEqual(['task:y']);
+    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'in', transitive: true })).toEqual(['task:y']);
+  });
+  test('a single step keeps a self-child (the executor excludes only on walks)', () => {
+    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'out' })).toEqual(['task:y']);
+    expect(q({ ids: ['task:x'], predicate: 'spec://subtasks', direction: 'in' })).toEqual(['task:y']);
+  });
+  test('maxDepth bounds a transitive walk (1 = direct neighbours)', () => {
+    expect(q({ ids: ['task:d'], predicate: 'spec://subtasks', direction: 'in', transitive: true, maxDepth: 1 })).toEqual(['task:c']);
+    expect(q({ ids: ['task:d'], predicate: 'spec://subtasks', direction: 'in', transitive: true, maxDepth: 2 })).toEqual(['task:b', 'task:c']);
+  });
+  test('a missing direction defaults to out (ScopeDirection::Out is #[default])', () => {
+    expect(q({ ids: ['task:a'], predicate: 'spec://subtasks' })).toEqual(['task:b']);
+    expect(q({ ids: ['task:a'], predicate: 'spec://subtasks', transitive: true })).toEqual(['task:b', 'task:c', 'task:d']);
+  });
+  test('levels / limitPerAnchor / maxDepth-without-transitive are unhandled, so they throw (no silent drop)', () => {
+    expect(() => q({ ids: ['task:a'], predicate: 'spec://subtasks', levels: [2, 1] })).toThrow();
+    expect(() => q({ ids: ['task:a'], predicate: 'spec://subtasks', limitPerAnchor: 2 })).toThrow();
+    expect(() => q({ ids: ['task:a'], predicate: 'spec://subtasks', maxDepth: 1 })).toThrow();
+  });
 });

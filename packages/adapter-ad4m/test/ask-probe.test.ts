@@ -59,6 +59,11 @@ const probes: Probe[] = [
   ['G3 FROM_ROLE at verified', '/AGENT{level:verified}', 'REFUSED', { guard: true }],
   ['G4 cross-instance guard: a subtask of $flow.base', '/TASK(^SUBTASKS="$flow.base")', 'OK', { guard: true }],
   ['G5 guard with a count: >= 2 subtasks', '/TASK(#SUBTASKS>=2)', 'REFUSED', { guard: true }],
+  // an annotation on a walk edge cannot ride the hop (a walk reports endpoints):
+  // it must refuse, not be dropped silently (spec 8.10.1)
+  ['walk-step level annotation', '/TASK(SUBTASKS+{level:signed}="task:root")', 'REFUSED'],
+  ['walk-step count-capture annotation', '/TASK(<all:#SUBTASKS+{level:signed}>)', 'REFUSED'],
+  ['walk-step depth is kept (the one annot a walk carries)', '/TASK(SUBTASKS+{depth:2}="task:root")', 'OK'],
 ];
 
 describe('ask probe: annotated Semtrex ASK -> QUERY IR -> ModelQueryInput', () => {
