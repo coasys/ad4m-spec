@@ -390,14 +390,17 @@ class Ad4mScope implements Scope {
   }
 
   /** `/RUN` ASK: derived run trees matched client-side. LIVE watches
-   *  both flow classes — any run or proposal commit re-answers. */
+   *  both flow classes — any run or proposal commit re-answers — plus
+   *  one subscription per gated role class, so a grant or a tombstone
+   *  flips MAY_ACCEPT like the CAN ask's role watches. */
   private async onRunAsk(pattern: string, env: Tree | undefined, live: boolean): Promise<Tree> {
     const reanswer = async (): Promise<Tree[]> => {
       const r = await this.runMatches(pattern, env);
       if (!r.ok) throw new Error('run ask refused');
       return r.value;
     };
-    const first = await this.runMatches(pattern, env);
+    const watched = new Set<string>();
+    const first = await this.runMatches(pattern, env, live ? watched : undefined);
     if (!first.ok) return first.refusal;
     if (!live) return t(S.MATCHES, undefined, ...first.value);
 
@@ -411,22 +414,56 @@ class Ad4mScope implements Scope {
     } catch (e) {
       return this.portError('ASK', e);
     }
+    const extraSubs: string[] = [];
+    const extraRevisions = new Map<string, number>();
+    for (const cls of watched) {
+      try {
+        const s = await this.perspective.client.subscribe(this.perspective.uuid, {
+          className: cls,
+          queryJson: JSON.stringify({ links: [ROLE_GRANT_REVOKED_PREDICATE] }),
+        });
+        extraSubs.push(s.subscriptionId);
+        extraRevisions.set(s.subscriptionId, s.revision ?? 0);
+      } catch (e) {
+        // Without this watch a revoked holder would keep a MAY_ACCEPT,
+        // so the whole LIVE ask is refused (as the CAN ask does).
+        for (const id of [sub.subscriptionId, ...extraSubs]) {
+          await this.perspective.client
+            .disposeQuerySubscription(this.perspective.uuid, id).catch(() => undefined);
+        }
+        return this.portError('ASK/RUN/LIVE', e);
+      }
+    }
+    // Judged again: a grant or revocation that landed before the watches
+    // were in place reaches no subscription.
+    const now = await this.runMatches(pattern, env);
+    if (!now.ok) {
+      for (const id of [sub.subscriptionId, ...extraSubs]) {
+        await this.perspective.client
+          .disposeQuerySubscription(this.perspective.uuid, id).catch(() => undefined);
+      }
+      return now.refusal;
+    }
     const handle = `live-${++this.handleCounter}`;
     this.registerLive({
       handle, subscriptionId: sub.subscriptionId,
       classNames: [FLOW_INSTANCE_CLASS, FLOW_PROPOSAL_CLASS], queryJson: '{}',
-      captures: [], reanswer, mirror: mirrorOf(sub.result),
+      captures: [], reanswer, extraSubs, extraRevisions,
+      mirror: mirrorOf(sub.result),
       busy: Promise.resolve(), revision: sub.revision ?? 0,
-      lastHash: contentHash(first.value),
+      lastHash: contentHash(now.value),
     });
-    return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...first.value);
+    return t(S.MATCHES, undefined, t(S.HANDLE, handle), ...now.value);
   }
 
-  /** Derived RUN candidates → matched answer children. */
-  private async runMatches(pattern: string, env: Tree | undefined): Promise<
+  /** Derived RUN candidates → matched answer children. `watched`
+   *  collects the gated role classes a LIVE ask must subscribe to. */
+  private async runMatches(
+    pattern: string, env: Tree | undefined, watched?: Set<string>,
+  ): Promise<
     { ok: true; value: Tree[] } | { ok: false; refusal: Tree }
   > {
-    const rc = await this.runCandidates();
+    const rc = await this.runCandidates(watched);
     if (!rc.ok) return { ok: false, refusal: rc.refusal };
     return askCandidates(this.sem, pattern, env, rc.candidates, { self: this.agent });
   }
@@ -436,7 +473,7 @@ class Ad4mScope implements Scope {
    *  `acceptedBy` link rows. A state that cannot be read — `flowStates`
    *  fails, or the entry is missing and the flow's initial state is
    *  unreadable — is a REFUSAL `unavailable`, never `''`. */
-  private async runCandidates(): Promise<
+  private async runCandidates(watched?: Set<string>): Promise<
     { ok: true; candidates: Candidate[] } | { ok: false; refusal: Tree }
   > {
     let runs, proposals;
@@ -514,7 +551,9 @@ class Ad4mScope implements Scope {
             `run ${row.id}: no derived state and its flow cannot be read`),
         };
       }
-      const open = await this.openTransitions(def, state);
+      const record = { subject: row.subject, instance_uri: row.id };
+      const open = await this.openTransitions(def, state, record);
+      if (watched !== undefined) await this.watchableRoleClasses(def, record, watched);
       out.push({
         address: row.id,
         seq: i,
@@ -537,6 +576,7 @@ class Ad4mScope implements Scope {
    *  anyone may). */
   private async openTransitions(
     def: import('@ad4m-spec/core').FlowDef | undefined, current: string,
+    record: { subject: string; instance_uri: string },
   ): Promise<Tree[]> {
     if (def === undefined) return [];
     const out: Tree[] = [];
@@ -547,17 +587,21 @@ class Ad4mScope implements Scope {
         t(SD.TO_STATE, tr.toState),
         t(SD.MAY_PROPOSE),
       ];
-      if (await this.mayAcceptRole(def, tr.toState)) tk.push(t(SD.MAY_ACCEPT));
+      if (await this.mayAcceptRole(def, tr.toState, record)) tk.push(t(SD.MAY_ACCEPT));
       out.push(t(SD.OPEN_TRANSITION, undefined, ...tk));
     }
     return out;
   }
 
   /** From the state's consensusRule `fromRole` (a ModelQuery read back
-   *  verbatim): the DID set it yields decides MAY_ACCEPT for this
-   *  agent. No rule or no role → open to all. */
+   *  verbatim), judged by the same machinery as an operation's
+   *  `BY(FROM_ROLE …)` (`holdsRole`, roles.ts): grant window open at
+   *  call time, tombstones honoured, an unreadable/unanswerable role
+   *  holds nobody — it is denied, never treated as "anyone". No rule
+   *  or no role → open to all. */
   private async mayAcceptRole(
     def: import('@ad4m-spec/core').FlowDef, toState: string,
+    record: { subject: string; instance_uri: string },
   ): Promise<boolean> {
     const rule = def.states.find(s => s.name === toState)?.consensus?.fromRole;
     if (rule === undefined) return true;
@@ -565,24 +609,33 @@ class Ad4mScope implements Scope {
     try {
       mq = JSON.parse(rule) as ModelQueryJson;
     } catch {
-      return true; // a non-ModelQuery role this layer can't read gates nobody
+      return false; // a role this layer can't read gates everyone
     }
-    try {
-      if (typeof mq.didProperty === 'string') {
-        const rows = await this.perspective.modelQuery(
-          mq.className, JSON.stringify({ where: mq.where ?? {} }));
-        return (rows.instances as Array<Record<string, unknown>>)
-          .some(r => r[mq.didProperty!] === this.agent);
+    const v = await holdsRole(this.perspective, mq, this.agent, record);
+    return v.ok && v.held;
+  }
+
+  /** The role classes a LIVE `/RUN` ask must watch: every state's
+   *  `fromRole` whose query this store can answer for this record —
+   *  an unreadable class is not watched because it can never hold
+   *  anybody (the CAN ask's rule). */
+  private async watchableRoleClasses(
+    def: import('@ad4m-spec/core').FlowDef | undefined,
+    record: { subject: string; instance_uri: string }, out: Set<string>,
+  ): Promise<void> {
+    if (def === undefined) return;
+    for (const st of def.states) {
+      const rule = st.consensus?.fromRole;
+      if (rule === undefined) continue;
+      let mq: ModelQueryJson;
+      try {
+        mq = JSON.parse(rule) as ModelQueryJson;
+      } catch {
+        continue;
       }
-      // shape-2 (`$did` templating): the agent matches when the query
-      // with $did substituted returns anything
-      const where = JSON.parse(
-        JSON.stringify(mq.where ?? {}).replaceAll('"$did"', JSON.stringify(this.agent)),
-      ) as Record<string, unknown>;
-      const rows = await this.perspective.modelQuery(mq.className, JSON.stringify({ where }));
-      return (rows.instances as unknown[]).length > 0;
-    } catch {
-      return true; // a role query the store cannot run gates nobody here
+      if (mq === null || typeof mq !== 'object' || typeof mq.className !== 'string') continue;
+      const v = await holdsRole(this.perspective, mq, this.agent, record);
+      if (v.ok) out.add(mq.className);
     }
   }
 

@@ -350,7 +350,8 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
         name, inputTypes: ['Task'],
         states: [
           { name: 'start', value: 0 },
-          { name: 'reviewed', value: 1, consensus: { n: 1 } },
+          // the marker makes flowDefToFlow consult guards.roles for the stored query
+          { name: 'reviewed', value: 1, consensus: { n: 1, fromRole: '<role>' } },
         ],
         transitions: [{ actionName: 'review', fromState: 'start', toState: 'reviewed' }],
       },
@@ -372,7 +373,8 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
   };
   /** The first RUN match's captured OPEN_TRANSITION children. */
   const openTransitions = (matches: Tree): Tree[] => {
-    const cap = kids(kids(matches)[0] ?? { symbol: '' }).find(c => c.symbol === 't');
+    const match = kids(matches).find(c => c.symbol === 'MATCH');
+    const cap = kids(match ?? { symbol: '' }).find(c => c.symbol === 't');
     return kids(cap ?? { symbol: '' }).filter(c => c.symbol === 'OPEN_TRANSITION');
   };
   const mayAccept = (ot: Tree): boolean => kids(ot).some(c => c.symbol === 'MAY_ACCEPT');
