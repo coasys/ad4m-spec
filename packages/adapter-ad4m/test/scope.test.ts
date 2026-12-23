@@ -3,8 +3,9 @@
 // update landing before subscribe resolves, an unreadable flow state.
 
 import { describe, test, expect } from 'vitest';
-import { type Tree } from '@ad4m-spec/core';
+import { type Tree, get } from '@ad4m-spec/core';
 import { createAd4mScope } from '../src/index.js';
+import { flowDefToFlow, type ModelQueryJson } from '../src/flowmap.js';
 import {
   createSharedFake, FakePerspective, injectLink, type SharedFake,
 } from './fake-perspective.js';
@@ -52,6 +53,9 @@ const REVIEW_FLOW = (consensusN: number): Tree => ({
 const emit = (...ops: Tree[]): Tree => ({ symbol: 'EMIT', children: ops });
 const create = (...children: Tree[]): Tree => ({ symbol: 'CREATE', children });
 const ask = (pattern: string): Tree => ({ symbol: 'ASK', children: [{ symbol: 'PATTERN', value: pattern }] });
+const liveAsk = (pattern: string): Tree => ({
+  symbol: 'ASK', children: [{ symbol: 'PATTERN', value: pattern }, { symbol: 'LIVE' }],
+});
 
 const receiptId = (receipt: Tree): string => {
   const id = kids(receipt).find(c => c.symbol === 'ID');
@@ -298,6 +302,178 @@ describe('class naming (executor shacl_parser rule)', () => {
     await expect(fake.registerShapes([{ toJSON: () => ({
       node_shape_uri: 'spec://AgentSettingsShape', target_class: 'we://root', properties: [],
     }) }])).rejects.toThrow(/must end with rootShape/);
+  });
+});
+
+describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
+  const MEMBER: Tree = {
+    symbol: 'SHAPE', children: [
+      { symbol: 'NAME', value: 'Member' },
+      { symbol: 'PROPERTY', children: [
+        { symbol: 'NAME', value: 'did' }, { symbol: 'TYPE', value: 'string' }, { symbol: 'REQUIRED' }] },
+    ],
+  };
+  const ROLE_FLOW: Tree = {
+    symbol: 'FLOW', children: [
+      { symbol: 'NAME', value: 'Review' },
+      { symbol: 'INPUT_TYPES', value: 'Task' },
+      { symbol: 'STATE', children: [
+        { symbol: 'NAME', value: 'start' }, { symbol: 'VALUE', value: 0 }] },
+      { symbol: 'STATE', children: [
+        { symbol: 'NAME', value: 'reviewed' }, { symbol: 'VALUE', value: 1 },
+        { symbol: 'CONSENSUS_RULE', children: [
+          { symbol: 'N', value: 1 }, { symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] }] },
+      { symbol: 'TRANSITION', children: [
+        { symbol: 'ACTION_NAME', value: 'review' },
+        { symbol: 'FROM_STATE', value: 'start' },
+        { symbol: 'TO_STATE', value: 'reviewed' }] },
+    ],
+  };
+  const memberGrant = (did: string): Tree =>
+    create({ symbol: 'SHAPE', value: 'Member' }, { symbol: 'DID', value: did });
+  const ROLE_GRANT_REVOKED = 'ad4m://flow/role_grant_revoked';
+
+  /** Task + Member shapes, the role-gated flow, one run — returns the run's id. */
+  const roleRun = async (scope: ReturnType<typeof createAd4mScope>): Promise<string> => {
+    await send(scope, emit(create(TASK_SHAPE), create(MEMBER)));
+    expect((await send(scope, emit(create(ROLE_FLOW)))).symbol).toBe('RECEIPT');
+    const task = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'x' }))));
+    return receiptId(await send(scope, emit(create(
+      { symbol: 'RUN', children: [
+        { symbol: 'FLOW', value: 'Review' }, { symbol: 'INSTANCE', value: task }] }))));
+  };
+  /** A foreign-installed flow (not through EMIT): its consensusRule's fromRole is `mq` verbatim. */
+  const handFlow = async (fake: FakePerspective, name: string, mq: ModelQueryJson): Promise<void> => {
+    await fake.addFlow(name, flowDefToFlow(
+      {
+        name, inputTypes: ['Task'],
+        states: [
+          { name: 'start', value: 0 },
+          { name: 'reviewed', value: 1, consensus: { n: 1 } },
+        ],
+        transitions: [{ actionName: 'review', fromState: 'start', toState: 'reviewed' }],
+      },
+      'spec://',
+      { roles: new Map([['reviewed', mq]]) },
+    ));
+  };
+  const handRun = async (
+    scope: ReturnType<typeof createAd4mScope>, fake: FakePerspective,
+    name: string, mq: ModelQueryJson,
+  ): Promise<string> => {
+    await send(scope, emit(create(TASK_SHAPE), create(MEMBER)));
+    await handFlow(fake, name, mq);
+    const task = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'x' }))));
+    return receiptId(await send(scope, emit(create(
+      { symbol: 'RUN', children: [
+        { symbol: 'FLOW', value: name }, { symbol: 'INSTANCE', value: task }] }))));
+  };
+  /** The first RUN match's captured OPEN_TRANSITION children. */
+  const openTransitions = (matches: Tree): Tree[] => {
+    const cap = kids(kids(matches)[0] ?? { symbol: '' }).find(c => c.symbol === 't');
+    return kids(cap ?? { symbol: '' }).filter(c => c.symbol === 'OPEN_TRANSITION');
+  };
+  const mayAccept = (ot: Tree): boolean => kids(ot).some(c => c.symbol === 'MAY_ACCEPT');
+  const runAsk = (scope: ReturnType<typeof createAd4mScope>) =>
+    send(scope, ask('/RUN(*<t:OPEN_TRANSITION>)'));
+
+  test('a revoked holder may not accept; a granted one may', async () => {
+    const { fake, scope } = setup();
+    await roleRun(scope);
+    // no grants yet — MAY_ACCEPT is absent, not merely false
+    let ots = openTransitions(await runAsk(scope));
+    expect(ots.length).toBe(1);
+    expect(mayAccept(ots[0])).toBe(false);
+
+    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    ots = openTransitions(await runAsk(scope));
+    expect(mayAccept(ots[0])).toBe(true);
+
+    // the executor's revocation: a signed tombstone naming the DID — the
+    // grant stays in the graph but its window is closed (monotonic.rs:108)
+    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    ots = openTransitions(await runAsk(scope));
+    expect(ots.length).toBe(1);
+    expect(mayAccept(ots[0])).toBe(false);
+  });
+
+  test('another holder does not open MAY_ACCEPT for this agent', async () => {
+    const { scope } = setup();
+    await roleRun(scope);
+    await send(scope, emit(memberGrant('did:test:bob')));
+    const ots = openTransitions(await runAsk(scope));
+    expect(mayAccept(ots[0])).toBe(false);
+  });
+
+  test('a role that cannot discriminate between DIDs may not accept', async () => {
+    const { fake, scope } = setup();
+    // {className, where} references neither didProperty nor $did
+    await handRun(scope, fake, 'Blind', { className: 'Member', where: {} });
+    await send(scope, emit(memberGrant('did:test:bob')));
+    const ots = openTransitions(await runAsk(scope));
+    expect(ots.length).toBe(1);
+    expect(mayAccept(ots[0])).toBe(false);
+  });
+
+  test('a role clause that is not a ModelQuery may not accept', async () => {
+    const { fake, scope } = setup();
+    await handRun(scope, fake, 'Garbled', 'garbage' as unknown as ModelQueryJson);
+    const ots = openTransitions(await runAsk(scope));
+    expect(mayAccept(ots[0])).toBe(false);
+  });
+
+  test('a role on an unregistered class may not accept', async () => {
+    const { fake, scope } = setup();
+    await handRun(scope, fake, 'Ghosted', { className: 'Ghost', didProperty: 'did' });
+    const ots = openTransitions(await runAsk(scope));
+    expect(mayAccept(ots[0])).toBe(false);
+  });
+
+  test('a LIVE RUN ask re-answers when a role grant lands', async () => {
+    const { scope } = setup();
+    await roleRun(scope);
+    const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
+    expect(first.symbol).toBe('MATCHES');
+    expect(mayAccept(openTransitions(first)[0])).toBe(false);
+    const handle = String(get(first, 'HANDLE'));
+    const pushes: Tree[] = [];
+    scope.on(handle, x => pushes.push(x));
+
+    await send(scope, emit(memberGrant('did:test:alice')));
+    await new Promise(r => setTimeout(r, 50));
+    const last = pushes.at(-1);
+    expect(last?.symbol).toBe('MATCHES');
+    expect(mayAccept(openTransitions(last!)[0])).toBe(true);
+  });
+
+  test('a LIVE RUN ask re-answers when a role grant is revoked', async () => {
+    const { fake, scope } = setup();
+    await roleRun(scope);
+    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
+    expect(mayAccept(openTransitions(first)[0])).toBe(true);
+    const handle = String(get(first, 'HANDLE'));
+    const pushes: Tree[] = [];
+    scope.on(handle, x => pushes.push(x));
+
+    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    await new Promise(r => setTimeout(r, 50));
+    const last = pushes.at(-1);
+    expect(last?.symbol).toBe('MATCHES');
+    expect(mayAccept(openTransitions(last!)[0])).toBe(false);
+  });
+
+  test('a LIVE RUN ask is refused when a gated role class cannot be watched', async () => {
+    const { fake, scope } = setup();
+    await roleRun(scope);
+    const subscribe = fake.subscribe.bind(fake);
+    fake.subscribe = async (...args) => {
+      if ('className' in args[1] && args[1].className === 'Member') throw new Error('no such subscription');
+      return subscribe(...args);
+    };
+    expect((await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'))).symbol).toBe('REFUSAL');
   });
 });
 
