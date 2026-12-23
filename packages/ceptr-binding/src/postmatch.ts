@@ -12,7 +12,7 @@
 import {
   type Tree, type TreeValue, t, get, refusal, cloneTree, matchNode, S,
 } from '@ad4m-spec/core';
-import type { SemTable } from 'ceptr-js';
+import type { SemTable, SemNode, ProvenanceLevel } from 'ceptr-js';
 import { toSem } from './convert.js';
 import {
   parsePattern, matchTree, splitValueTests, scanUnsupported, captureNames, valueTest,
@@ -44,6 +44,10 @@ export interface MatchRecord {
 export interface MatchCtx {
   self: string;
   hasRole?: (author: string, role: string) => boolean;
+  /** Verify-override for the level a matched node reports — spec 8.7's
+   *  `verified` only ever comes from a function the caller supplies.
+   *  Passed through to ceptr-js's ProvenanceContext. */
+  level?: (node: SemNode) => ProvenanceLevel;
 }
 
 /** Where ORDER created/updated and the MATCH SHAPE read from. */
