@@ -5,11 +5,11 @@
  * The link layout mirrors `SHACLFlow.toLinks()` / `fromLinks()`
  * (ad4m repo, branch dev, commit 942b05b, core/src/shacl/SHACLFlow.ts):
  *
- *   {flowUri}   rdf://type → ad4m://Flow
+ *   {flowUri}   <rdf:type>  → ad4m://Flow
  *   {flowUri}   ad4m://flowName → literal:string:<name>
  *   {flowUri}   ad4m://inputTypes → literal:string:<JSON [names]>
  *   {flowUri}   ad4m://hasState → {stateUri}     (stateUri = `${ns}${name}.${state}`)
- *   {stateUri}  rdf://type → ad4m://FlowState
+ *   {stateUri}  <rdf:type>  → ad4m://FlowState
  *   {stateUri}  ad4m://stateName / ad4m://stateValue → literals
  *   {stateUri}  ad4m://requires → literal:string:<JSON ModelQuery[]>
  *   {stateUri}  ad4m://consensusRule → literal:string:<JSON {n,fromRole?}>
@@ -50,6 +50,11 @@ export function literalUrl(v: string | number | boolean): string {
   if (typeof v === 'number') return `literal:number:${v}`;
   return `literal:string:${encodeRFC3986(v)}`;
 }
+
+/** `SHACLFlow.toLinks()` writes the full rdf-syntax type IRI — the
+ *  executor's flow catalogue (`load_shacl_flows`) enumerates flows by it;
+ *  a `rdf://type` shorthand is stored but never counted as a flow. */
+export const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 
 const jsonLiteral = (v: unknown): string =>
   `literal:string:${encodeRFC3986(JSON.stringify(v))}`;
@@ -155,7 +160,7 @@ export function flowDefToFlow(
 ): SHACLFlowLike {
   const flowUri = flowUriOf(def.name, namespace);
   const links: Ad4mLink[] = [
-    { source: flowUri, predicate: 'rdf://type', target: 'ad4m://Flow' },
+    { source: flowUri, predicate: RDF_TYPE, target: 'ad4m://Flow' },
     { source: flowUri, predicate: 'ad4m://flowName', target: literalUrl(def.name) },
   ];
   if (def.inputTypes.length > 0) {
@@ -164,7 +169,7 @@ export function flowDefToFlow(
   for (const st of def.states) {
     const uri = stateUriOf(def.name, namespace, st.name);
     links.push({ source: flowUri, predicate: 'ad4m://hasState', target: uri });
-    links.push({ source: uri, predicate: 'rdf://type', target: 'ad4m://FlowState' });
+    links.push({ source: uri, predicate: RDF_TYPE, target: 'ad4m://FlowState' });
     links.push({ source: uri, predicate: 'ad4m://stateName', target: literalUrl(st.name) });
     links.push({ source: uri, predicate: 'ad4m://stateValue', target: literalUrl(st.value) });
     const req = guards.requires?.get(st.name);
@@ -182,7 +187,7 @@ export function flowDefToFlow(
   for (const [i, tr] of def.transitions.entries()) {
     const uri = transitionUriOf(def.name, namespace, tr.fromState, tr.toState, tr.actionName);
     links.push({ source: flowUri, predicate: 'ad4m://hasTransition', target: uri });
-    links.push({ source: uri, predicate: 'rdf://type', target: 'ad4m://FlowTransition' });
+    links.push({ source: uri, predicate: RDF_TYPE, target: 'ad4m://FlowTransition' });
     links.push({ source: uri, predicate: 'ad4m://actionName', target: literalUrl(tr.actionName) });
     links.push({
       source: uri, predicate: 'ad4m://fromState',

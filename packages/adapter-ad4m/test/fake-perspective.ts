@@ -57,7 +57,7 @@ import {
   type ExpressionRenderedLike,
 } from '../src/port.js';
 import { decodeLiteral, localName } from '../src/shapes.js';
-import { linksToFlowTree, type ModelQueryJson } from '../src/flowmap.js';
+import { linksToFlowTree, RDF_TYPE, type ModelQueryJson } from '../src/flowmap.js';
 import type { ModelQueryJson as WhereJson, WhereClause, WhereOps, FieldCondition } from '../src/query.js';
 import { readFlowDef, foldFlowRun, type FoldAtom, type FoldVote, type FoldSettledEdge } from '@ad4m-spec/core';
 
@@ -971,11 +971,26 @@ export class FakePerspective implements Ad4mPerspectivePort,
     this.fireSubscriptions();
   }
 
+  /** The engine's catalogue (`load_shacl_flows`): a flow counts only when
+   *  its links carry `<rdf-syntax-ns#type → ad4m://Flow`. The fake's
+   *  `addFlow` stores whatever it is given — the check lands here, where
+   *  the executor's propose/accept/derive read the catalogue. */
   private flowOfUri(flowUri: string): StoredFakeFlow | undefined {
     for (const f of this.shared.flowStore.values()) {
-      if (f.flow.flowUri === flowUri) return f;
+      if (f.flow.flowUri === flowUri
+        && f.flow.toLinks().some(l =>
+          l.source === flowUri && l.predicate === RDF_TYPE && l.target === 'ad4m://Flow')) {
+        return f;
+      }
     }
     return undefined;
+  }
+
+  /** The `anyhow` the executor returns when an instance's flow is not in
+   *  the catalogue — a plain 500, not a `FlowRefusal` (propose.rs L166,
+   *  accept.rs L115). */
+  private catalogueError(flowUri: string | undefined): Error {
+    return new Error(`flow \`${flowUri ?? ''}\` is not in the catalogue`);
   }
 
   /** `subject` of a FlowInstance row (the run's base instance). */
@@ -1178,9 +1193,7 @@ export class FakePerspective implements Ad4mPerspectivePort,
     }
     const flowUri = this.runFlowUri(inst);
     const stored = flowUri !== undefined ? this.flowOfUri(flowUri) : undefined;
-    if (stored === undefined) {
-      throw this.flowRefusal({ kind: 'no-instance', instance: instanceUri });
-    }
+    if (stored === undefined) throw this.catalogueError(flowUri);
     const current = this.deriveState(inst)?.state ?? '';
     if (!stored.def.transitions.some(tr => tr.fromState === current && tr.toState === toState)) {
       throw this.flowRefusal({ kind: 'not-reachable', from: current, to: toState });
@@ -1267,11 +1280,10 @@ export class FakePerspective implements Ad4mPerspectivePort,
     }
     const flowUri = this.runFlowUri(inst);
     const stored = flowUri !== undefined ? this.flowOfUri(flowUri) : undefined;
-    const outcome = stored !== undefined
-      ? this.firedOutcome(stored, inst, proposalUri,
-          this.propLinkValue(proposal, 'fromState') ?? '',
-          this.propLinkValue(proposal, 'toState') ?? '')
-      : undefined;
+    if (stored === undefined) throw this.catalogueError(flowUri);
+    const outcome = this.firedOutcome(stored, inst, proposalUri,
+      this.propLinkValue(proposal, 'fromState') ?? '',
+      this.propLinkValue(proposal, 'toState') ?? '');
     this.fireSubscriptions();
     return outcome !== undefined ? [outcome] : [];
   }
