@@ -1,20 +1,18 @@
 // scope.test.ts — scope-level behaviour the vectors cannot express:
 // forged votes, ambiguous class picks, diff-form live updates, an
 // update landing before subscribe resolves, an unreadable flow state.
+//
+// Runs in both lanes (test/lane.ts): the default in-memory fake, and —
+// with AD4M_REAL=1 — a real executor, where a second agent is a hosted
+// tenant signing its own links.
 
 import { describe, test, expect } from 'vitest';
 import { type Tree, get } from '@ad4m-spec/core';
 import { createAd4mScope } from '../src/index.js';
 import { flowDefToFlow, linksToFlowTree, type ModelQueryJson } from '../src/flowmap.js';
-import {
-  createSharedFake, FakePerspective, injectLink, type SharedFake,
-} from './fake-perspective.js';
+import { setup as laneSetup, wrapSubscribe, wrapObj, REAL } from './lane.js';
 
-const setup = (): { scope: ReturnType<typeof createAd4mScope>; shared: SharedFake; fake: FakePerspective } => {
-  const shared = createSharedFake();
-  const fake = new FakePerspective({ agent: 'did:test:alice', shared });
-  return { shared, fake, scope: createAd4mScope({ perspective: fake, agent: 'did:test:alice' }) };
-};
+const setup = (opts?: { parties?: string[] }) => laneSetup(opts);
 
 const send = async (scope: ReturnType<typeof createAd4mScope>, tree: Tree): Promise<Tree> =>
   scope.send(tree);
@@ -73,7 +71,7 @@ const proposalOf = (matches: Tree): Tree => {
 
 describe('forged votes (F5)', () => {
   test('an acceptedBy link signed by a different DID than it names does not count', async () => {
-    const { scope, shared } = setup();
+    const { shared, scope } = await setup({ parties: ['bob', 'carol'] });
     await send(scope, emit(create(TASK_SHAPE)));
     await send(scope, emit(create(REVIEW_FLOW(3))));
 
@@ -86,29 +84,32 @@ describe('forged votes (F5)', () => {
       { symbol: 'PROPOSE', children: [
         { symbol: 'RUN', value: run }, { symbol: 'TO_STATE', value: 'reviewed' }] })));
 
-    // a vote naming alice but authored by carol, and a valid-looking
-    // self-vote with a broken signature — both surface raw in __links
-    injectLink(shared, prop, 'ad4m://acceptedBy', 'did:test:carol', 'literal:string:did:test:alice');
-    injectLink(shared, prop, 'ad4m://acceptedBy', 'did:test:mallory', 'literal:string:did:test:mallory', { valid: false });
+    // a vote naming alice but authored by carol — on the real lane a real
+    // signature by the tenant, still not the voter it names
+    await shared.injectLink(prop, 'ad4m://acceptedBy', 'carol', `literal:string:${shared.did('alice')}`);
+    if (!REAL) {
+      // a valid-looking self-vote with a broken signature — a real executor
+      // never emits invalid proofs, so this arm exists on the fake only
+      await shared.injectLink(prop, 'ad4m://acceptedBy', 'mallory', `literal:string:${shared.did('mallory')}`, { valid: false });
+    }
 
     const m = await send(scope, ask('/RUN(*<p:PROPOSAL>)'));
     const votes = kids(proposalOf(m)).filter(c => c.symbol === 'ACCEPTED_BY');
     expect(votes).toEqual([]);
 
     // a real self-vote from bob DOES count — the filter is not "no votes"
-    const bob = new FakePerspective({ agent: 'did:test:bob', shared });
-    const bobScope = createAd4mScope({ perspective: bob, agent: 'did:test:bob' });
+    const bobScope = await shared.scopeFor('bob');
     await send(bobScope, emit({ symbol: 'ACCEPT', children: [{ symbol: 'PROPOSAL', value: prop }] }));
 
     const m2 = await send(scope, ask('/RUN(*<p:PROPOSAL>)'));
     const votes2 = kids(proposalOf(m2)).filter(c => c.symbol === 'ACCEPTED_BY');
-    expect(votes2.map(v => v.value)).toEqual(['did:test:bob']);
+    expect(votes2.map(v => v.value)).toEqual([shared.did('bob')]);
   });
 });
 
 describe('ambiguous class pick (F8)', () => {
   test('an instance conforming to two equally specific classes refuses UPDATE', async () => {
-    const { scope, shared } = setup();
+    const { shared, scope } = await setup();
     // both shapes require `title` — the same predicate path under the
     // shared namespace. Each also carries its own type flag, so the
     // instance gets ShapeB's flag injected too: it then satisfies both
@@ -125,7 +126,7 @@ describe('ambiguous class pick (F8)', () => {
     await send(scope, emit(create(shape('ShapeA')), create(shape('ShapeB'))));
     const inst = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'ShapeA' }, { symbol: 'TITLE', value: 'x' }))));
-    injectLink(shared, inst, 'ad4m://type', 'did:test:alice', 'spec://ShapeB');
+    await shared.addLink({ data: { source: inst, predicate: 'ad4m://type', target: 'spec://ShapeB' } });
 
     const ans = await send(scope, emit({
       symbol: 'UPDATE', children: [
@@ -140,8 +141,10 @@ describe('ambiguous class pick (F8)', () => {
 
 describe('live updates (F7)', () => {
   test('a diff-form {ids, upsert} update re-answers from its payload', async () => {
-    const { scope, shared } = setup();
-    shared.diffUpdates = true;
+    const { shared, scope } = await setup();
+    // the fake can emit either wire form; the real executor's own form is
+    // whatever it sends — the assertion below covers it either way
+    if (!REAL) shared.fake!.diffUpdates = true;
     await send(scope, emit(create(TASK_SHAPE)));
     await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'one' })));
@@ -158,23 +161,24 @@ describe('live updates (F7)', () => {
     const t2 = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'two' }))));
 
-    await new Promise(r => setTimeout(r, 50));
-    expect(pushed.length).toBeGreaterThan(0);
+    await shared.waitFor(() => pushed.length > 0, 'live ask re-answer');
     const last = pushed[pushed.length - 1];
     const instances = kids(last).map(m => kids(m).find(c => c.symbol === 'INSTANCE')?.value);
     expect(instances).toContain(t2);
   });
 
-  test('an update landing before subscribe resolves is not lost', async () => {
-    const { scope, shared } = setup();
+  test.skipIf(REAL)('an update landing before subscribe resolves is not lost', async () => {
+    const { shared, scope } = await setup();
     await send(scope, emit(create(TASK_SHAPE)));
     // the wire beats subscribe's resolve: a diff update for the new
     // subscription lands while the ask has only the global listener —
-    // it must be buffered, not dropped
+    // it must be buffered, not dropped. Fake-only: the hook that fires
+    // between registration and the first result is the fake's; on a real
+    // executor that timing is not reachable from a client.
     const newId = 'mem://early-bird';
-    shared.diffUpdates = true;
-    shared.onBeforeSubscribeResult = (subscriptionId: string) => {
-      for (const l of shared.updateListeners) {
+    shared.fake!.diffUpdates = true;
+    shared.fake!.onBeforeSubscribeResult = (subscriptionId: string) => {
+      for (const l of shared.fake!.updateListeners) {
         l({
           subscriptionId, revision: 1,
           ids: [newId],
@@ -192,8 +196,7 @@ describe('live updates (F7)', () => {
     const pushed: Tree[] = [];
     scope.on(handle, a => pushed.push(a));
 
-    await new Promise(r => setTimeout(r, 80));
-    expect(pushed.length).toBeGreaterThan(0);
+    await shared.waitFor(() => pushed.length > 0, 'live ask re-answer');
     const last = pushed[pushed.length - 1];
     const instances = kids(last).map(m => kids(m).find(c => c.symbol === 'INSTANCE')?.value);
     expect(instances).toContain(newId);
@@ -202,7 +205,7 @@ describe('live updates (F7)', () => {
 
 describe('unavailable flow state (F9)', () => {
   test('a failing flowStates surfaces as REFUSAL unavailable, not an empty state', async () => {
-    const { scope, fake } = setup();
+    const { shared, port, scope } = await setup();
     await send(scope, emit(create(TASK_SHAPE)));
     await send(scope, emit(create(REVIEW_FLOW(1))));
     const task = receiptId(await send(scope, emit(create(
@@ -211,10 +214,11 @@ describe('unavailable flow state (F9)', () => {
       { symbol: 'RUN', children: [
         { symbol: 'FLOW', value: 'Review' }, { symbol: 'INSTANCE', value: task }] })));
 
-    const orig = fake.flowStates.bind(fake);
-    fake.flowStates = () => Promise.reject(new Error('executor gone'));
-    const ans = await send(scope, ask('/RUN(*<s:STATE>)'));
-    fake.flowStates = orig;
+    const broken = wrapObj(port, {
+      flowStates: () => Promise.reject(new Error('executor gone')),
+    });
+    const bscope = createAd4mScope({ perspective: broken, agent: shared.did('alice') });
+    const ans = await send(bscope, ask('/RUN(*<s:STATE>)'));
 
     expect(ans.symbol).toBe('REFUSAL');
     expect(kids(ans).find(c => c.symbol === 'KIND')?.value).toBe('unavailable');
@@ -234,7 +238,7 @@ describe('shape with no required field (type flag)', () => {
   };
 
   test('is created, then updated and deleted in later EMITs', async () => {
-    const { scope } = setup();
+    const { scope } = await setup();
     await send(scope, emit(create(NOTE)));
     const inst = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'Note' }))));
 
@@ -278,11 +282,11 @@ describe('class naming (executor shacl_parser rule)', () => {
   ] };
 
   test('a shape with a CLASS binding installs under <classLocal>Shape and keeps its spec NAME', async () => {
-    const { scope, fake } = setup();
+    const { shared, port, scope } = await setup();
     const r = await send(scope, { symbol: 'EMIT', children: [
       { symbol: 'CREATE', children: [SETTINGS] }, { symbol: 'CREATE', children: [HOLDER] }] });
     expect(r.symbol).not.toBe('REFUSAL');
-    const regs = await fake.shapes();
+    const regs = await port.shapes();
     const s = regs.find(x => x.name === 'root')!.shape.toJSON();
     expect(s.node_shape_uri).toBe('spec://AgentSettings__rootShape');
     const h = regs.find(x => x.name === 'Holder')!.shape.toJSON();
@@ -290,18 +294,18 @@ describe('class naming (executor shacl_parser rule)', () => {
     expect(rel.target_class_name).toBe('root');
     expect(rel.class).toBe('spec://AgentSettings__rootShape');
     // a second scope discovers the spec NAME back from the registry
-    const other = createAd4mScope({ perspective: fake, agent: 'did:test:alice' });
+    const other = createAd4mScope({ perspective: port, agent: shared.did('alice') });
     const d = JSON.stringify(await send(other, { symbol: 'DESCRIBE' }));
     expect(d).toContain('{"symbol":"NAME","value":"AgentSettings"}');
     expect(d).toContain('{"symbol":"SHAPE","value":"AgentSettings"}');
     expect(d).not.toContain('"value":"root"}');
   });
 
-  test('the fake refuses a shape URI that does not end with <class>Shape', async () => {
-    const { fake } = setup();
-    await expect(fake.registerShapes([{ toJSON: () => ({
+  test('a shape URI that does not end with <class>Shape is refused', async () => {
+    const { port } = await setup();
+    await expect(port.registerShapes([{ toJSON: () => ({
       node_shape_uri: 'spec://AgentSettingsShape', target_class: 'we://root', properties: [],
-    }) }])).rejects.toThrow(/must end with rootShape/);
+    }) }])).rejects.toThrow();
   });
 });
 
@@ -332,6 +336,8 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
   const memberGrant = (did: string): Tree =>
     create({ symbol: 'SHAPE', value: 'Member' }, { symbol: 'DID', value: did });
   const ROLE_GRANT_REVOKED = 'ad4m://flow/role_grant_revoked';
+  const tombstone = (mid: string, did: string) =>
+    ({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: did } });
 
   /** Task + Member shapes, the role-gated flow, one run — returns the run's id. */
   const roleRun = async (scope: ReturnType<typeof createAd4mScope>): Promise<string> => {
@@ -344,8 +350,8 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
         { symbol: 'FLOW', value: 'Review' }, { symbol: 'INSTANCE', value: task }] }))));
   };
   /** A foreign-installed flow (not through EMIT): its consensusRule's fromRole is `mq` verbatim. */
-  const handFlow = async (fake: FakePerspective, name: string, mq: ModelQueryJson): Promise<void> => {
-    await fake.addFlow(name, flowDefToFlow(
+  const handFlow = async (port: { addFlow(n: string, f: unknown): Promise<unknown> }, name: string, mq: ModelQueryJson): Promise<void> => {
+    await port.addFlow(name, flowDefToFlow(
       {
         name, inputTypes: ['Task'],
         states: [
@@ -360,11 +366,11 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
     ));
   };
   const handRun = async (
-    scope: ReturnType<typeof createAd4mScope>, fake: FakePerspective,
+    scope: ReturnType<typeof createAd4mScope>, port: { addFlow(n: string, f: unknown): Promise<unknown> },
     name: string, mq: ModelQueryJson,
   ): Promise<string> => {
     await send(scope, emit(create(TASK_SHAPE), create(MEMBER)));
-    await handFlow(fake, name, mq);
+    await handFlow(port, name, mq);
     const task = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Task' }, { symbol: 'TITLE', value: 'x' }))));
     return receiptId(await send(scope, emit(create(
@@ -382,59 +388,68 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
     send(scope, ask('/RUN(*<t:OPEN_TRANSITION>)'));
 
   test('a revoked holder may not accept; a granted one may', async () => {
-    const { fake, scope } = setup();
+    const { shared, scope } = await setup();
     await roleRun(scope);
     // no grants yet — MAY_ACCEPT is absent, not merely false
     let ots = openTransitions(await runAsk(scope));
     expect(ots.length).toBe(1);
     expect(mayAccept(ots[0])).toBe(false);
 
-    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const mid = receiptId(await send(scope, emit(memberGrant(shared.did('alice')))));
     ots = openTransitions(await runAsk(scope));
     expect(mayAccept(ots[0])).toBe(true);
 
     // the executor's revocation: a signed tombstone naming the DID — the
     // grant stays in the graph but its window is closed (monotonic.rs:108)
-    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    await shared.addLink(tombstone(mid, shared.did('alice')));
     ots = openTransitions(await runAsk(scope));
     expect(ots.length).toBe(1);
     expect(mayAccept(ots[0])).toBe(false);
   });
 
   test('another holder does not open MAY_ACCEPT for this agent', async () => {
-    const { scope } = setup();
+    const { shared, scope } = await setup({ parties: ['bob'] });
     await roleRun(scope);
-    await send(scope, emit(memberGrant('did:test:bob')));
+    await send(scope, emit(memberGrant(shared.did('bob'))));
     const ots = openTransitions(await runAsk(scope));
     expect(mayAccept(ots[0])).toBe(false);
   });
 
   test('a role that cannot discriminate between DIDs may not accept', async () => {
-    const { fake, scope } = setup();
+    const { shared, port, scope } = await setup({ parties: ['bob'] });
     // {className, where} references neither didProperty nor $did
-    await handRun(scope, fake, 'Blind', { className: 'Member', where: {} });
-    await send(scope, emit(memberGrant('did:test:bob')));
+    await handRun(scope, port, 'Blind', { className: 'Member', where: {} });
+    await send(scope, emit(memberGrant(shared.did('bob'))));
     const ots = openTransitions(await runAsk(scope));
     expect(ots.length).toBe(1);
     expect(mayAccept(ots[0])).toBe(false);
   });
 
   test('a role clause that is not a ModelQuery may not accept', async () => {
-    const { fake, scope } = setup();
-    await handRun(scope, fake, 'Garbled', 'garbage' as unknown as ModelQueryJson);
+    const { port, scope } = await setup();
+    if (REAL) {
+      // The executor validates `consensusRule` at addFlow — a garbled rule
+      // never lands, let alone reaches the adapter's role judgement.
+      await expect(handFlow(port, 'Garbled', 'garbage' as unknown as ModelQueryJson))
+        .rejects.toThrow(/consensusRule|refused/i);
+      return;
+    }
+    await handRun(scope, port, 'Garbled', 'garbage' as unknown as ModelQueryJson);
     const ots = openTransitions(await runAsk(scope));
+    expect(ots.length).toBe(1);
     expect(mayAccept(ots[0])).toBe(false);
   });
 
   test('a role on an unregistered class may not accept', async () => {
-    const { fake, scope } = setup();
-    await handRun(scope, fake, 'Ghosted', { className: 'Ghost', didProperty: 'did' });
+    const { port, scope } = await setup();
+    await handRun(scope, port, 'Ghosted', { className: 'Ghost', didProperty: 'did' });
     const ots = openTransitions(await runAsk(scope));
+    expect(ots.length).toBe(1);
     expect(mayAccept(ots[0])).toBe(false);
   });
 
   test('a LIVE RUN ask re-answers when a role grant lands', async () => {
-    const { scope } = setup();
+    const { shared, scope } = await setup();
     await roleRun(scope);
     const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
     expect(first.symbol).toBe('MATCHES');
@@ -443,44 +458,44 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
     const pushes: Tree[] = [];
     scope.on(handle, x => pushes.push(x));
 
-    await send(scope, emit(memberGrant('did:test:alice')));
-    await new Promise(r => setTimeout(r, 50));
+    await send(scope, emit(memberGrant(shared.did('alice'))));
+    await shared.waitFor(() => pushes.length > 0, 'live RUN re-answer');
     const last = pushes.at(-1);
     expect(last?.symbol).toBe('MATCHES');
     expect(mayAccept(openTransitions(last!)[0])).toBe(true);
   });
 
   test('a LIVE RUN ask re-answers when a role grant is revoked', async () => {
-    const { fake, scope } = setup();
+    const { shared, scope } = await setup();
     await roleRun(scope);
-    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const mid = receiptId(await send(scope, emit(memberGrant(shared.did('alice')))));
     const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
     expect(mayAccept(openTransitions(first)[0])).toBe(true);
     const handle = String(get(first, 'HANDLE'));
     const pushes: Tree[] = [];
     scope.on(handle, x => pushes.push(x));
 
-    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
-    await new Promise(r => setTimeout(r, 50));
+    await shared.addLink(tombstone(mid, shared.did('alice')));
+    await shared.waitFor(() => pushes.length > 0, 'live RUN re-answer');
     const last = pushes.at(-1);
     expect(last?.symbol).toBe('MATCHES');
     expect(mayAccept(openTransitions(last!)[0])).toBe(false);
   });
 
   test('a LIVE RUN ask watches the role of a run that starts later', async () => {
-    const { fake, scope } = setup();
+    const { shared, port, scope } = await setup();
     const classes: unknown[] = [];
-    const subscribe = fake.subscribe.bind(fake);
-    fake.subscribe = async (...args) => {
-      if ('className' in args[1]) classes.push(args[1].className);
-      return subscribe(...args);
-    };
-    const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
+    const wport = wrapSubscribe(port, (orig, uuid, q, opts) => {
+      if ('className' in q) classes.push(q.className);
+      return orig(uuid, q, opts as never);
+    });
+    const wscope = createAd4mScope({ perspective: wport, agent: shared.did('alice') });
+    const first = await send(wscope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
     const pushes: Tree[] = [];
-    scope.on(String(get(first, 'HANDLE')), x => pushes.push(x));
+    wscope.on(String(get(first, 'HANDLE')), x => pushes.push(x));
     expect(classes).not.toContain('Member');
-    await roleRun(scope);
-    await new Promise(r => setTimeout(r, 50));
+    await roleRun(wscope);
+    await shared.waitFor(() => pushes.length > 0, 'live RUN re-answer');
     expect(classes.filter(c => c === 'Member')).toHaveLength(1);
     expect(mayAccept(openTransitions(pushes.at(-1)!)[0])).toBe(false);
   });
@@ -513,14 +528,14 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
   });
 
   test('a LIVE RUN ask is refused when a gated role class cannot be watched', async () => {
-    const { fake, scope } = setup();
+    const { shared, port, scope } = await setup();
     await roleRun(scope);
-    const subscribe = fake.subscribe.bind(fake);
-    fake.subscribe = async (...args) => {
-      if ('className' in args[1] && args[1].className === 'Member') throw new Error('no such subscription');
-      return subscribe(...args);
-    };
-    expect((await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'))).symbol).toBe('REFUSAL');
+    const wport = wrapSubscribe(port, (orig, uuid, q, opts) => {
+      if ('className' in q && q.className === 'Member') return Promise.reject(new Error('no such subscription'));
+      return orig(uuid, q, opts as never);
+    });
+    const wscope = createAd4mScope({ perspective: wport, agent: shared.did('alice') });
+    expect((await send(wscope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'))).symbol).toBe('REFUSAL');
   });
 });
 
@@ -541,16 +556,16 @@ describe('ORDERED relations', () => {
   const members = ['x://k3', 'x://k1', 'x://k2'];
 
   test('ORDERED installs a hidden order statement and round-trips through DESCRIBE', async () => {
-    const { scope, fake } = setup();
+    const { shared, port, scope } = await setup();
     await send(scope, emit(create(list(true))));
-    const json = (await fake.shapes())[0].shape.toJSON();
+    const json = (await port.shapes())[0].shape.toJSON();
     expect(json.properties.map(p => p.name)).toContain('items__order');
-    const other = createAd4mScope({ perspective: fake, agent: 'did:test:alice' });
+    const other = createAd4mScope({ perspective: port, agent: shared.did('alice') });
     expect(JSON.stringify(await send(other, { symbol: 'DESCRIBE' }))).toContain('{"symbol":"ORDERED"}');
   });
 
   test('an ORDERED relation reads back in written order, on create and on a whole-list set', async () => {
-    const { scope, fake } = setup();
+    const { scope } = await setup();
     await send(scope, emit(create(list(true))));
     const id = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'List' },
       ...members.map(m => ({ symbol: 'ITEMS', value: m }))))));
@@ -568,8 +583,10 @@ describe('ORDERED relations', () => {
     expect(d).not.toContain('items__order');
   });
 
-  test('without ORDERED, members written together have no written order (the fake sorts ties)', async () => {
-    const { scope, fake } = setup();
+  test.skipIf(REAL)('without ORDERED, members written together have no written order (the fake sorts ties)', async () => {
+    const { scope } = await setup();
+    // fake-only: the assertion pins the FAKE's tie order; the executor's
+    // order over one commit is its own (and is the subject of a report note)
     await send(scope, emit(create(list(false))));
     const id = receiptId(await send(scope, emit(create({ symbol: 'SHAPE', value: 'List' },
       ...members.map(m => ({ symbol: 'ITEMS', value: m }))))));
@@ -577,7 +594,7 @@ describe('ORDERED relations', () => {
   });
 
   test('ORDERED without MANY is refused', async () => {
-    const { scope } = setup();
+    const { scope } = await setup();
     const r = await send(scope, emit(create({ symbol: 'SHAPE', children: [
       { symbol: 'NAME', value: 'One' },
       { symbol: 'RELATION', children: [{ symbol: 'NAME', value: 'it' }, { symbol: 'ORDERED' }] }] })));

@@ -1,15 +1,14 @@
 // OPERATION → one-step flow, CAN from the open transition + guard, INVOKE runs the actions.
+//
+// Runs in both lanes (test/lane.ts): the default in-memory fake, and —
+// with AD4M_REAL=1 — a real executor, where a second agent is a hosted
+// tenant signing its own links.
 import { describe, test, expect } from 'vitest';
 import { type Tree, get } from '@ad4m-spec/core';
 import { createAd4mScope } from '../src/index.js';
-import { createSharedFake, FakePerspective } from './fake-perspective.js';
+import { setup as laneSetup, wrapSubscribe } from './lane.js';
 
-const setup = (agent = 'did:test:alice') => {
-  const shared = createSharedFake();
-  const fake = new FakePerspective({ agent, shared });
-  return { shared, fake, scope: createAd4mScope({ perspective: fake, agent: agent }) };
-};
-
+const setup = (opts?: { parties?: string[] }) => laneSetup(opts);
 const send = (scope: ReturnType<typeof createAd4mScope>, tree: Tree) => scope.send(tree);
 const kids = (t: Tree): Tree[] => t.children ?? [];
 const emit = (...ops: Tree[]): Tree => ({ symbol: 'EMIT', children: ops });
@@ -56,7 +55,6 @@ const deniedWhy = (a: Tree, name: string): string | undefined => {
   const w = d !== undefined ? get(d, 'WHY') : undefined;
   return w === undefined ? undefined : String(w);
 };
-const tick = () => new Promise(r => setTimeout(r, 0));
 
 const MEMBER: Tree = {
   symbol: 'SHAPE', children: [
@@ -111,9 +109,12 @@ const roleSetup = async (scope: ReturnType<typeof createAd4mScope>): Promise<str
   ))));
 };
 
+const tombstone = (mid: string, did: string) =>
+  ({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: did } });
+
 describe('OPERATION on the AD4M adapter', () => {
   test('author may close an open poll; a stranger may not; the guard flips after INVOKE', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup();
     await send(scope, emit(create(POLL)));
     const id = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Poll' },
@@ -130,10 +131,7 @@ describe('OPERATION on the AD4M adapter', () => {
     const allowed = kids(can).find(c => c.symbol === 'ALLOWED');
     expect(get(allowed ?? { symbol: '' }, 'NAME')).toBe('close');
 
-    const bob = createAd4mScope({
-      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
-      agent: 'did:test:bob',
-    });
+    const bob = await shared.scopeFor('bob');
     const bobCan = await send(bob, {
       symbol: 'ASK', children: [{ symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] }],
     });
@@ -170,7 +168,7 @@ describe('OPERATION on the AD4M adapter', () => {
   });
 
   test('"anyone" still admits any agent', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup();
     await send(scope, emit(create(POLL)));
     expect((await send(scope, emit(create(POKE)))).symbol).toBe('RECEIPT');
     const id = receiptId(await send(scope, emit(create(
@@ -178,17 +176,14 @@ describe('OPERATION on the AD4M adapter', () => {
       { symbol: 'QUESTION', value: 'Lunch?' },
       { symbol: 'STATUS', value: 'open' },
     ))));
-    const bob = createAd4mScope({
-      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
-      agent: 'did:test:bob',
-    });
+    const bob = await shared.scopeFor('bob');
     expect(allowedNames(await canOf(bob, id))).toContain('poke');
   });
 });
 
 describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
   test('holder allowed, non-holder denied naming the role, empty role denied', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup();
     const id = await roleSetup(scope);
 
     // empty role: no Member instance grants anyone
@@ -197,35 +192,32 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     expect(deniedWhy(a, 'assign')).toMatch(/role.*Member/i);
 
     // grant alice — the Member instance's DID link names her
-    await send(scope, emit(memberGrant('did:test:alice')));
+    await send(scope, emit(memberGrant(shared.did('alice'))));
     a = await canOf(scope, id);
     expect(allowedNames(a)).toContain('assign');
 
-    const bob = createAd4mScope({
-      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
-      agent: 'did:test:bob',
-    });
+    const bob = await shared.scopeFor('bob');
     const b = await canOf(bob, id);
     expect(allowedNames(b)).not.toContain('assign');
     expect(deniedWhy(b, 'assign')).toMatch(/role.*Member/i);
   });
 
   test('a revoked holder is refused', async () => {
-    const { fake, scope } = setup();
+    const { shared, scope } = await setup();
     const id = await roleSetup(scope);
-    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const mid = receiptId(await send(scope, emit(memberGrant(shared.did('alice')))));
     expect(allowedNames(await canOf(scope, id))).toContain('assign');
 
     // the executor's revocation: a signed tombstone naming the DID
     // (monotonic.rs ROLE_GRANT_REVOKED_PREDICATE) — the grant is never deleted
-    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    await shared.addLink(tombstone(mid, shared.did('alice')));
     const a = await canOf(scope, id);
     expect(allowedNames(a)).not.toContain('assign');
     expect(deniedWhy(a, 'assign')).toMatch(/role.*Member/i);
   });
 
   test('malformed BY refused at install', async () => {
-    const { scope } = setup();
+    const { scope } = await setup();
     await send(scope, emit(create(POLL), create(MEMBER)));
     const withBy = (by: Tree): Tree => ({
       ...ASSIGN, children: (ASSIGN.children ?? []).map(c => c.symbol === 'BY' ? by : c),
@@ -254,7 +246,7 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
   });
 
   test('LIVE CAN re-answers when a role grant is added', async () => {
-    const { scope } = setup();
+    const { shared, scope } = await setup();
     const id = await roleSetup(scope);
     const live = await send(scope, {
       symbol: 'ASK', children: [
@@ -267,17 +259,17 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     scope.on(handle, x => pushes.push(x));
     expect(deniedWhy(live, 'assign')).toMatch(/role.*Member/i);
 
-    await send(scope, emit(memberGrant('did:test:alice')));
-    for (let i = 0; i < 10 && pushes.length === 0; i++) await tick();
+    await send(scope, emit(memberGrant(shared.did('alice'))));
+    await shared.waitFor(() => pushes.length > 0, 'live CAN re-answer');
     const last = pushes.at(-1);
     expect(last?.symbol).toBe('CAN');
     expect(allowedNames(last!)).toContain('assign');
   });
 
   test('LIVE CAN re-answers when a role grant is revoked', async () => {
-    const { fake, scope } = setup();
+    const { shared, scope } = await setup();
     const id = await roleSetup(scope);
-    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
+    const mid = receiptId(await send(scope, emit(memberGrant(shared.did('alice')))));
     const live = await send(scope, {
       symbol: 'ASK', children: [
         { symbol: 'CAN', children: [{ symbol: 'INSTANCE', value: id }] },
@@ -289,8 +281,8 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     const pushes: Tree[] = [];
     scope.on(handle, x => pushes.push(x));
 
-    await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
-    for (let i = 0; i < 10 && pushes.length === 0; i++) await tick();
+    await shared.addLink(tombstone(mid, shared.did('alice')));
+    await shared.waitFor(() => pushes.length > 0, 'live CAN re-answer');
     const last = pushes.at(-1);
     expect(last?.symbol).toBe('CAN');
     expect(allowedNames(last!)).not.toContain('assign');
@@ -304,41 +296,40 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
   });
 
   test('a revocation that lands while the LIVE CAN starts is in the first answer', async () => {
-    const { fake, scope } = setup();
+    const { shared, port, scope } = await setup();
     const id = await roleSetup(scope);
-    const mid = receiptId(await send(scope, emit(memberGrant('did:test:alice'))));
-    const subscribe = fake.subscribe.bind(fake);
-    fake.subscribe = async (...args) => {
-      if ('className' in args[1] && args[1].className === 'Member') {
-        await fake.addLink({ data: { source: mid, predicate: ROLE_GRANT_REVOKED, target: 'did:test:alice' } });
+    const mid = receiptId(await send(scope, emit(memberGrant(shared.did('alice')))));
+    let injected = false;
+    const wport = wrapSubscribe(port, async (orig, uuid, q) => {
+      if (!injected && 'className' in q && q.className === 'Member') {
+        injected = true;
+        await shared.addLink(tombstone(mid, shared.did('alice')));
       }
-      return subscribe(...args);
-    };
-    const live = await send(scope, liveCan(id));
+      return orig(uuid, q);
+    });
+    const wscope = createAd4mScope({ perspective: wport, agent: shared.did('alice') });
+    const live = await send(wscope, liveCan(id));
     expect(live.symbol).toBe('CAN');
     expect(allowedNames(live)).not.toContain('assign');
   });
 
   test('a LIVE CAN is refused when a role cannot be watched', async () => {
-    const { fake, scope } = setup();
+    const { shared, port, scope } = await setup();
     const id = await roleSetup(scope);
-    await send(scope, emit(memberGrant('did:test:alice')));
-    const subscribe = fake.subscribe.bind(fake);
-    fake.subscribe = async (...args) => {
-      if ('className' in args[1] && args[1].className === 'Member') throw new Error('no such subscription');
-      return subscribe(...args);
-    };
-    expect((await send(scope, liveCan(id))).symbol).toBe('REFUSAL');
+    await send(scope, emit(memberGrant(shared.did('alice'))));
+    const wport = wrapSubscribe(port, (orig, uuid, q, opts) => {
+      if ('className' in q && q.className === 'Member') return Promise.reject(new Error('no such subscription'));
+      return orig(uuid, q, opts as never);
+    });
+    const wscope = createAd4mScope({ perspective: wport, agent: shared.did('alice') });
+    expect((await send(wscope, liveCan(id))).symbol).toBe('REFUSAL');
   });
 
   test('INVOKE by a non-holder is refused not-allowed naming the role', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup();
     const id = await roleSetup(scope);
-    await send(scope, emit(memberGrant('did:test:alice')));
-    const bob = createAd4mScope({
-      perspective: new FakePerspective({ agent: 'did:test:bob', shared }),
-      agent: 'did:test:bob',
-    });
+    await send(scope, emit(memberGrant(shared.did('alice'))));
+    const bob = await shared.scopeFor('bob');
     const r = await send(bob, emit({
       symbol: 'INVOKE', children: [
         { symbol: 'NAME', value: 'assign' },
@@ -366,18 +357,18 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
 describe('OPERATION BY "<did>" on the AD4M adapter', () => {
   // MOSS-CAN §1: `?BY "anyone" | "author" | <did>…` — the Moss adapter's
   // judge already admits `b === agent`; the AD4M adapter must too.
-  const VETO: Tree = {
+  const VETO = (bobDid: string): Tree => ({
     symbol: 'OPERATION', children: [
       { symbol: 'NAME', value: 'veto' },
       { symbol: 'ON', value: 'Poll' },
-      { symbol: 'BY', value: 'did:test:bob' },
+      { symbol: 'BY', value: bobDid },
       { symbol: 'ACTION', children: [
         { symbol: 'UPDATE', children: [
           { symbol: 'SET', children: [{ symbol: 'STATUS', value: 'vetoed' }] },
         ] },
       ] },
     ],
-  };
+  });
   const withBy = (op: Tree, ...bys: Tree[]): Tree => ({
     ...op,
     children: [
@@ -390,13 +381,11 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
       symbol: 'INVOKE', children: [
         { symbol: 'NAME', value: name }, { symbol: 'INSTANCE', value: id }],
     }));
-  const scopeFor = (shared: ReturnType<typeof createSharedFake>, agent: string) =>
-    createAd4mScope({ perspective: new FakePerspective({ agent, shared }), agent });
 
   test('a bare DID admits exactly that agent; CAN and INVOKE judge alike', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup({ parties: ['bob'] });
     await send(scope, emit(create(POLL)));
-    expect((await send(scope, emit(create(VETO)))).symbol).toBe('RECEIPT');
+    expect((await send(scope, emit(create(VETO(shared.did('bob')))))).symbol).toBe('RECEIPT');
     const id = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Poll' },
       { symbol: 'QUESTION', value: 'Lunch?' },
@@ -406,10 +395,10 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
     // the author is alice — she may NOT veto; only bob may
     const a = await canOf(scope, id);
     expect(allowedNames(a)).not.toContain('veto');
-    expect(deniedWhy(a, 'veto')).toContain('did:test:bob');
+    expect(deniedWhy(a, 'veto')).toContain(shared.did('bob'));
     expect((await invoke(scope, 'veto', id)).symbol).toBe('REFUSAL');
 
-    const bob = scopeFor(shared, 'did:test:bob');
+    const bob = await shared.scopeFor('bob');
     const b = await canOf(bob, id);
     expect(allowedNames(b)).toContain('veto');
     expect((await invoke(bob, 'veto', id)).symbol).toBe('RECEIPT');
@@ -419,26 +408,47 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
     expect(JSON.stringify(after)).toContain('vetoed');
   });
 
-  test('the DID compares exactly — a different DID never widens', async () => {
-    const { shared, scope } = setup();
+  test('KNOWN LIMIT: BY binds the adapter only, a client that writes directly is not stopped', async () => {
+    const { shared, scope } = await setup({ parties: ['bob', 'carol'] });
     await send(scope, emit(create(POLL)));
-    expect((await send(scope, emit(create(VETO)))).symbol).toBe('RECEIPT');
+    await send(scope, emit(create(VETO(shared.did('carol')))));
+    const id = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Poll' }, { symbol: 'QUESTION', value: 'Lunch?' },
+      { symbol: 'STATUS', value: 'open' },
+    ))));
+    const bob = await shared.scopeFor('bob');
+    expect(allowedNames(await canOf(bob, id))).not.toContain('veto');
+    await (await shared.perspectiveFor('bob')).mutate([
+      { op: 'update', class: 'Poll', id, set: { status: 'vetoed' } }]);
+    expect(JSON.stringify(await send(scope, {
+      symbol: 'ASK', children: [{ symbol: 'PATTERN', value: '/POLL(<s:STATUS>)' }],
+    }))).toContain('vetoed');
+  });
+
+  test('the DID compares exactly — a different DID never widens', async () => {
+    const { shared, scope } = await setup({ parties: ['bob'] });
+    const bobDid = shared.did('bob');
+    await send(scope, emit(create(POLL)));
+    expect((await send(scope, emit(create(VETO(bobDid))))).symbol).toBe('RECEIPT');
     const id = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Poll' },
       { symbol: 'QUESTION', value: 'Lunch?' },
       { symbol: 'STATUS', value: 'open' },
     ))));
-    for (const agent of ['did:test:alice', 'did:test:bob2', 'did:test:BOB', 'did:test:bob']) {
-      const s = scopeFor(shared, agent);
+    // exact-only: the same DID admits; every variation (different, appended,
+    // case-flipped) is a different agent — judge-only scopes, no writes.
+    for (const agent of [shared.did('alice'), `${bobDid}2`, bobDid.toUpperCase(), bobDid]) {
+      const s = shared.judgeScope(agent);
       const allowed = allowedNames(await canOf(s, id)).includes('veto');
-      expect(allowed).toBe(agent === 'did:test:bob');
+      expect(allowed).toBe(agent === bobDid);
     }
   });
 
   test('mixed BY entries are alternatives — author or the named DID', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup({ parties: ['bob', 'carol'] });
     await send(scope, emit(create(POLL)));
-    const mixed = withBy(VETO, { symbol: 'BY', value: 'author' }, { symbol: 'BY', value: 'did:test:carol' });
+    const mixed = withBy(VETO(shared.did('bob')),
+      { symbol: 'BY', value: 'author' }, { symbol: 'BY', value: shared.did('carol') });
     expect((await send(scope, emit(create(mixed)))).symbol).toBe('RECEIPT');
     const id = receiptId(await send(scope, emit(create(
       { symbol: 'SHAPE', value: 'Poll' },
@@ -446,15 +456,15 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
       { symbol: 'STATUS', value: 'open' },
     ))));
     expect(allowedNames(await canOf(scope, id))).toContain('veto'); // alice authored it
-    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('veto');
-    const b = await canOf(scopeFor(shared, 'did:test:bob'), id);
+    expect(allowedNames(await canOf(await shared.scopeFor('carol'), id))).toContain('veto');
+    const b = await canOf(await shared.scopeFor('bob'), id);
     expect(allowedNames(b)).not.toContain('veto');
     expect(deniedWhy(b, 'veto')).toContain('author');
-    expect(deniedWhy(b, 'veto')).toContain('did:test:carol');
+    expect(deniedWhy(b, 'veto')).toContain(shared.did('carol'));
   });
 
   test('a DID BY beside a role BY is an alternative too', async () => {
-    const { shared, scope } = setup();
+    const { shared, scope } = await setup({ parties: ['bob', 'carol'] });
     const id = await roleSetup(scope);
     const nominate: Tree = {
       ...ASSIGN,
@@ -463,33 +473,33 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
     };
     const op = withBy(nominate,
       { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] },
-      { symbol: 'BY', value: 'did:test:carol' });
+      { symbol: 'BY', value: shared.did('carol') });
     expect((await send(scope, emit(create(op)))).symbol).toBe('RECEIPT');
     // carol holds no role but is named
-    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('nominate');
+    expect(allowedNames(await canOf(await shared.scopeFor('carol'), id))).toContain('nominate');
     // the role still admits its holder
-    await send(scope, emit(memberGrant('did:test:alice')));
+    await send(scope, emit(memberGrant(shared.did('alice'))));
     expect(allowedNames(await canOf(scope, id))).toContain('nominate');
-    const b = await canOf(scopeFor(shared, 'did:test:bob'), id);
+    const b = await canOf(await shared.scopeFor('bob'), id);
     expect(allowedNames(b)).not.toContain('nominate');
-    expect(deniedWhy(b, 'nominate')).toContain('did:test:carol');
+    expect(deniedWhy(b, 'nominate')).toContain(shared.did('carol'));
   });
 
   test('a malformed DID is refused at install', async () => {
-    const { scope } = setup();
+    const { scope } = await setup();
     await send(scope, emit(create(POLL)));
     for (const bad of [
       'did:', 'did:test', 'did:test:', 'did::x',
       'did:test:alice bob', 'did:test:alice/bob', 'not a did', 'didx:y:z',
       'DID:test:alice', 'did:9lives:x',
     ]) {
-      const r = await send(scope, emit(create(withBy(VETO, { symbol: 'BY', value: bad }))));
+      const r = await send(scope, emit(create(withBy(VETO('did:test:bob'), { symbol: 'BY', value: bad }))));
       expect(r.symbol, `BY "${bad}"`).toBe('REFUSAL');
       expect(get(r, 'WHAT'), `BY "${bad}"`).toContain('BY');
     }
     // and a well-formed DID installs
     expect((await send(scope, emit(create(
-      withBy(VETO, { symbol: 'BY', value: 'did:key:z6MkhaXgBZ3SmR7ZabCDefGhij' }),
+      VETO('did:key:z6MkhaXgBZ3SmR7ZabCDefGhij'),
     )))).symbol).toBe('RECEIPT');
   });
 });
