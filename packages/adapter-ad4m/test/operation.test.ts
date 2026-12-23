@@ -362,3 +362,129 @@ describe('OPERATION BY ( FROM_ROLE … ) on the AD4M adapter', () => {
     expect(JSON.stringify(after)).toContain('assigned');
   });
 });
+
+describe('OPERATION BY "<did>" on the AD4M adapter', () => {
+  // MOSS-CAN §1: `?BY "anyone" | "author" | <did>…` — the Moss adapter's
+  // judge already admits `b === agent`; the AD4M adapter must too.
+  const VETO: Tree = {
+    symbol: 'OPERATION', children: [
+      { symbol: 'NAME', value: 'veto' },
+      { symbol: 'ON', value: 'Poll' },
+      { symbol: 'BY', value: 'did:test:bob' },
+      { symbol: 'ACTION', children: [
+        { symbol: 'UPDATE', children: [
+          { symbol: 'SET', children: [{ symbol: 'STATUS', value: 'vetoed' }] },
+        ] },
+      ] },
+    ],
+  };
+  const withBy = (op: Tree, ...bys: Tree[]): Tree => ({
+    ...op,
+    children: [
+      ...(op.children ?? []).filter(c => c.symbol !== 'BY'),
+      ...bys,
+    ],
+  });
+  const invoke = (scope: ReturnType<typeof createAd4mScope>, name: string, id: string) =>
+    send(scope, emit({
+      symbol: 'INVOKE', children: [
+        { symbol: 'NAME', value: name }, { symbol: 'INSTANCE', value: id }],
+    }));
+  const scopeFor = (shared: ReturnType<typeof createSharedFake>, agent: string) =>
+    createAd4mScope({ perspective: new FakePerspective({ agent, shared }), agent });
+
+  test('a bare DID admits exactly that agent; CAN and INVOKE judge alike', async () => {
+    const { shared, scope } = setup();
+    await send(scope, emit(create(POLL)));
+    expect((await send(scope, emit(create(VETO)))).symbol).toBe('RECEIPT');
+    const id = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Poll' },
+      { symbol: 'QUESTION', value: 'Lunch?' },
+      { symbol: 'STATUS', value: 'open' },
+    ))));
+
+    // the author is alice — she may NOT veto; only bob may
+    const a = await canOf(scope, id);
+    expect(allowedNames(a)).not.toContain('veto');
+    expect(deniedWhy(a, 'veto')).toContain('did:test:bob');
+    expect((await invoke(scope, 'veto', id)).symbol).toBe('REFUSAL');
+
+    const bob = scopeFor(shared, 'did:test:bob');
+    const b = await canOf(bob, id);
+    expect(allowedNames(b)).toContain('veto');
+    expect((await invoke(bob, 'veto', id)).symbol).toBe('RECEIPT');
+    const after = await send(scope, {
+      symbol: 'ASK', children: [{ symbol: 'PATTERN', value: '/POLL(<s:STATUS>)' }],
+    });
+    expect(JSON.stringify(after)).toContain('vetoed');
+  });
+
+  test('the DID compares exactly — a different DID never widens', async () => {
+    const { shared, scope } = setup();
+    await send(scope, emit(create(POLL)));
+    expect((await send(scope, emit(create(VETO)))).symbol).toBe('RECEIPT');
+    const id = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Poll' },
+      { symbol: 'QUESTION', value: 'Lunch?' },
+      { symbol: 'STATUS', value: 'open' },
+    ))));
+    for (const agent of ['did:test:alice', 'did:test:bob2', 'did:test:BOB', 'did:test:bob']) {
+      const s = scopeFor(shared, agent);
+      const allowed = allowedNames(await canOf(s, id)).includes('veto');
+      expect(allowed).toBe(agent === 'did:test:bob');
+    }
+  });
+
+  test('mixed BY entries are alternatives — author or the named DID', async () => {
+    const { shared, scope } = setup();
+    await send(scope, emit(create(POLL)));
+    const mixed = withBy(VETO, { symbol: 'BY', value: 'author' }, { symbol: 'BY', value: 'did:test:carol' });
+    expect((await send(scope, emit(create(mixed)))).symbol).toBe('RECEIPT');
+    const id = receiptId(await send(scope, emit(create(
+      { symbol: 'SHAPE', value: 'Poll' },
+      { symbol: 'QUESTION', value: 'Lunch?' },
+      { symbol: 'STATUS', value: 'open' },
+    ))));
+    expect(allowedNames(await canOf(scope, id))).toContain('veto'); // alice authored it
+    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('veto');
+    const b = await canOf(scopeFor(shared, 'did:test:bob'), id);
+    expect(allowedNames(b)).not.toContain('veto');
+    expect(deniedWhy(b, 'veto')).toContain('author');
+    expect(deniedWhy(b, 'veto')).toContain('did:test:carol');
+  });
+
+  test('a DID BY beside a role BY is an alternative too', async () => {
+    const { shared, scope } = setup();
+    const id = await roleSetup(scope);
+    const op = withBy(ASSIGN,
+      { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] },
+      { symbol: 'BY', value: 'did:test:carol' });
+    expect((await send(scope, emit(create(op)))).symbol).toBe('RECEIPT');
+    // carol holds no role but is named
+    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('assign');
+    // the role still admits its holder
+    await send(scope, emit(memberGrant('did:test:alice')));
+    expect(allowedNames(await canOf(scope, id))).toContain('assign');
+    const b = await canOf(scopeFor(shared, 'did:test:bob'), id);
+    expect(allowedNames(b)).not.toContain('assign');
+    expect(deniedWhy(b, 'assign')).toContain('did:test:carol');
+  });
+
+  test('a malformed DID is refused at install', async () => {
+    const { scope } = setup();
+    await send(scope, emit(create(POLL)));
+    for (const bad of [
+      'did:', 'did:test', 'did:test:', 'did::x',
+      'did:test:alice bob', 'did:test:alice/bob', 'not a did', 'didx:y:z',
+      'DID:test:alice', 'did:9lives:x',
+    ]) {
+      const r = await send(scope, emit(create(withBy(VETO, { symbol: 'BY', value: bad }))));
+      expect(r.symbol, `BY "${bad}"`).toBe('REFUSAL');
+      expect(get(r, 'WHAT'), `BY "${bad}"`).toContain('BY');
+    }
+    // and a well-formed DID installs
+    expect((await send(scope, emit(create(
+      withBy(VETO, { symbol: 'BY', value: 'did:key:z6MkhaXgBZ3SmR7ZabCDefGhij' }),
+    )))).symbol).toBe('RECEIPT');
+  });
+});
