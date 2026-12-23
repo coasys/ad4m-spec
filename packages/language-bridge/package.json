@@ -1,0 +1,15 @@
+{
+  "name": "@ad4m-spec/language-bridge",
+  "version": "0.1.0",
+  "description": "Spec Scope over an AD4M link language: EMIT commits a link diff, inbound diffs feed a local pool, ASK/LIVE answer from it. Includes an in-memory link language for tests.",
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@ad4m-spec/core": "*",
+    "@ad4m-spec/adapter-ad4m": "*",
+    "@ad4m-spec/ceptr-binding": "*",
+    "ceptr-js": "*"
+  },
+  "devDependencies": { "@ad4m-spec/conformance": "*" }
+}
