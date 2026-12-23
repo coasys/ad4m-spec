@@ -360,8 +360,11 @@ export async function planEmit(
     else if (c.symbol !== S.EXPECT && c.symbol !== S.SCOPE) ops.push(c);
   }
 
+  // The diff is taken against this copy, not against the live pool: signing is
+  // async, and a peer's link that lands meanwhile must not look removed.
+  const base = pool.cloneLinks();
   const ctx: PlanCtx = {
-    shadow: pool.cloneLinks(),
+    shadow: new Map(base),
     shapesShadow: new Map(),
     pool, emitter, now, nextAddr, ids: [],
     ...(sign !== undefined ? { sign } : {}),
@@ -382,8 +385,11 @@ export async function planEmit(
     }
     if (r !== undefined) return bad(r);
   }
-  const diff = pool.diffAgainst(ctx.shadow);
-  return ok({ additions: diff.additions, removals: diff.removals, ids: ctx.ids });
+  return ok({
+    additions: [...ctx.shadow].filter(([k]) => !base.has(k)).map(([, l]) => l),
+    removals: [...base].filter(([k]) => !ctx.shadow.has(k)).map(([, l]) => l),
+    ids: ctx.ids,
+  });
 }
 
 function flatten(children: Tree[]): Tree[] {

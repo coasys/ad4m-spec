@@ -64,6 +64,8 @@ export interface LinkLanguageScopeOptions {
   verify?: (link: LinkExpression) => boolean;
   /** IRI namespace for fresh predicates (adapter default `spec://`). */
   namespace?: string;
+  /** Mints an instance address (default: random, under the namespace). */
+  mint?: () => string;
   /** Shared replica state — `as()` views and tests pass one in. */
   replica?: LinkReplica;
 }
@@ -90,7 +92,8 @@ export interface LinkReplica {
   localAgents: Set<string>;
   remotePeers: string[];
   lastRevision: string | null;
-  instanceCounter: number;
+  /** Why the stored links could not be read yet; every signal is refused until they are. */
+  pullError?: string;
   handleCounter: number;
   queue: Promise<unknown>;
   closed: boolean;
@@ -107,6 +110,7 @@ export class LinkLanguageScope implements Scope {
   protected readonly hasRole?: (author: string, role: string) => boolean;
   protected readonly sign?: SignFn;
   protected readonly verify?: (link: LinkExpression) => boolean;
+  protected readonly mint: () => string;
   protected readonly replica: LinkReplica;
 
   constructor(opts: LinkLanguageScopeOptions) {
@@ -116,6 +120,7 @@ export class LinkLanguageScope implements Scope {
     this.hasRole = opts.hasRole;
     this.sign = opts.sign;
     this.verify = opts.verify;
+    this.mint = opts.mint ?? (() => `${opts.namespace ?? 'spec://'}obj/${globalThis.crypto.randomUUID()}`);
     if (opts.replica !== undefined) {
       this.replica = opts.replica;
     } else {
@@ -133,13 +138,12 @@ export class LinkLanguageScope implements Scope {
         localAgents: new Set(),
         remotePeers: [],
         lastRevision: null,
-        instanceCounter: 0,
         handleCounter: 0,
         queue: Promise.resolve(),
         closed: false,
       };
       // the initial pull precedes the first send's dispatch
-      this.replica.queue = this.pullInitial().catch(() => undefined);
+      this.replica.queue = this.pullInitial();
       this.replica.port.onDiff?.(diff => this.inboundDiff(diff));
       this.replica.port.onTelepresenceSignal?.(expr => this.inboundSignal(expr));
     }
@@ -152,7 +156,7 @@ export class LinkLanguageScope implements Scope {
   as(agentId: string): Scope {
     const scope = new LinkLanguageScope({
       agent: agentId, port: this.replica.port, address: this.address,
-      clock: this.clock,
+      clock: this.clock, mint: this.mint,
       ...(this.hasRole !== undefined ? { hasRole: this.hasRole } : {}),
       ...(this.sign !== undefined ? { sign: this.sign } : {}),
       ...(this.verify !== undefined ? { verify: this.verify } : {}),
@@ -180,8 +184,12 @@ export class LinkLanguageScope implements Scope {
         const diff = await port.sync();
         if (diff !== null && diff !== undefined) this.inboundDiff(diff);
       }
-      await this.refreshMeta();
-    } catch { /* a port that errors on pull is reported at send-time */ }
+      delete this.replica.pullError;
+    } catch (e) {
+      this.replica.pullError = errorMessage(e);
+      return;
+    }
+    await this.refreshMeta();
   }
 
   private async refreshMeta(): Promise<void> {
@@ -242,6 +250,11 @@ export class LinkLanguageScope implements Scope {
   // ---- dispatch ----
 
   private async dispatch(signal: Tree): Promise<Tree> {
+    if (this.replica.pullError !== undefined) await this.pullInitial();
+    if (this.replica.pullError !== undefined) {
+      // an empty answer would say "there is nothing here"
+      return refusal('unavailable', 'SCOPE', `the stored links cannot be read: ${this.replica.pullError}`);
+    }
     const author = signal.provenance?.author;
     if (author !== undefined && author !== this.agent) {
       return refusal('not-allowed', 'AUTHOR',
@@ -411,18 +424,12 @@ export class LinkLanguageScope implements Scope {
     return receipt(...ids);
   }
 
-  /** Mint `mem://<n>` — the smallest free counter in this replica's
-   *  pool, the same URI convention the reference scope and the
-   *  executor's subject URIs use (spec/API.md). A link set has no
-   *  shared counter: two replicas minting before they see each
-   *  other's diffs can pick the same `n`, and the pool then reads
-   *  their instances as one co-authored record. That collision is a
-   *  real limit of the carrier — documented, not hidden. */
+  /** A new instance address. Two replicas cannot agree on a counter, so the
+   *  default is random: equal addresses would merge two records into one. */
   private nextAddr(): string {
-    let n = this.replica.instanceCounter;
-    while (this.replica.pool.has(`mem://${++n}`)) { /* skip used */ }
-    this.replica.instanceCounter = n;
-    return `mem://${n}`;
+    let addr: string;
+    do addr = this.mint(); while (this.replica.pool.has(addr));
+    return addr;
   }
 
   private checkExpect(e: Tree): Tree | undefined {

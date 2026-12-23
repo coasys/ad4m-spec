@@ -15,7 +15,8 @@ or decided spec text. Everything else is a proposal.
   time: an export that is absent is a capability the language does not
   have ("presence = capability").
 - *Fact.* In the spec a language is a **receptor**: an address that
-  declares which trees it accepts (spec §6.1, §8.19.6). A language
+  declares which trees it accepts (spec §6.1, §8.19.6; pull request 3
+  changes this: a receptor receives any tree, and can learn). A language
   declares its protocol as `INTERACTION ( NAME, ACCEPTS, ANSWERS )`
   trees in DESCRIBE (§8.19.1). There is no CALL verb.
 - *Fact.* A language that answers DESCRIBE, ASK and EMIT **is** a scope

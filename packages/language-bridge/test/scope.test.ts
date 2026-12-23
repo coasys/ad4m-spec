@@ -14,6 +14,7 @@ import {
   LinkLanguageRoom, InMemoryLinkLanguage,
   type LinkLanguagePort,
   type LinkLanguageScope,
+  type LinkLanguageScopeOptions,
 } from '../src/index.js';
 import type { PerspectiveDiff } from '../src/link-language.js';
 
@@ -30,7 +31,7 @@ const COMMENT_SHAPE = t('SHAPE', undefined,
   t('NAME', 'Comment'),
   t('PROPERTY', undefined, t('NAME', 'body'), t('TYPE', 'string'), t('REQUIRED')));
 
-function connect(room: LinkLanguageRoom, agent: string, opts: { clock?: () => string } = {}) {
+function connect(room: LinkLanguageRoom, agent: string, opts: Partial<LinkLanguageScopeOptions> = {}) {
   const lang = new InMemoryLinkLanguage(room, agent);
   const { port, emitPerspectiveDiff } = portFromModule(lang);
   lang.setEmitter(emitPerspectiveDiff);
@@ -253,5 +254,82 @@ describe('link-language scope, two agents', () => {
     });
     await b.scope.send(t('DESCRIBE'));
     expect(b.scope.diagnostics.dropped.some(d => d.source === 'ext://thing')).toBe(true);
+  });
+
+  const newTask = (title: string) => t('EMIT', undefined,
+    t('CREATE', undefined, t('SHAPE', 'Task'), t('TITLE', title)));
+  const install = (def: Tree) => t('EMIT', undefined, t('CREATE', undefined, def));
+
+  test('two offline replicas create: two records, not one', async () => {
+    const room = new LinkLanguageRoom();
+    const a = connect(room, ALICE);
+    await a.scope.send(install(TASK_SHAPE));
+    const b = connect(room, BOB);
+    await b.scope.send(t('DESCRIBE'));
+    const online = b.lang.emitPerspectiveDiff!;
+    const missed: PerspectiveDiff[] = [];
+    b.lang.setEmitter(d => { missed.push(d); });
+    await a.scope.send(newTask('from alice'));
+    await b.scope.send(newTask('from bob'));
+    missed.forEach(online);
+    expect(askMatches(await askAll(b.scope, '/TASK'))).toHaveLength(2);
+    expect(askMatches(await askAll(a.scope, '/TASK'))).toHaveLength(2);
+  });
+
+  test("a peer's link that lands while this agent signs is not removed", async () => {
+    const room = new LinkLanguageRoom();
+    const a = connect(room, ALICE);
+    await a.scope.send(install(TASK_SHAPE));
+    let during: (() => Promise<unknown>) | undefined;
+    const b = connect(room, BOB, {
+      sign: async () => { const f = during; during = undefined; await f?.(); return {}; },
+    });
+    await b.scope.send(t('DESCRIBE'));
+    during = () => a.scope.send(newTask('from alice'));
+    await b.scope.send(newTask('from bob'));
+    for (const s of [a.scope, b.scope]) {
+      expect(askMatches(await askAll(s, '/TASK'))).toHaveLength(2);
+    }
+  });
+
+  test('two defs of one shape: every replica keeps the same one', async () => {
+    const other = t('SHAPE', undefined, t('NAME', 'Task'),
+      t('PROPERTY', undefined, t('NAME', 'headline'), t('TYPE', 'string'), t('REQUIRED')));
+    const defs: PerspectiveDiff[] = [];
+    for (const [agent, def, time] of [[BOB, TASK_SHAPE, 2], [ALICE, other, 3]] as const) {
+      const room = new LinkLanguageRoom();
+      const one = connect(room, agent, { clock: () => `2026-01-0${time}T00:00:00.000Z` });
+      await one.scope.send(install(def));
+      defs.push({ additions: [...room.links.values()], removals: [] });
+    }
+    for (const order of [[0, 1], [1, 0]]) {
+      const c = connect(new LinkLanguageRoom(), 'did:test:carol');
+      await c.scope.send(t('DESCRIBE'));
+      for (const i of order) c.lang.emitPerspectiveDiff!(defs[i]);
+      const dna = JSON.stringify(await c.scope.send(t('DESCRIBE')));
+      expect(dna).toContain('"title"');
+      expect(dna).not.toContain('"headline"');
+      expect(c.scope.diagnostics.conflicts).toHaveLength(1);
+      // the earlier def leaves: the other one takes over
+      c.lang.emitPerspectiveDiff!({ additions: [], removals: defs[0].additions });
+      expect(JSON.stringify(await c.scope.send(t('DESCRIBE')))).toContain('"headline"');
+      expect(c.scope.diagnostics.conflicts).toHaveLength(0);
+    }
+  });
+
+  test('a store that cannot be read refuses, it does not answer empty', async () => {
+    const room = new LinkLanguageRoom();
+    const a = connect(room, ALICE);
+    await a.scope.send(install(TASK_SHAPE));
+    await a.scope.send(newTask('stored'));
+    const lang = new InMemoryLinkLanguage(room, BOB);
+    const { port } = portFromModule(lang);
+    const render = port.render!;
+    let broken = true;
+    port.render = async () => { if (broken) throw new Error('disk'); return render(); };
+    const b = createLinkLanguageScope({ agent: BOB, port });
+    expect(get(await askAll(b, '/TASK'), 'KIND')).toBe('unavailable');
+    broken = false;
+    expect(askMatches(await askAll(b, '/TASK'))).toHaveLength(1);
   });
 });

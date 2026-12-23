@@ -36,5 +36,7 @@ runConformance('language-bridge', async () => {
   const { port, emitPerspectiveDiff } = portFromModule(lang);
   lang.setEmitter(emitPerspectiveDiff);
   lang.init();
-  return createLinkLanguageScope({ agent: 'did:test:alice', port });
+  // vector 20 hashes the reference scope's addresses
+  let n = 0;
+  return createLinkLanguageScope({ agent: 'did:test:alice', port, mint: () => `mem://${++n}` });
 }, { only: (_v, file) => !(file in EXCLUDE) });

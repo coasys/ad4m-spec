@@ -31,7 +31,7 @@ import {
   symbolName,
 } from '@ad4m-spec/core';
 import {
-  ShapeCatalog, shapeDefToShapeJson, decodeLiteral, localName,
+  ShapeCatalog, entryFromDef, shapeDefToShapeJson, decodeLiteral, localName,
   TYPE_FLAG_PREDICATE, ORDER_SUFFIX, applyOrder,
   type ShapeEntry, type ShapeJson,
 } from '@ad4m-spec/adapter-ad4m';
@@ -102,8 +102,7 @@ export class LinkPool {
   /** Sources that did not fold (unknown class, missing required field,
    *  undeclared predicates) — reported, not hidden. */
   readonly dropped: Array<{ source: string; reason: string }> = [];
-  /** Shape defs disagreeing under one symbol — the pool keeps the def
-   *  whose def-link sorts first (deterministic across replicas). */
+  /** Shape defs disagreeing under one symbol (see `settleDef`). */
   readonly conflicts: Array<{ symbol: string; kept: string; rejected: string }> = [];
 
   /** IRI namespace for fresh predicates (matches the adapter default). */
@@ -118,20 +117,9 @@ export class LinkPool {
     this.namespace = namespace;
   }
 
-  /** A fresh overlay of the link set for EMIT planning: mutate this, then
-   *  `diffAgainst` computes the diff to commit. */
+  /** A copy of the link set for EMIT planning. */
   cloneLinks(): Map<string, LinkExpression> {
     return new Map(this.links);
-  }
-
-  /** links `shadow` has that the pool lacks, and the pool has that
-   *  `shadow` lacks — the diff an EMIT commits. */
-  diffAgainst(shadow: Map<string, LinkExpression>): PerspectiveDiff {
-    const additions: LinkExpression[] = [];
-    const removals: LinkExpression[] = [];
-    for (const [k, l] of shadow) if (!this.links.has(k)) additions.push(l);
-    for (const [k, l] of this.links) if (!shadow.has(k)) removals.push(l);
-    return { additions, removals };
   }
 
   /** Apply one inbound or committed diff. Returns the sources whose
@@ -152,21 +140,19 @@ export class LinkPool {
       }
       m.set(k, l);
       touched.add(l.data.source);
-      if (l.data.predicate === SHAPE_DEF_PREDICATE) this.installDef(l);
+      if (l.data.predicate === SHAPE_DEF_PREDICATE) this.settleDef(l);
     }
     for (const l of diff.removals) {
       const k = linkKey(l);
       if (!this.links.delete(k)) continue;
       this.bySource.get(l.data.source)?.delete(k);
       touched.add(l.data.source);
-      if (l.data.predicate === SHAPE_DEF_PREDICATE) this.uninstallDef(l);
+      if (l.data.predicate === SHAPE_DEF_PREDICATE) this.settleDef(l);
     }
     for (const source of touched) this.rebuild(source);
     return touched;
   }
 
-  /** A shape-def link arrived: decode and register it. Two def links for
-   *  one symbol — keep the first-registered content; record disagreement. */
   /** The def tree a `spec://shape` link carries (`literal:json:` decodes
    *  to the parsed object; a raw JSON string is tolerated). */
   private static defOf(link: LinkExpression): Tree | undefined {
@@ -181,57 +167,45 @@ export class LinkPool {
     return def as Tree;
   }
 
-  private installDef(link: LinkExpression): void {
-    const def = LinkPool.defOf(link);
-    if (def === undefined) return;
-    const name = def.children?.find(c => c.symbol === 'NAME')?.value;
-    if (typeof name !== 'string') return;
-    const sym = symbolName(name);
-    const known = this.shapes.get(sym);
-    if (known !== undefined) {
-      if (JSON.stringify(known.def) !== JSON.stringify(def)) {
-        this.conflicts.push({ symbol: sym, kept: JSON.stringify(known.def), rejected: JSON.stringify(def) });
-      }
-      return;
-    }
-    const err = this.catalog.addDef(def);
-    if (err !== undefined) return; // validation already ran at the writer's
-    const entry = this.catalog.get(sym);
-    if (entry === undefined) return;
-    this.shapes.set(sym, { entry, json: shapeDefToShapeJson(def, this.namespace), def });
-    this.onShapeInstalled(def);
-    // a source dropped for "unknown class" may now fold
-    for (const source of this.bySource.keys()) this.rebuild(source);
+  private static symbolOfDef(link: LinkExpression): string | undefined {
+    const name = LinkPool.defOf(link)?.children?.find(c => c.symbol === 'NAME')?.value;
+    return typeof name === 'string' ? symbolName(name) : undefined;
   }
 
-  /** A def link removal: recompute the def set from remaining def links;
-   *  a shape no def names any more leaves the pool (and DESCRIBE). */
-  private uninstallDef(_link: LinkExpression): void {
-    const remaining = new Map<string, { def: Tree }>();
-    for (const l of this.links.values()) {
-      if (l.data.predicate !== SHAPE_DEF_PREDICATE) continue;
-      const def = LinkPool.defOf(l);
-      if (def === undefined) continue;
-      const name = def.children?.find(c => c.symbol === 'NAME')?.value;
-      if (typeof name === 'string' && !remaining.has(symbolName(name))) {
-        remaining.set(symbolName(name), { def });
-      }
+  /** The def links of the symbol `changed` names were added to or removed:
+   *  settle which one counts. The earliest one that parses wins (then the
+   *  link key), so every replica picks the same def in whatever order the
+   *  links arrived. The others are reported in `conflicts`. */
+  private settleDef(changed: LinkExpression): void {
+    const sym = LinkPool.symbolOfDef(changed);
+    if (sym === undefined) return;
+    const defs = [...this.links.values()]
+      .filter(l => l.data.predicate === SHAPE_DEF_PREDICATE && LinkPool.symbolOfDef(l) === sym)
+      .sort((a, b) => a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : byLinkOrder(a, b))
+      .map(l => LinkPool.defOf(l)!)
+      .filter(def => 'fields' in entryFromDef(def));
+    const text = defs.map(d => JSON.stringify(d));
+
+    for (let i = this.conflicts.length - 1; i >= 0; i--) {
+      if (this.conflicts[i].symbol === sym) this.conflicts.splice(i, 1);
     }
-    for (const [sym, rec] of [...this.shapes.entries()]) {
-      const keep = remaining.get(sym);
-      if (keep === undefined) {
-        this.shapes.delete(sym);
-        this.catalog.shapes.delete(sym);
-        continue;
-      }
-      if (JSON.stringify(keep.def) !== JSON.stringify(rec.def)) {
-        this.shapes.set(sym, {
-          entry: this.catalog.get(sym) ?? rec.entry,
-          json: shapeDefToShapeJson(keep.def, this.namespace),
-          def: keep.def,
-        });
-      }
+    for (const rejected of new Set(text)) {
+      if (rejected !== text[0]) this.conflicts.push({ symbol: sym, kept: text[0], rejected });
     }
+
+    const known = this.shapes.get(sym);
+    if (known !== undefined && JSON.stringify(known.def) === text[0]) return;
+    this.shapes.delete(sym);
+    this.catalog.shapes.delete(sym);
+    if (defs.length > 0) {
+      this.catalog.addDef(defs[0]);
+      this.shapes.set(sym, {
+        entry: this.catalog.get(sym)!, json: shapeDefToShapeJson(defs[0], this.namespace), def: defs[0],
+      });
+      this.onShapeInstalled(defs[0]);
+    }
+    // instances may fold now, or no longer
+    for (const source of this.bySource.keys()) this.rebuild(source);
   }
 
   /** The shape a type-link target resolves to, or undefined. Guarded by
