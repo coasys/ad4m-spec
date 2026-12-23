@@ -26,6 +26,8 @@ export {
 export {
   shapeDefToShapeJson, shapeJsonToShapeDef, encodeLiteral, decodeLiteral, localName,
   ShapeCatalog, entryFromDef,
+  shapeUri, specNameFromShapeUri, applyOrder, orderPropName, ORDER_SUFFIX,
+  isOrderProperty, isFlagProperty, TYPE_FLAG_PREDICATE, TYPE_FLAG_NAME,
   type FieldMeta, type ShapeEntry,
 } from './shapes.js';
 export {
