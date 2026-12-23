@@ -95,12 +95,14 @@ interface LiveAsk {
    *  role-class watches): triggers only — the answer always comes from
    *  `reanswer`, their revisions track separately below. */
   extraSubs?: string[];
+  /** The role classes `extraSubs` watch. */
+  watchedRoles?: Set<string>;
   classNames: string[];
   queryJson: string;
   captures: CapturePlan[];
   /** Derived-answer re-evaluation (RUN asks) — the wire subscription
    *  only fires the re-answer; the answer comes from `reanswer`. */
-  reanswer?: () => Promise<Tree[]>;
+  reanswer?: (live: LiveAsk) => Promise<Tree[]>;
   /** contentHash of the last answer sent for this ask. */
   lastHash: string;
   /** When set, frames a live push (CAN answers are CAN trees, not MATCHES). */
@@ -394,8 +396,12 @@ class Ad4mScope implements Scope {
    *  one subscription per gated role class, so a grant or a tombstone
    *  flips MAY_ACCEPT like the CAN ask's role watches. */
   private async onRunAsk(pattern: string, env: Tree | undefined, live: boolean): Promise<Tree> {
-    const reanswer = async (): Promise<Tree[]> => {
-      const r = await this.runMatches(pattern, env);
+    // A run that starts later can bring a role class nobody watches yet:
+    // watch it, then judge again.
+    const reanswer = async (ask: LiveAsk): Promise<Tree[]> => {
+      const roles = new Set<string>();
+      let r = await this.runMatches(pattern, env, roles);
+      if (r.ok && await this.watchNewRoles(ask, roles)) r = await this.runMatches(pattern, env);
       if (!r.ok) throw new Error('run ask refused');
       return r.value;
     };
@@ -448,7 +454,7 @@ class Ad4mScope implements Scope {
     this.registerLive({
       handle, subscriptionId: sub.subscriptionId,
       classNames: [FLOW_INSTANCE_CLASS, FLOW_PROPOSAL_CLASS], queryJson: '{}',
-      captures: [], reanswer, extraSubs, extraRevisions,
+      captures: [], reanswer, extraSubs, extraRevisions, watchedRoles: watched,
       mirror: mirrorOf(sub.result),
       busy: Promise.resolve(), revision: sub.revision ?? 0,
       lastHash: contentHash(now.value),
@@ -715,6 +721,30 @@ class Ad4mScope implements Scope {
     }
   }
 
+  /** Subscribes `live` to role classes it does not watch yet. True when it added one. */
+  private async watchNewRoles(live: LiveAsk, classes: Iterable<string>): Promise<boolean> {
+    const watched = live.watchedRoles ??= new Set();
+    let added = false;
+    for (const className of classes) {
+      if (watched.has(className) || !this.live.has(live.handle)) continue;
+      const s = await this.perspective.client.subscribe(this.perspective.uuid, {
+        className, queryJson: JSON.stringify({ links: [ROLE_GRANT_REVOKED_PREDICATE] }),
+      });
+      if (!this.live.has(live.handle)) { // cancelled meanwhile
+        await this.perspective.client
+          .disposeQuerySubscription(this.perspective.uuid, s.subscriptionId).catch(() => undefined);
+        return added;
+      }
+      watched.add(className);
+      (live.extraSubs ??= []).push(s.subscriptionId);
+      (live.extraRevisions ??= new Map()).set(s.subscriptionId, s.revision ?? 0);
+      this.liveBySub.set(s.subscriptionId, live);
+      this.updateBacklog.delete(s.subscriptionId); // the caller judges again now
+      added = true;
+    }
+    return added;
+  }
+
   /** Per-ask update queue: pushes are ordered by the wire. */
   private enqueue(live: LiveAsk, work: () => Promise<void>): void {
     live.busy = live.busy.then(work)
@@ -756,7 +786,7 @@ class Ad4mScope implements Scope {
       else live.extraRevisions?.set(up.subscriptionId, up.revision);
     }
     if (live.reanswer !== undefined) {
-      this.pushKids(live, await live.reanswer());
+      this.pushKids(live, await live.reanswer(live));
       return;
     }
     if (up.result !== undefined) {
@@ -792,7 +822,7 @@ class Ad4mScope implements Scope {
       else live.extraRevisions?.set(subId, r.revision);
     }
     if (live.reanswer !== undefined) {
-      this.pushKids(live, await live.reanswer());
+      this.pushKids(live, await live.reanswer(live));
     } else {
       live.mirror = mirrorOf(r.result);
       this.maybePush(live, r.result);
@@ -826,7 +856,7 @@ class Ad4mScope implements Scope {
   /** Re-run a live ask's query (EXPECT with HANDLE uses the same path as
    *  a pushed answer would carry). */
   private async runLive(live: LiveAsk): Promise<Tree[]> {
-    if (live.reanswer !== undefined) return live.reanswer();
+    if (live.reanswer !== undefined) return live.reanswer(live);
     const result = await this.perspective.modelQuery(live.classNames, live.queryJson);
     live.mirror = mirrorOf(result);
     return this.answerKids(result, live.captures, live.classNames);
@@ -1326,7 +1356,11 @@ class Ad4mScope implements Scope {
       return this.portError('ASK/CAN', e);
     }
     const handle = `live-${++this.handleCounter}`;
-    const reanswer = async (): Promise<Tree[]> => (await this.canKids(id)).kids ?? [];
+    const reanswer = async (ask: LiveAsk): Promise<Tree[]> => {
+      let r = await this.canKids(id);
+      if (await this.watchNewRoles(ask, r.roleClasses ?? [])) r = await this.canKids(id);
+      return r.kids ?? [];
+    };
     // A role grant or its tombstone sits on the ROLE class's instances,
     // not on the record — the CAN re-answers off a second subscription
     // per role class, watching the tombstone predicate too
@@ -1364,7 +1398,7 @@ class Ad4mScope implements Scope {
     this.registerLive({
       handle, subscriptionId: sub.subscriptionId, classNames: [first.className!],
       queryJson: JSON.stringify({ where: { id } }), captures: [], reanswer,
-      extraSubs, extraRevisions,
+      extraSubs, extraRevisions, watchedRoles: new Set(first.roleClasses ?? []),
       mirror: mirrorOf(sub.result), busy: Promise.resolve(), revision: sub.revision ?? 0,
       lastHash: contentHash(now.kids!),
       frame: (h, kids) => t('CAN', undefined, t(S.HANDLE, h), ...kids),

@@ -5,7 +5,7 @@
 import { describe, test, expect } from 'vitest';
 import { type Tree, get } from '@ad4m-spec/core';
 import { createAd4mScope } from '../src/index.js';
-import { flowDefToFlow, type ModelQueryJson } from '../src/flowmap.js';
+import { flowDefToFlow, linksToFlowTree, type ModelQueryJson } from '../src/flowmap.js';
 import {
   createSharedFake, FakePerspective, injectLink, type SharedFake,
 } from './fake-perspective.js';
@@ -465,6 +465,51 @@ describe('RUN OPEN_TRANSITION MAY_ACCEPT (consensus FROM_ROLE)', () => {
     const last = pushes.at(-1);
     expect(last?.symbol).toBe('MATCHES');
     expect(mayAccept(openTransitions(last!)[0])).toBe(false);
+  });
+
+  test('a LIVE RUN ask watches the role of a run that starts later', async () => {
+    const { fake, scope } = setup();
+    const classes: unknown[] = [];
+    const subscribe = fake.subscribe.bind(fake);
+    fake.subscribe = async (...args) => {
+      if ('className' in args[1]) classes.push(args[1].className);
+      return subscribe(...args);
+    };
+    const first = await send(scope, liveAsk('/RUN(*<t:OPEN_TRANSITION>)'));
+    const pushes: Tree[] = [];
+    scope.on(String(get(first, 'HANDLE')), x => pushes.push(x));
+    expect(classes).not.toContain('Member');
+    await roleRun(scope);
+    await new Promise(r => setTimeout(r, 50));
+    expect(classes.filter(c => c === 'Member')).toHaveLength(1);
+    expect(mayAccept(openTransitions(pushes.at(-1)!)[0])).toBe(false);
+  });
+
+  test('an unreadable consensus rule, and a role on the whole flow, gate the state', () => {
+    const rule = (state: string | undefined, flow?: string): Tree | undefined => {
+      const built = flowDefToFlow({
+        name: 'F', inputTypes: ['Task'], transitions: [], states: [{ name: 'done', value: 1 }],
+      }, 'spec://');
+      const links = built.toLinks();
+      const uri = links.find(l => l.predicate === 'ad4m://hasState')!.target;
+      const link = (source: string, json: string) => ({
+        source, predicate: 'ad4m://consensusRule', target: `literal:string:${encodeURIComponent(json)}`,
+      });
+      if (state !== undefined) links.push(link(uri, state));
+      if (flow !== undefined) links.push(link(built.flowUri, flow));
+      const tree = linksToFlowTree(built.flowUri, links);
+      const st = kids(tree).find(c => c.symbol === 'STATE')!;
+      return kids(st).find(c => c.symbol === 'CONSENSUS_RULE');
+    };
+    const role = '{"n":2,"fromRole":{"className":"Member","didProperty":"did"}}';
+    for (const bad of ['{', '{}', 'null', '{"n":0}', '{"ratio":{"num":1,"den":2}}']) {
+      expect(String(get(rule(bad)!, 'FROM_ROLE')), bad).toContain('unreadable');
+      expect(String(get(rule(bad, role)!, 'FROM_ROLE')), bad).toContain('unreadable');
+    }
+    expect(get(rule(undefined, role)!, 'N')).toBe(2);
+    expect(String(get(rule(undefined, role)!, 'FROM_ROLE'))).toContain('Member');
+    expect(get(rule('{"n":1}', role)!, 'FROM_ROLE')).toBeUndefined();
+    expect(rule(undefined)).toBeUndefined();
   });
 
   test('a LIVE RUN ask is refused when a gated role class cannot be watched', async () => {

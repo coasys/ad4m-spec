@@ -315,6 +315,21 @@ const literalJson = (target: string): string | undefined => {
   return JSON.stringify(v);
 };
 
+/** FROM_ROLE value for a stored rule this adapter cannot read. It is no role
+ *  query, so nobody may accept: dropping the rule would open the state to all. */
+const UNREADABLE_RULE = '<unreadable consensus rule>';
+
+function consensusTree(target: string): Tree {
+  let rule: { n?: unknown; fromRole?: unknown } | null | undefined;
+  try { rule = JSON.parse(literalJson(target) ?? ''); } catch { rule = undefined; }
+  const n = rule?.n;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+    return t(SD.CONSENSUS_RULE, undefined, t(SD.N, 1), t(SD.FROM_ROLE, UNREADABLE_RULE));
+  }
+  return t(SD.CONSENSUS_RULE, undefined, t(SD.N, n),
+    ...(rule!.fromRole !== undefined ? [t(SD.FROM_ROLE, JSON.stringify(rule!.fromRole))] : []));
+}
+
 /**
  * A stored SHACLFlow's links → the spec FLOW definition tree DESCRIBE
  * shows. `REQUIRES` and `FROM_ROLE` carry the stored ModelQuery JSON
@@ -359,16 +374,9 @@ export function linksToFlowTree(flowUri: string, links: Ad4mLink[]): Tree {
     if (sv !== undefined) kids2.push(t('VALUE', sv));
     const req = pred(uri, 'ad4m://requires');
     if (req !== undefined) kids2.push(t(SD.REQUIRES, literalJson(req) ?? req));
-    const cons = pred(uri, 'ad4m://consensusRule');
-    if (cons !== undefined) {
-      try {
-        const rule = JSON.parse(literalJson(cons) ?? '{}') as { n?: number; fromRole?: unknown };
-        const ck: Tree[] = [];
-        if (typeof rule.n === 'number') ck.push(t(SD.N, rule.n));
-        if (rule.fromRole !== undefined) ck.push(t(SD.FROM_ROLE, JSON.stringify(rule.fromRole)));
-        kids2.push(t(SD.CONSENSUS_RULE, undefined, ...ck));
-      } catch { /* unparseable rule is skipped */ }
-    }
+    // the state's own rule wins over the flow's, as in the executor's `rule_for`
+    const cons = pred(uri, 'ad4m://consensusRule') ?? pred(flowUri, 'ad4m://consensusRule');
+    if (cons !== undefined) kids2.push(consensusTree(cons));
     kids.push(t(SD.STATE, undefined, ...kids2));
   }
   for (const l of own.filter(l => l.predicate === 'ad4m://hasTransition')) {
