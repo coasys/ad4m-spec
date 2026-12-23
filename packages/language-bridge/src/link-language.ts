@@ -8,27 +8,31 @@
  *       `commit(diff) -> result` — the diff arrives already signed (the
  *       runtime keeps the ambient acting-agent context; the language signs
  *       language-internal records via its `agent` imports, never the links).
- *   - docs-src/ad4m-lang.wit `perspective-sync` (lines 341-357):
+ *   - docs-src/ad4m-lang.wit `perspective-sync` (lines 341-369):
  *       `sync() -> perspective-diff` — new diffs since the last call; a
  *       language may instead push out-of-band through the host import
  *       `emit-perspective-diff` (the executor ignores sync()'s return —
  *       see bootstrap-languages/server-link-language/AGENTS.md).
  *       `render() -> perspective` — the whole current link set.
  *       `current-revision() -> option<string>`.
- *       `missing(links) -> option<list>` — of the asked links, which are
- *       not held locally.
+ *       `missing` is not in the wit: docs-src/language-interface-spec.md
+ *       L286 marks `perspectiveSyncMissing(links)` optional — of the
+ *       asked links, which are not held locally.
  *   - docs-src/ad4m-lang.wit `peers` (lines 370-390): `set-local(agents)`
  *       tells the language the local agents; `remote() -> list<string>`
  *       lists the remote agents it knows of.
- *   - docs-src/ad4m-lang.wit `telepresence` (lines 301-339): `send-signal`,
- *       `send-broadcast`, `set-online-status`, `get-online-agents`,
- *       `register-signal-callback` — the language delivers another agent's
- *       signal to the callback.
- *   - Prose: docs-src/language-interface-spec.md; the flat JS export names
- *       come from core/.../defineLanguage.ts (perspectiveCommit,
- *       perspectiveSyncSync, perspectiveSyncRender,
+ *   - docs-src/ad4m-lang.wit `telepresence` (lines 393-410): `send-signal`,
+ *       `send-broadcast`, `set-online-status`, `get-online-agents`;
+ *       `register-signal-callback` is the JS-side export
+ *       `telepresenceRegisterSignalCallback` — the language delivers
+ *       another agent's signal to the callback.
+ *   - Prose: docs-src/language-interface-spec.md; the flat JS export
+ *       names are the `flatExportNames` list in
+ *       rust-executor/src/js_core/language_bootstrap.js (L429-473):
+ *       perspectiveCommit, perspectiveSyncSync, perspectiveSyncRender,
  *       perspectiveSyncCurrentRevision, perspectiveSyncMissing,
- *       peersSetLocal, peersRemote, telepresenceSendSignal, ...).
+ *       peersSetLocal, peersRemote, telepresenceSendSignal,
+ *       telepresenceSendBroadcast, telepresenceRegisterSignalCallback.
  *
  * Capability detection is by export presence: a port without `onDiff`,
  * `sync` or `render` simply does not pull/push that way. A Scope over this
@@ -124,8 +128,9 @@ export interface LinkLanguagePort {
 
 // ---- the flat-export module shape ----
 
-/** The JS exports a link language module makes (defineLanguage.ts
- *  L449-475). An optional member absent = capability not implemented. */
+/** The JS exports a link language module makes (the `flatExportNames`
+ *  the executor reads — language_bootstrap.js L429-473). An optional
+ *  member absent = capability not implemented. */
 export interface LinkLanguageModule {
   init?(details?: unknown): unknown;
   teardown?(): unknown;
