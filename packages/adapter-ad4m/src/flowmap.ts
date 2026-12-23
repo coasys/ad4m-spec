@@ -203,21 +203,27 @@ export function flowDefToFlow(
   return { flowUri, toLinks: () => links };
 }
 
-/** Link that marks a one-step flow installed from `CREATE OPERATION`, and names who may invoke it (`author` or `anyone`). */
+/** Link that marks a one-step flow installed from `CREATE OPERATION`, and names who may invoke it (`author`, `anyone`, or a DID). */
 export const SPEC_BY = 'ad4m://specBy';
 
 /** A `BY(FROM_ROLE …)` clause: the role's ModelQuery JSON, judged per call
  *  (grant windows + tombstones — the executor's role semantics). */
 export const SPEC_BY_ROLE = 'ad4m://specByRole';
 
+/** A W3C DID: `did:` + a method name (lowercase alpha, then
+ *  alphanumerics/`.`/`_`/`-`) + `:` + a method-specific id with no
+ *  whitespace, `/`, `?` or `#` ("a DID has no host and no slashes",
+ *  spec.md). Anything else is malformed and refused at install. */
+const DID_RE = /^did:[a-z][a-z0-9._-]*:[^\s/?#]+$/;
+
 /**
  * `OPERATION( NAME, ON, ?REQUIRES, *BY, ACTION( UPDATE ) )` → a one-step FLOW:
  * state `open` carries the guard, state `done` is the far side, and the
- * single transition is the operation. A `BY` string is `author`/`anyone`;
- * a `BY` with a child must be `BY( FROM_ROLE "<pattern>" )` — the form the
- * spec defines for FLOW (spec.md CONSENSUS_RULE) — and lands in
- * `rolePatterns` for the caller to compile. A missing INSTANCE on the
- * UPDATE is the run's own instance (`"this"`).
+ * single transition is the operation. A `BY` string is `author`/`anyone`
+ * or a bare DID; a `BY` with a child must be `BY( FROM_ROLE "<pattern>" )`
+ * — the form the spec defines for FLOW (spec.md CONSENSUS_RULE) — and
+ * lands in `rolePatterns` for the caller to compile. A missing INSTANCE
+ * on the UPDATE is the run's own instance (`"this"`).
  */
 export function operationToFlowTree(
   op: Tree,
@@ -253,8 +259,10 @@ export function operationToFlowTree(
       rolePatterns.push(kids[0].value);
     } else {
       const v = String(b.value);
-      if (v !== 'author' && v !== 'anyone') {
-        return err('OPERATION/BY', `BY "${v}" is not "author" or "anyone"; a role goes BY ( FROM_ROLE "<pattern>" )`);
+      // `?BY "anyone" | "author" | <did>…` (MOSS-CAN §1) — a bare DID
+      // names the one agent it is, compared exactly at judge time.
+      if (v !== 'author' && v !== 'anyone' && !DID_RE.test(v)) {
+        return err('OPERATION/BY', `BY "${v}" is not "author", "anyone" or a did:<method>:<id>; a role goes BY ( FROM_ROLE "<pattern>" )`);
       }
       by.push(v);
     }

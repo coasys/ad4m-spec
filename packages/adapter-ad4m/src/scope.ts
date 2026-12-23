@@ -1297,7 +1297,7 @@ class Ad4mScope implements Scope {
       }
       let why: string | undefined;
       if (!op.by.includes('anyone') && !(op.by.includes('author') && author === this.agent)
-          && !roleHeld) {
+          && !op.by.includes(this.agent) && !roleHeld) {
         why = `not-allowed: '${op.opName}' is for ${parties.join(', ')}`;
       } else if (!(await this.guardHolds(op.requires, id))) {
         why = 'guard-unmet';

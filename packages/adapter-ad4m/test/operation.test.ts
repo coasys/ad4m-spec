@@ -456,18 +456,23 @@ describe('OPERATION BY "<did>" on the AD4M adapter', () => {
   test('a DID BY beside a role BY is an alternative too', async () => {
     const { shared, scope } = setup();
     const id = await roleSetup(scope);
-    const op = withBy(ASSIGN,
+    const nominate: Tree = {
+      ...ASSIGN,
+      children: (ASSIGN.children ?? []).map(c =>
+        c.symbol === 'NAME' ? { ...c, value: 'nominate' } : c),
+    };
+    const op = withBy(nominate,
       { symbol: 'BY', children: [{ symbol: 'FROM_ROLE', value: '/MEMBER(<did:DID>)' }] },
       { symbol: 'BY', value: 'did:test:carol' });
     expect((await send(scope, emit(create(op)))).symbol).toBe('RECEIPT');
     // carol holds no role but is named
-    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('assign');
+    expect(allowedNames(await canOf(scopeFor(shared, 'did:test:carol'), id))).toContain('nominate');
     // the role still admits its holder
     await send(scope, emit(memberGrant('did:test:alice')));
-    expect(allowedNames(await canOf(scope, id))).toContain('assign');
+    expect(allowedNames(await canOf(scope, id))).toContain('nominate');
     const b = await canOf(scopeFor(shared, 'did:test:bob'), id);
-    expect(allowedNames(b)).not.toContain('assign');
-    expect(deniedWhy(b, 'assign')).toContain('did:test:carol');
+    expect(allowedNames(b)).not.toContain('nominate');
+    expect(deniedWhy(b, 'nominate')).toContain('did:test:carol');
   });
 
   test('a malformed DID is refused at install', async () => {
