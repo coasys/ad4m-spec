@@ -61,7 +61,7 @@ export class LinkLanguageRoom {
     for (const m of this.modules) {
       const hosts = [...m.localAgents].some(a => a !== senderDid && (to === undefined || a === to));
       if (!hosts) continue;
-      m.signalCallback?.(expr);
+      m.signalCallback?.(expr, to);
     }
   }
 }
@@ -78,7 +78,7 @@ export class InMemoryLinkLanguage implements LinkLanguageModule {
   /** DIDs this instance hosts — set by `peersSetLocal`. */
   readonly localAgents = new Set<string>();
   emitPerspectiveDiff?: (diff: PerspectiveDiff) => void;
-  signalCallback?: (signal: PerspectiveExpression) => void;
+  signalCallback?: (signal: PerspectiveExpression, recipientDid?: string) => void;
 
   constructor(room: LinkLanguageRoom, agent: string) {
     this.room = room;
@@ -138,7 +138,7 @@ export class InMemoryLinkLanguage implements LinkLanguageModule {
     this.room.deliverSignal(payload, payload.author);
   }
 
-  telepresenceRegisterSignalCallback(cb: (signal: PerspectiveExpression) => void): void {
+  telepresenceRegisterSignalCallback(cb: (signal: PerspectiveExpression, recipientDid?: string) => void): void {
     this.signalCallback = cb;
   }
 

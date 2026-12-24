@@ -145,7 +145,7 @@ export class LinkLanguageScope implements Scope {
       // the initial pull precedes the first send's dispatch
       this.replica.queue = this.pullInitial();
       this.replica.port.onDiff?.(diff => this.inboundDiff(diff));
-      this.replica.port.onTelepresenceSignal?.(expr => this.inboundSignal(expr));
+      this.replica.port.onTelepresenceSignal?.((expr, recipientDid) => this.inboundSignal(expr, recipientDid));
     }
     this.replica.localAgents.add(this.agent);
     this.replica.port.peersSetLocal?.([...this.replica.localAgents]);
@@ -548,8 +548,11 @@ export class LinkLanguageScope implements Scope {
 
   /** A delivered signal: tag + payload from the signal link, provenance
    *  = the expression's author/time (+`via` this scope — the signal
-   *  rode a host, level `hosted` unless a proof rode along). */
-  private inboundSignal(expr: PerspectiveExpression): void {
+   *  rode a host, level `hosted` unless a proof rode along). The
+   *  routing hint is the sender's `ad4m://signal_to` link; a sender
+   *  that left it out is routed by the recipient the delivery
+   *  addressed. */
+  private inboundSignal(expr: PerspectiveExpression, recipientDid?: string): void {
     const links = expr.data.links;
     const sigLink = links.find(l =>
       typeof l.predicate === 'string' && l.predicate.startsWith('ad4m://signal/'));
@@ -562,7 +565,7 @@ export class LinkLanguageScope implements Scope {
     }
     if (tree === undefined) return;
     const toLink = links.find(l => l.predicate === 'ad4m://signal_to');
-    const to = toLink?.target;
+    const to = toLink?.target ?? recipientDid;
     const prov: Provenance = { author: expr.author, time: expr.timestamp, via: this.address };
     const received: Tree = { ...tree, provenance: prov };
     for (const [agent, byTag] of this.replica.signalSubs) {

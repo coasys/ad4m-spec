@@ -120,8 +120,9 @@ export interface LinkLanguagePort {
   /** `telepresence.send-signal` / `send-broadcast`. */
   sendSignal?(did: string, payload: PerspectiveExpression): Promise<unknown> | unknown;
   sendBroadcast?(payload: PerspectiveExpression): Promise<unknown> | unknown;
-  /** `telepresence.register-signal-callback`. */
-  onTelepresenceSignal?(cb: (signal: PerspectiveExpression) => void): void | (() => void);
+  /** A signal the language received: `recipientDid` is the local agent
+   *  it was directed at (absent for a broadcast). */
+  onTelepresenceSignal?(cb: (signal: PerspectiveExpression, recipientDid?: string) => void): void | (() => void);
   setOnlineStatus?(status: PerspectiveExpression): Promise<unknown> | unknown;
   getOnlineAgents?(): Promise<unknown[]> | unknown[];
 }
@@ -148,24 +149,31 @@ export interface LinkLanguageModule {
 
   telepresenceSendSignal?(did: string, payload: PerspectiveExpression): unknown;
   telepresenceSendBroadcast?(payload: PerspectiveExpression): unknown;
-  telepresenceRegisterSignalCallback?(cb: (signal: PerspectiveExpression) => void): unknown;
+  telepresenceRegisterSignalCallback?(cb: (signal: PerspectiveExpression, recipientDid?: string) => void): unknown;
   telepresenceSetOnlineStatus?(status: PerspectiveExpression): unknown;
   telepresenceGetOnlineAgents?(): Promise<unknown[]> | unknown[];
 }
 
 /**
  * Wrap a flat-export language module as a LinkLanguagePort. Returns the
- * port plus `emitPerspectiveDiff` — the function the host must expose to
- * the module under the `ad4m:host` import name `emitPerspectiveDiff`
- * (how a JS link language pushes a diff; see link-language.js sync()).
+ * port plus the functions the host must expose to the module under the
+ * `ad4m:host` import names `emitPerspectiveDiff` (how a JS link language
+ * pushes a diff; see link-language.js sync()) and
+ * `emitTelepresenceSignal` (how a language that has no
+ * `telepresenceRegisterSignalCallback` still delivers a received signal
+ * — the server link language does exactly this). Subscribers registered
+ * through `onTelepresenceSignal` are also handed to
+ * `telepresenceRegisterSignalCallback` when the module exports it.
  * Everything else on the module is optional; absent exports just leave
  * the corresponding port member undefined.
  */
 export function portFromModule(mod: LinkLanguageModule): {
   port: LinkLanguagePort;
   emitPerspectiveDiff: (diff: PerspectiveDiff) => void;
+  emitTelepresenceSignal: (payload: PerspectiveExpression, recipientDid?: string) => void;
 } {
   const subs = new Set<(diff: PerspectiveDiff) => void>();
+  const signalSubs = new Set<(signal: PerspectiveExpression, recipientDid?: string) => void>();
   const port: LinkLanguagePort = {
     commit: async (diff) => mod.perspectiveCommit?.(diff),
   };
@@ -197,12 +205,11 @@ export function portFromModule(mod: LinkLanguageModule): {
   if (mod.telepresenceSendBroadcast !== undefined) {
     port.sendBroadcast = async (payload) => mod.telepresenceSendBroadcast!(payload);
   }
-  if (mod.telepresenceRegisterSignalCallback !== undefined) {
-    port.onTelepresenceSignal = (cb) => {
-      mod.telepresenceRegisterSignalCallback!(cb);
-      return undefined;
-    };
-  }
+  port.onTelepresenceSignal = (cb) => {
+    signalSubs.add(cb);
+    mod.telepresenceRegisterSignalCallback?.(cb);
+    return () => signalSubs.delete(cb);
+  };
   if (mod.telepresenceSetOnlineStatus !== undefined) {
     port.setOnlineStatus = async (status) => mod.telepresenceSetOnlineStatus!(status);
   }
@@ -213,6 +220,9 @@ export function portFromModule(mod: LinkLanguageModule): {
     port,
     emitPerspectiveDiff: (diff) => {
       for (const cb of subs) cb(diff);
+    },
+    emitTelepresenceSignal: (payload, recipientDid) => {
+      for (const cb of signalSubs) cb(payload, recipientDid);
     },
   };
 }
